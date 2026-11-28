@@ -93,5 +93,20 @@ export const authRouter=router({
     ]);
     return {success:true};
   }),
-  me: protectedProcedure.query(({ctx})=>({user:ctx.user})),
+  // Explicit public profile: never serialize database credentials or future private columns.
+  me: protectedProcedure.query(({ctx})=>({user:{
+    id:ctx.user.id,
+    tenantId:ctx.user.tenantId,
+    createdByAdminId:ctx.user.createdByAdminId,
+    openId:ctx.user.openId,
+    name:ctx.user.name,
+    email:ctx.user.email,
+    loginMethod:ctx.user.loginMethod,
+    role:ctx.user.role,
+    announcementEnabled:ctx.user.announcementEnabled,
+    announcementBody:ctx.user.announcementBody,
+    createdAt:ctx.user.createdAt,
+    updatedAt:ctx.user.updatedAt,
+    lastSignedIn:ctx.user.lastSignedIn,
+  }})),
 });
