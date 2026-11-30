@@ -409,3 +409,14 @@ CREATE INDEX IF NOT EXISTS idx_diagnostic_events_capture
   ON diagnostic_capture_events("captureId", "eventAt");
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_diagnostic_client_event
   ON diagnostic_capture_events("captureId", "installationId", "clientEventId");
+
+-- Persistent session storage (additive).
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  id uuid PRIMARY KEY,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
+CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);

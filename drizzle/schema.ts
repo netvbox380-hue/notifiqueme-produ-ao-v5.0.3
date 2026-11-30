@@ -10,6 +10,7 @@ import {
   json,
   index,
   uniqueIndex,
+  uuid,
 } from "drizzle-orm/pg-core";
 
 // Enums (tipos Postgres)
@@ -153,6 +154,18 @@ export const users = pgTable(
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+
+// Persistent session identity; no raw credentials are stored.
+export const authSessions = pgTable("auth_sessions", {
+  id: uuid("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+}, (t) => ({
+  userIdx: index("auth_sessions_user_idx").on(t.userId),
+  expiryIdx: index("auth_sessions_expiry_idx").on(t.expiresAt),
+}));
 
 /** Convites de indicação criados por usuários finais. */
 export const referralInvites = pgTable("referral_invites", {

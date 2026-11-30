@@ -2,6 +2,18 @@ import { sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 
 export async function ensureSchema(db: PostgresJsDatabase<any>) {
+  // Additive session storage; authentication remains unchanged in B1.
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS auth_sessions (
+  id uuid PRIMARY KEY,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz
+);`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);`);
+
+
   // Adiciona colunas sem quebrar dados
   await db.execute(sql`
     ALTER TABLE IF EXISTS users
