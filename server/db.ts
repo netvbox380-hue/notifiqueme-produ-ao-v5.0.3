@@ -163,7 +163,7 @@ export async function getUserByOpenId(openId: string): Promise<User | null> {
         await new Promise((resolve) => setTimeout(resolve, 500));
       } else {
         console.error("[Database] ❌ Failed to get user after retries:", error);
-        return null;
+        throw error;
       }
     }
   }

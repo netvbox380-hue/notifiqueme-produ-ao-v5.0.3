@@ -42,6 +42,13 @@ async function main() {
     process.exit(1);
   }
 
+  const payload = JSON.parse(text);
+  const result = payload?.[0]?.result?.data?.json;
+  if (result?.success !== true) {
+    console.error("[run-cleanup] incomplete cleanup:", result?.failures ?? "invalid response");
+    process.exitCode = 1;
+    return;
+  }
   console.log(`[run-cleanup] OK ${res.status}:`, text);
 }
 

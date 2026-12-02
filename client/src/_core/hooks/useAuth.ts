@@ -69,6 +69,7 @@ export function useAuth(options?: UseAuthOptions) {
     if (!redirectOnUnauthenticated) return;
     if (meQuery.isLoading || logoutMutation.isPending) return;
     if (state.user) return;
+    if (meQuery.error && meQuery.error.data?.code !== "UNAUTHORIZED") return;
     if (typeof window === "undefined") return;
     const finalRedirectPath = redirectPath || getLoginUrl();
     if (window.location.pathname === finalRedirectPath) return;
@@ -80,6 +81,7 @@ export function useAuth(options?: UseAuthOptions) {
     logoutMutation.isPending,
     meQuery.isLoading,
     state.user,
+    meQuery.error,
   ]);
 
   return {

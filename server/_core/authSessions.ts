@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { authSessions } from "../../drizzle/schema";
 import { getDb } from "../db";
@@ -42,18 +42,4 @@ export async function revokeAuthSession(id: string, userId: number) {
       isNull(authSessions.revokedAt)))
     .returning({ id: authSessions.id });
   return rows.length === 1;
-}
-
-// A stable identity for each pre-upgrade signed token. Domain-separated, no raw token persisted.
-export function legacySessionId(token: string): string {
-  const hex = createHash("sha256").update("notifique-me:legacy-session:v1:").update(token).digest("hex");
-  return `${hex.slice(0,8)}-${hex.slice(8,12)}-8${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;
-}
-
-export async function admitLegacySession(token: string, userId: number, expiresAt: Date) {
-  if (!validUserId(userId) || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) return null;
-  const id = legacySessionId(token);
-  const db = await getDb();
-  await db.insert(authSessions).values({ id, userId, expiresAt }).onConflictDoNothing({ target: authSessions.id });
-  return findActiveAuthSession(id, userId);
 }

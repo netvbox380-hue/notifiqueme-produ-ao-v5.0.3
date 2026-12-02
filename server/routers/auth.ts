@@ -44,7 +44,7 @@ async function finishLogin(ctx:any,user:any,deviceCookie?:string){
   const res=requireRes(ctx); const maxAge=60*60*24*30;
   await ensureTenantAccessOrThrow(user);
   await upsertUser({openId:user.openId,name:user.name,email:user.email,loginMethod:user.loginMethod||"local",lastSignedIn:new Date()} as any);
-  const token=await sdk.createSessionToken(user.openId,{expiresInMs:maxAge*1000});
+  const token=await sdk.createSessionToken(user.openId,{expiresInMs:maxAge*1000,expectedUserId:user.id});
   const cookies=[buildCookie(sessionCookieName(),token,maxAge)];
   if(deviceCookie) cookies.push(buildCookie(DEVICE_COOKIE_NAME,deviceCookie,60*60*24*365));
   res.setHeader("Set-Cookie",cookies);
@@ -88,9 +88,11 @@ export const authRouter=router({
     return finishLogin(ctx,user,raw);
   }),
 
-  logout: protectedProcedure.mutation(async({ctx})=>{
+  logout: publicProcedure.mutation(async({ctx})=>{
     const res=requireRes(ctx);
-    await sdk.revokeRequestSession(ctx.req);
+    // Never report a successful server logout if the database failed.
+    try { await sdk.revokeRequestSession(ctx.req); }
+    catch { throw new TRPCError({code:"INTERNAL_SERVER_ERROR",message:"Não foi possível confirmar a revogação. Tente novamente.",cause:new Error("AUTH_UNAVAILABLE")}); }
     res.setHeader("Set-Cookie",[
       clearCookie(sessionCookieName(),{secure:true,sameSite:"None"}),clearCookie(sessionCookieName(),{secure:false,sameSite:"Lax"}),
     ]);

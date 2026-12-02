@@ -124,6 +124,7 @@ export async function createApp() {
     try {
       const ctx = await createContext({ req, res });
 
+      if (ctx.authUnavailable) return res.status(503).json({ error: "Autenticação temporariamente indisponível" });
       if (!ctx.user) {
         return res.status(401).json({ error: "Não autenticado" });
       }
@@ -302,6 +303,10 @@ export async function createApp() {
   const trpcHandler = createExpressMiddleware({
     router: appRouter,
     createContext,
+    responseMeta({ errors }) {
+      if (errors.length && errors.every(error => error.cause?.message === "AUTH_UNAVAILABLE")) return { status: 503 };
+      return {};
+    },
   });
 
   app.use("/api/trpc", cors(corsOptions), trpcHandler);

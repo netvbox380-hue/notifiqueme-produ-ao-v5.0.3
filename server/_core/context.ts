@@ -8,6 +8,9 @@ export type TrpcContext = {
   req: CreateExpressContextOptions["req"];
   res: CreateExpressContextOptions["res"];
   user: User | null;
+  // Present only in real HTTP contexts; each protected procedure rechecks admission.
+  refreshAuth?: () => Promise<User | null>;
+  authUnavailable?: boolean;
 
   // ✅ Nome do cookie de sessão (debug/consistência)
   sessionCookieName: string;
@@ -17,6 +20,8 @@ export async function createContext(
   opts: CreateExpressContextOptions
 ): Promise<TrpcContext> {
   let user: User | null = null;
+  let authUnavailable = false;
+  const refreshAuth = async () => (await sdk.authenticateRequest(opts.req))?.user ?? null;
 
   // ✅ fonte única (mantém compatibilidade)
   const sessionCookieName =
@@ -35,6 +40,7 @@ export async function createContext(
       }
     } catch (error) {
       user = null;
+      authUnavailable = true;
 
       if (!ENV.isProduction) {
         console.warn("[Auth] Context auth failed:", {
@@ -50,6 +56,8 @@ export async function createContext(
     req: opts.req,
     res: opts.res,
     user,
+    refreshAuth,
+    authUnavailable,
     sessionCookieName,
   };
 }

@@ -3,14 +3,13 @@ import type { Request } from "express";
 import { SignJWT, jwtVerify } from "jose";
 import { ENV } from "./env";
 import { getUserByOpenId } from "../db";
-import { createAuthSession, findActiveAuthSession, admitLegacySession, revokeAuthSession } from "./authSessions";
+import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
 
 const WEB_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-// Fixed migration boundary; cannot be extended by restarting the service.
-const LEGACY_CUTOFF = Date.parse("2027-01-31T00:00:00Z");
 
 type CreateTokenOptions = {
   expiresInMs?: number; // default 30d
+  expectedUserId?: number;
 };
 
 // ✅ fonte única de cookie name
@@ -66,8 +65,7 @@ async function verifySessionToken(token: string) {
       !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp) ||
       payload.iat > Math.floor(Date.now() / 1000) || payload.exp <= payload.iat ||
       payload.exp - payload.iat > WEB_SESSION_MS / 1000) throw new Error("Invalid session claims");
-  if (payload.jti !== undefined && (typeof payload.jti !== "string" || payload.kind !== "web-session-v1")) throw new Error("Invalid session type");
-  if (payload.jti === undefined && payload.kind !== undefined) throw new Error("Invalid legacy session");
+  if (typeof payload.jti !== "string" || payload.kind !== "web-session-v1") throw new Error("Invalid session type");
 
   return {
     openId,
@@ -80,7 +78,7 @@ async function createSessionToken(openId: string, opts?: CreateTokenOptions) {
   const expiresInMs = opts?.expiresInMs ?? WEB_SESSION_MS;
   if (!Number.isFinite(expiresInMs) || expiresInMs < 1000 || expiresInMs > WEB_SESSION_MS) throw new Error("Invalid session lifetime");
   const user = await getUserByOpenId(openId);
-  if (!user) throw new Error("Session user unavailable");
+  if (!user || (opts?.expectedUserId !== undefined && user.id !== opts.expectedUserId)) throw new Error("Session user unavailable");
   const now = Math.floor(Date.now() / 1000);
   const exp = now + Math.floor(expiresInMs / 1000);
   const session = await createAuthSession(user.id, new Date(exp * 1000));
@@ -97,14 +95,12 @@ async function createSessionToken(openId: string, opts?: CreateTokenOptions) {
 async function authenticateRequest(req: Request) {
   const token = parseCookieHeader(req.headers.cookie)[COOKIE_NAME];
   if (!token) return null;
-  const { openId, payload } = await verifySessionToken(token);
+  let verified: Awaited<ReturnType<typeof verifySessionToken>>;
+  try { verified = await verifySessionToken(token); } catch { return null; }
+  const { openId, payload } = verified;
   const user = await getUserByOpenId(openId);
   if (!user) return null;
-  const session = typeof payload.jti === "string"
-    ? await findActiveAuthSession(payload.jti, user.id)
-    : Date.now() < LEGACY_CUTOFF
-      ? await admitLegacySession(token, user.id, new Date(Math.min(payload.exp! * 1000, LEGACY_CUTOFF)))
-      : null;
+  const session = await findActiveAuthSession(payload.jti!, user.id);
   if (!session) return null;
   return { openId, user, sessionId: session.id };
 }

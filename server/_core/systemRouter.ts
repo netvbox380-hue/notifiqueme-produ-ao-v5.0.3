@@ -12,7 +12,7 @@ import {
   diagnosticCaptures,
   authSessions,
 } from "../../drizzle/schema";
-import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { checkAndConsumeCredits } from "./credits";
 import { getTenantStatusInfo } from "./tenantAccess";
@@ -387,17 +387,31 @@ export const systemRouter = router({
 
       const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
 
+      let deletedSessions = 0;
+      const failures: string[] = [];
+      try {
+        for (let i = 0; i < maxBatches; i++) {
+          const expired = await db.select({ id: authSessions.id }).from(authSessions)
+            .where(lte(authSessions.expiresAt, sql`now()`)).orderBy(authSessions.expiresAt, authSessions.id).limit(batchSize);
+          if (!expired.length) break;
+          const removed = await db.delete(authSessions).where(and(inArray(authSessions.id, expired.map(row => row.id)), lte(authSessions.expiresAt, sql`now()`))).returning({ id: authSessions.id });
+          deletedSessions += removed.length;
+          if (expired.length < batchSize) break;
+        }
+      } catch { failures.push("sessions"); }
+
       let deletedNotifications = 0;
       let deletedDeliveries = 0;
       let batches = 0;
       let done = false;
 
+      try {
       while (batches < maxBatches) {
         batches++;
         const idsRows = await db
           .select({ id: notifications.id })
           .from(notifications)
-          .where(sql`${notifications.createdAt} < ${cutoff as any}`)
+          .where(lt(notifications.createdAt, cutoff))
           .orderBy(sql`${notifications.id} ASC`)
           .limit(batchSize);
 
@@ -407,26 +421,30 @@ export const systemRouter = router({
           break;
         }
 
-        await db.delete(deliveries).where(inArray(deliveries.notificationId, ids));
-        await db.delete(notifications).where(inArray(notifications.id, ids));
-
-        deletedNotifications += ids.length;
+        const removed = await db.transaction(async tx => {
+          const deliveryRows = await tx.delete(deliveries).where(inArray(deliveries.notificationId, ids)).returning({ id: deliveries.id });
+          const notificationRows = await tx.delete(notifications).where(inArray(notifications.id, ids)).returning({ id: notifications.id });
+          return { deliveries: deliveryRows.length, notifications: notificationRows.length };
+        });
+        deletedDeliveries += removed.deliveries;
+        deletedNotifications += removed.notifications;
       }
 
-      const expiredCaptures = await db
-        .delete(diagnosticCaptures)
-        .where(lte(diagnosticCaptures.expiresAt, new Date()))
-        .returning({ id: diagnosticCaptures.id });
-
-      const expiredSessions = await db.delete(authSessions)
-        .where(lte(authSessions.expiresAt, sql`now()`)).returning({ id: authSessions.id });
+      } catch { failures.push("notifications"); }
+      let deletedDiagnosticCaptures = 0;
+      try {
+        const expiredCaptures = await db.delete(diagnosticCaptures)
+          .where(lte(diagnosticCaptures.expiresAt, new Date())).returning({ id: diagnosticCaptures.id });
+        deletedDiagnosticCaptures = expiredCaptures.length;
+      } catch { failures.push("diagnostics"); }
 
       return {
-        success: true,
-        deletedSessions: expiredSessions.length,
+        success: failures.length === 0,
+        failures,
+        deletedSessions,
         deletedNotifications,
         deletedDeliveries,
-        deletedDiagnosticCaptures: expiredCaptures.length,
+        deletedDiagnosticCaptures,
         batches,
         done,
       };

@@ -5,11 +5,11 @@ vi.mock("./env", () => ({ ENV: { sessionSecret: "test-only-session-secret", sess
 vi.mock("../db", () => ({ getUserByOpenId: vi.fn() }));
 vi.mock("./authSessions", () => ({
   createAuthSession: vi.fn(), findActiveAuthSession: vi.fn(),
-  admitLegacySession: vi.fn(), revokeAuthSession: vi.fn(),
+  revokeAuthSession: vi.fn(),
 }));
 import { sdk } from "./sdk";
 import { getUserByOpenId } from "../db";
-import { createAuthSession, findActiveAuthSession, admitLegacySession, revokeAuthSession } from "./authSessions";
+import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
 const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const user = { id: 42, openId: "test-user" };
 const row = { id, userId: 42, createdAt: new Date(), expiresAt: new Date(Date.now()+60000), revokedAt: null };
@@ -32,7 +32,7 @@ describe("persistent web sessions", () => {
     const token = await sdk.createSessionToken(user.openId);
     vi.mocked(findActiveAuthSession).mockResolvedValue(null);
     expect(await sdk.authenticateRequest(request(token))).toBeNull();
-    expect(admitLegacySession).not.toHaveBeenCalled();
+    expect(createAuthSession).toHaveBeenCalledTimes(1);
   });
   it("revokes the session associated with the presented token", async () => {
     const token = await sdk.createSessionToken(user.openId);
@@ -44,9 +44,21 @@ describe("persistent web sessions", () => {
     vi.mocked(findActiveAuthSession).mockRejectedValue(new Error("DB unavailable"));
     await expect(sdk.authenticateRequest(request(token))).rejects.toThrow("DB unavailable");
   });
+  it("rejects signed legacy credentials before any user lookup", async () => {
+    const token = await new SignJWT({}).setProtectedHeader({alg:"HS256"})
+      .setSubject(user.openId).setIssuedAt().setExpirationTime("10m")
+      .sign(new TextEncoder().encode("test-only-session-secret"));
+    expect(await sdk.authenticateRequest(request(token))).toBeNull();
+    expect(getUserByOpenId).not.toHaveBeenCalled();
+    expect(createAuthSession).not.toHaveBeenCalled();
+  });
+  it("refuses issuance when the authenticated account identity changed", async () => {
+    await expect(sdk.createSessionToken(user.openId, { expectedUserId: 99 })).rejects.toThrow("Session user unavailable");
+    expect(createAuthSession).not.toHaveBeenCalled();
+  });
   it("rejects tokens without required expiration", async () => {
     const token = await new SignJWT({}).setProtectedHeader({alg:"HS256"})
       .setSubject(user.openId).setIssuedAt().sign(new TextEncoder().encode("test-only-session-secret"));
-    await expect(sdk.authenticateRequest(request(token))).rejects.toThrow();
+    expect(await sdk.authenticateRequest(request(token))).toBeNull();
   });
 });

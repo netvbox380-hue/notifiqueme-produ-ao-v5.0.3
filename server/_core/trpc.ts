@@ -10,6 +10,12 @@ export type TrpcContext = inferAsyncReturnType<typeof createContext>;
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
+  errorFormatter({ shape, error }) {
+    if (error.cause?.message === "AUTH_UNAVAILABLE") {
+      return { ...shape, data: { ...shape.data, httpStatus: 503 } };
+    }
+    return shape;
+  },
 });
 
 export const router = t.router;
@@ -29,7 +35,13 @@ function requireUser(ctx: TrpcContext) {
 }
 
 export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
-  const user = requireUser(ctx);
+  let user;
+  try {
+    user = ctx.refreshAuth ? await ctx.refreshAuth() : ctx.user;
+  } catch {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Autenticação temporariamente indisponível", cause: new Error("AUTH_UNAVAILABLE") });
+  }
+  if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Não autenticado" });
   await ensureTenantAccessOrThrow(user as any);
 
   // Perfis administrativos precisam continuar vinculados a um aparelho confiável.
