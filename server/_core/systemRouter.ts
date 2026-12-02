@@ -10,6 +10,7 @@ import {
   userGroups,
   groups,
   diagnosticCaptures,
+  authSessions,
 } from "../../drizzle/schema";
 import { and, eq, inArray, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -417,8 +418,12 @@ export const systemRouter = router({
         .where(lte(diagnosticCaptures.expiresAt, new Date()))
         .returning({ id: diagnosticCaptures.id });
 
+      const expiredSessions = await db.delete(authSessions)
+        .where(lte(authSessions.expiresAt, sql`now()`)).returning({ id: authSessions.id });
+
       return {
         success: true,
+        deletedSessions: expiredSessions.length,
         deletedNotifications,
         deletedDeliveries,
         deletedDiagnosticCaptures: expiredCaptures.length,

@@ -2,7 +2,7 @@ import type { CreateExpressContextOptions } from "@trpc/server/adapters/express"
 import type { User } from "../../drizzle/schema";
 import { sdk } from "./sdk";
 import { ENV } from "./env";
-import { getUserByOpenId } from "../db";
+
 
 export type TrpcContext = {
   req: CreateExpressContextOptions["req"];
@@ -31,7 +31,7 @@ export async function createContext(
 
       if (auth?.openId) {
         // ✅ buscar usuário real no DB
-        user = await getUserByOpenId(auth.openId);
+        user = auth.user;
       }
     } catch (error) {
       user = null;

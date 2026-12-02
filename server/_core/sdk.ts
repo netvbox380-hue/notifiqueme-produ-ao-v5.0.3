@@ -2,6 +2,12 @@
 import type { Request } from "express";
 import { SignJWT, jwtVerify } from "jose";
 import { ENV } from "./env";
+import { getUserByOpenId } from "../db";
+import { createAuthSession, findActiveAuthSession, admitLegacySession, revokeAuthSession } from "./authSessions";
+
+const WEB_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+// Fixed migration boundary; cannot be extended by restarting the service.
+const LEGACY_CUTOFF = Date.parse("2027-01-31T00:00:00Z");
 
 type CreateTokenOptions = {
   expiresInMs?: number; // default 30d
@@ -52,10 +58,16 @@ async function verifySessionToken(token: string) {
 
   const { payload } = await jwtVerify(token, key, {
     algorithms: ["HS256"],
+    requiredClaims: ["sub", "iat", "exp"],
   });
 
   const openId = typeof payload.sub === "string" ? payload.sub : null;
-  if (!openId) throw new Error("Invalid session token: missing subject (sub)");
+  if (!openId || typeof payload.iat !== "number" || typeof payload.exp !== "number" ||
+      !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp) ||
+      payload.iat > Math.floor(Date.now() / 1000) || payload.exp <= payload.iat ||
+      payload.exp - payload.iat > WEB_SESSION_MS / 1000) throw new Error("Invalid session claims");
+  if (payload.jti !== undefined && (typeof payload.jti !== "string" || payload.kind !== "web-session-v1")) throw new Error("Invalid session type");
+  if (payload.jti === undefined && payload.kind !== undefined) throw new Error("Invalid legacy session");
 
   return {
     openId,
@@ -65,31 +77,41 @@ async function verifySessionToken(token: string) {
 
 async function createSessionToken(openId: string, opts?: CreateTokenOptions) {
   const key = getJwtSecretKey();
-
-  const expiresInMs = opts?.expiresInMs ?? 1000 * 60 * 60 * 24 * 30; // 30d
-  const now = Date.now();
-  const exp = Math.floor((now + expiresInMs) / 1000);
-
-  return await new SignJWT({})
+  const expiresInMs = opts?.expiresInMs ?? WEB_SESSION_MS;
+  if (!Number.isFinite(expiresInMs) || expiresInMs < 1000 || expiresInMs > WEB_SESSION_MS) throw new Error("Invalid session lifetime");
+  const user = await getUserByOpenId(openId);
+  if (!user) throw new Error("Session user unavailable");
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + Math.floor(expiresInMs / 1000);
+  const session = await createAuthSession(user.id, new Date(exp * 1000));
+  return new SignJWT({ kind: "web-session-v1" })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(openId)
-    .setIssuedAt(Math.floor(now / 1000))
+    .setJti(session.id)
+    .setIssuedAt(now)
     .setExpirationTime(exp)
     .sign(key);
 }
 
-/**
- * Retorna { openId } ou null.
- * (Compatível com o fluxo atual do seu context.ts)
- */
+/** All HTTP callers share the same persistent admission check. */
 async function authenticateRequest(req: Request) {
-  const cookies = parseCookieHeader(req.headers.cookie);
-  const token = cookies[COOKIE_NAME];
-
+  const token = parseCookieHeader(req.headers.cookie)[COOKIE_NAME];
   if (!token) return null;
+  const { openId, payload } = await verifySessionToken(token);
+  const user = await getUserByOpenId(openId);
+  if (!user) return null;
+  const session = typeof payload.jti === "string"
+    ? await findActiveAuthSession(payload.jti, user.id)
+    : Date.now() < LEGACY_CUTOFF
+      ? await admitLegacySession(token, user.id, new Date(Math.min(payload.exp! * 1000, LEGACY_CUTOFF)))
+      : null;
+  if (!session) return null;
+  return { openId, user, sessionId: session.id };
+}
 
-  const { openId } = await verifySessionToken(token);
-  return { openId };
+async function revokeRequestSession(req: Request) {
+  const auth = await authenticateRequest(req);
+  if (auth) await revokeAuthSession(auth.sessionId, auth.user.id);
 }
 
 export const sdk = {
@@ -97,4 +119,5 @@ export const sdk = {
   createSessionToken,
   verifySessionToken,
   authenticateRequest,
+  revokeRequestSession,
 };

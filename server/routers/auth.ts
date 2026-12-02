@@ -42,11 +42,12 @@ function sessionCookieName(){ return (sdk as any).COOKIE_NAME?String((sdk as any
 function requestIp(req:any){ return String(req?.headers?.["x-forwarded-for"]||req?.socket?.remoteAddress||"").split(",")[0].trim(); }
 async function finishLogin(ctx:any,user:any,deviceCookie?:string){
   const res=requireRes(ctx); const maxAge=60*60*24*30;
+  await ensureTenantAccessOrThrow(user);
+  await upsertUser({openId:user.openId,name:user.name,email:user.email,loginMethod:user.loginMethod||"local",lastSignedIn:new Date()} as any);
   const token=await sdk.createSessionToken(user.openId,{expiresInMs:maxAge*1000});
   const cookies=[buildCookie(sessionCookieName(),token,maxAge)];
   if(deviceCookie) cookies.push(buildCookie(DEVICE_COOKIE_NAME,deviceCookie,60*60*24*365));
   res.setHeader("Set-Cookie",cookies);
-  await upsertUser({openId:user.openId,name:user.name,email:user.email,loginMethod:user.loginMethod||"local",lastSignedIn:new Date()} as any);
   return {success:true as const,requiresDeviceAuthorization:false as const};
 }
 
@@ -79,6 +80,7 @@ export const authRouter=router({
     await assertRateLimit({req:ctx.req,key:"auth.device",scope:requestIp(ctx.req)||"unknown",limit:10,windowMs:30*60_000});
     let challenge; try{ challenge=await readDeviceChallenge(input.challengeToken); }catch{ throw new TRPCError({code:"UNAUTHORIZED",message:"Solicitação expirada. Faça login novamente."}); }
     const user=await getUserById(challenge.userId); if(!user||!requiresDeviceProtection(user.role)) throw new TRPCError({code:"UNAUTHORIZED",message:"Solicitação inválida"});
+    await ensureTenantAccessOrThrow(user);
     let ok=false; try{ ok=await verifyAuthorizationKey(user.id,input.authorizationKey); }catch(e:any){ throw new TRPCError({code:"TOO_MANY_REQUESTS",message:e.message}); }
     if(!ok) throw new TRPCError({code:"UNAUTHORIZED",message:"Chave de autorização incorreta"});
     const raw=generateDeviceToken();
@@ -88,6 +90,7 @@ export const authRouter=router({
 
   logout: protectedProcedure.mutation(async({ctx})=>{
     const res=requireRes(ctx);
+    await sdk.revokeRequestSession(ctx.req);
     res.setHeader("Set-Cookie",[
       clearCookie(sessionCookieName(),{secure:true,sameSite:"None"}),clearCookie(sessionCookieName(),{secure:false,sameSite:"Lax"}),
     ]);
