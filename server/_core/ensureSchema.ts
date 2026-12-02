@@ -23,7 +23,9 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
   // Login com usuário + senha (hash). Não apaga dados.
   await db.execute(sql`
     ALTER TABLE IF EXISTS users
-      ADD COLUMN IF NOT EXISTS "passwordHash" text;
+      ADD COLUMN IF NOT EXISTS "passwordHash" text,
+      ADD COLUMN IF NOT EXISTS "announcementEnabled" boolean NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS "announcementBody" text;
   `);
 
   await db.execute(sql`
@@ -143,6 +145,8 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uniq_feedback_preset_global_segment_key ON feedback_presets(segment, key) WHERE "tenantId" IS NULL;`);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uniq_feedback_preset_admin_segment_key ON feedback_presets("tenantId", "createdByUserId", segment, key) WHERE "tenantId" IS NOT NULL AND "createdByUserId" IS NOT NULL;`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_feedback_preset_segment ON feedback_presets(segment, active, "order");`);
+
+  await db.execute(sql`ALTER TYPE "deliveryStatus" ADD VALUE IF NOT EXISTS 'read';`);
 
   // Garante valor do enum role para bancos antigos
   await db.execute(sql`

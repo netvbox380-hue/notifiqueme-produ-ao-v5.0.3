@@ -1,4 +1,3 @@
-ALTER TYPE role ADD VALUE IF NOT EXISTS 'reseller';
 -- Script de criação das tabelas para o Notifique-Me
 -- PostgreSQL - Render
 
@@ -18,7 +17,7 @@ EXCEPTION
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE role AS ENUM ('user', 'admin', 'owner');
+    CREATE TYPE role AS ENUM ('user', 'admin', 'owner', 'reseller');
 EXCEPTION
     WHEN duplicate_object THEN null;
 END $$;
@@ -42,7 +41,7 @@ EXCEPTION
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE "deliveryStatus" AS ENUM ('sent', 'delivered', 'failed');
+    CREATE TYPE "deliveryStatus" AS ENUM ('sent', 'delivered', 'failed', 'read');
 EXCEPTION
     WHEN duplicate_object THEN null;
 END $$;
@@ -110,6 +109,8 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(320),
     "loginMethod" VARCHAR(64),
     "passwordHash" TEXT,
+    "announcementEnabled" BOOLEAN NOT NULL DEFAULT FALSE,
+    "announcementBody" TEXT,
     role role NOT NULL DEFAULT 'user',
     "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(),
     "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -119,6 +120,8 @@ CREATE TABLE IF NOT EXISTS users (
 -- Garantir colunas novas em bases existentes (sem apagar dados)
 ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS "createdByAdminId" INTEGER;
 ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS "passwordHash" TEXT;
+ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS "announcementEnabled" BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS "announcementBody" TEXT;
 
 -- ============================
 -- Tabela de Grupos
@@ -226,12 +229,12 @@ CREATE TABLE IF NOT EXISTS deliveries (
     "isRead" BOOLEAN DEFAULT FALSE,
     "errorMessage" TEXT,
     -- ✅ faltava no SQL (existe no Drizzle)
-    feedback "deliveryFeedback",
+    feedback TEXT,
     "feedbackAt" TIMESTAMP
 );
 
 -- ✅ garantir colunas em bases existentes
-ALTER TABLE IF EXISTS deliveries ADD COLUMN IF NOT EXISTS feedback "deliveryFeedback";
+ALTER TABLE IF EXISTS deliveries ADD COLUMN IF NOT EXISTS feedback TEXT;
 ALTER TABLE IF EXISTS deliveries ADD COLUMN IF NOT EXISTS "feedbackAt" TIMESTAMP;
 
 -- ============================
@@ -420,3 +423,7 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 );
 CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+
+-- Existing enum types may predate these values.
+ALTER TYPE role ADD VALUE IF NOT EXISTS 'reseller';
+ALTER TYPE "deliveryStatus" ADD VALUE IF NOT EXISTS 'read';

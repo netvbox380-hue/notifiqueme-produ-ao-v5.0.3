@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import type { User, InsertUser } from "../drizzle/schema";
@@ -7,67 +7,39 @@ import { ENV } from "./_core/env";
 import { ensureSchema } from "./_core/ensureSchema";
 
 let _db: ReturnType<typeof drizzle> | null = null;
-let _client: ReturnType<typeof postgres> | null = null;
+let _dbInitPromise: Promise<ReturnType<typeof drizzle>> | null = null;
 
-// ✅ evita corrida (ensureSchema rodar várias vezes em paralelo)
-let _dbInitPromise: Promise<void> | null = null;
-
-// ✅ Logger detalhado do Drizzle (apenas em dev)
-const drizzleLogger = {
-  logQuery(query: string, params?: unknown[]) {
-    console.log("🟦 [DRIZZLE] SQL:", query);
-    if (params && params.length) {
-      console.log("🟨 [DRIZZLE] PARAMS:", JSON.stringify(params));
-    }
-  },
-};
+async function initializeDb() {
+  const client = postgres(ENV.databaseUrl, {
+    ssl: { rejectUnauthorized: false },
+    max: 10,
+    idle_timeout: 20,
+    connect_timeout: 10,
+  });
+  try {
+    const candidate = drizzle(client);
+    // Serialize schema changes across web/worker processes on one transaction.
+    await candidate.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(726418031)`);
+      await ensureSchema(tx as unknown as Parameters<typeof ensureSchema>[0]);
+    });
+    _db = candidate;
+    return candidate;
+  } catch (error) {
+    await client.end({ timeout: 5 }).catch(() => undefined);
+    throw error;
+  }
+}
 
 export async function getDb(): Promise<NonNullable<typeof _db>> {
   if (_db) return _db;
-
-  if (!ENV.databaseUrl) {
-    throw new Error("[Database] DATABASE_URL ausente (ENV.databaseUrl vazio).");
-  }
-
-  // ✅ garante inicialização única
+  if (!ENV.databaseUrl) throw new Error("[Database] DATABASE_URL ausente.");
   if (!_dbInitPromise) {
-    _dbInitPromise = (async () => {
-      try {
-        _client = postgres(ENV.databaseUrl, {
-          ssl: { rejectUnauthorized: false },
-          max: 10,
-          idle_timeout: 20,
-          connect_timeout: 10,
-        });
-
-        _db = drizzle(_client, {
-          logger: ENV.isProduction ? undefined : drizzleLogger,
-        });
-
-        console.log("[Database] ✅ Conexão estabelecida com sucesso");
-
-        // ✅ Garantir schema/tabelas/colunas necessárias (SEM apagar dados)
-        try {
-          await ensureSchema(_db);
-          console.log("[Database] ✅ Schema verificado/ajustado com sucesso");
-        } catch (schemaErr) {
-          console.error(
-            "[Database] ⚠️ Falha ao garantir schema (continuando):",
-            schemaErr
-          );
-        }
-      } catch (error) {
-        console.error("[Database] ❌ Failed to connect:", error);
-        _db = null;
-        _client = null;
-        _dbInitPromise = null;
-      }
-    })();
+    _dbInitPromise = initializeDb().finally(() => {
+      _dbInitPromise = null;
+    });
   }
-
-  await _dbInitPromise;
-  if (!_db) throw new Error("[Database] Falha ao inicializar a conexão.");
-  return _db;
+  return _dbInitPromise;
 }
 
 // Função para verificar se é o owner do sistema

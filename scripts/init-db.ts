@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
 import { hashPassword } from "../server/_core/password";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { ensureSchema } from "../server/_core/ensureSchema";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,7 +38,16 @@ async function main() {
 
   try {
     console.log("[init-db] Running create-tables.sql...");
-    await client.query(sql);
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT pg_advisory_xact_lock(726418031)");
+      await client.query(sql);
+      await ensureSchema(drizzle(client) as unknown as Parameters<typeof ensureSchema>[0]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
 
     const ownerOpenId = process.env.OWNER_OPEN_ID;
     const ownerPassword = process.env.OWNER_PASSWORD;
