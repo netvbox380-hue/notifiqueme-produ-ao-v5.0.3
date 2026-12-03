@@ -34,24 +34,9 @@ function requireUser(ctx: TrpcContext) {
   return user;
 }
 
-export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
-  let user;
+export async function assertAuthenticatedAccess(user: NonNullable<TrpcContext["user"]>, req: TrpcContext["req"]) {
   try {
-    user = ctx.refreshAuth ? await ctx.refreshAuth() : ctx.user;
-  } catch {
-    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Autenticação temporariamente indisponível", cause: new Error("AUTH_UNAVAILABLE") });
-  }
-  if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Não autenticado" });
-  await ensureTenantAccessOrThrow(user as any);
-
-  // Perfis administrativos precisam continuar vinculados a um aparelho confiável.
-  // Isso torna a revogação efetiva mesmo que o cookie de sessão ainda não tenha expirado.
-  if (requiresDeviceProtection(user.role)) {
-    const rawDevice = parseCookies((ctx.req as any)?.headers?.cookie)[DEVICE_COOKIE_NAME];
-    if (!(await isTrustedDevice(user.id, rawDevice))) {
-      throw new TRPCError({ code: "UNAUTHORIZED", message: "Aparelho não autorizado ou revogado" });
-    }
-  }
+    await assertAuthenticatedAccess(user, ctx.req);
 
   return next({ ctx: { ...ctx, user } });
 });

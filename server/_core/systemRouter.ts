@@ -11,6 +11,7 @@ import {
   groups,
   diagnosticCaptures,
   authSessions,
+  rateLimits,
 } from "../../drizzle/schema";
 import { and, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -400,6 +401,20 @@ export const systemRouter = router({
         }
       } catch { failures.push("sessions"); }
 
+      let deletedRateLimits = 0;
+      try {
+        for (let i = 0; i < maxBatches; i++) {
+          const expired = await db.select({ key: rateLimits.key }).from(rateLimits)
+            .where(lte(rateLimits.resetAt, sql`now()`)).orderBy(rateLimits.resetAt, rateLimits.key).limit(batchSize);
+          if (!expired.length) break;
+          const removed = await db.delete(rateLimits)
+            .where(and(inArray(rateLimits.key, expired.map(row => row.key)), lte(rateLimits.resetAt, sql`now()`)))
+            .returning({ key: rateLimits.key });
+          deletedRateLimits += removed.length;
+          if (expired.length < batchSize) break;
+        }
+      } catch { failures.push("rate_limits"); }
+
       let deletedNotifications = 0;
       let deletedDeliveries = 0;
       let batches = 0;
@@ -442,6 +457,7 @@ export const systemRouter = router({
         success: failures.length === 0,
         failures,
         deletedSessions,
+        deletedRateLimits,
         deletedNotifications,
         deletedDeliveries,
         deletedDiagnosticCaptures,

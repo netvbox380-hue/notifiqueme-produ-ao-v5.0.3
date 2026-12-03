@@ -168,6 +168,13 @@ export const authSessions = pgTable("auth_sessions", {
 }));
 
 /** Convites de indicação criados por usuários finais. */
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  resetAt: timestamp("resetAt").notNull(),
+  updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+}, (t) => ({ resetIdx: index("idx_rate_limits_resetAt").on(t.resetAt) }));
+
 export const referralInvites = pgTable("referral_invites", {
   id: serial("id").primaryKey(),
   tenantId: integer("tenantId").notNull().references(() => tenants.id, { onDelete: "cascade" }),

@@ -1,61 +1,15 @@
-
 import { TRPCError } from "@trpc/server";
 import { sql } from "drizzle-orm";
 import { getDb } from "../db";
 
-type Entry = { count: number; resetAt: number };
-
-const buckets = new Map<string, Entry>();
-
-function now() {
-  return Date.now();
-}
-
 function getIp(req: any) {
-  const xf = req?.headers?.["x-forwarded-for"];
-  if (typeof xf === "string" && xf.trim()) return xf.split(",")[0].trim();
-  return (
-    req?.ip ||
-    req?.socket?.remoteAddress ||
-    (req?.connection && req.connection.remoteAddress) ||
-    "unknown"
-  );
+  return String(req?.ip || req?.socket?.remoteAddress || req?.connection?.remoteAddress || "unknown");
 }
 
 function buildKey(params: { req: any; key: string; scope?: string | number | null }) {
-  const ip = getIp(params.req);
   const scope = String(params.scope ?? "").trim();
+  const ip = getIp(params.req);
   return scope ? `${params.key}:${ip}:${scope}` : `${params.key}:${ip}`;
-}
-
-function assertTooManyRequests(resetAt: number) {
-  const seconds = Math.max(1, Math.ceil((resetAt - now()) / 1000));
-  throw new TRPCError({
-    code: "TOO_MANY_REQUESTS",
-    message: `Muitas requisições. Tente novamente em ${seconds}s.`,
-  });
-}
-
-function assertRateLimitMemory(params: {
-  req: any;
-  key: string;
-  limit: number;
-  windowMs: number;
-  scope?: string | number | null;
-}) {
-  const k = buildKey(params);
-  const t = now();
-  const e = buckets.get(k);
-
-  if (!e || t >= e.resetAt) {
-    buckets.set(k, { count: 1, resetAt: t + params.windowMs });
-    return;
-  }
-
-  e.count += 1;
-  if (e.count > params.limit) {
-    assertTooManyRequests(e.resetAt);
-  }
 }
 
 export async function assertRateLimit(params: {
@@ -65,54 +19,55 @@ export async function assertRateLimit(params: {
   windowMs: number;
   scope?: string | number | null;
 }) {
-  const k = buildKey(params);
-  const t = now();
-  const resetAt = new Date(t + params.windowMs);
+  if (!Number.isSafeInteger(params.limit) || params.limit < 1 ||
+      !Number.isSafeInteger(params.windowMs) || params.windowMs < 1) {
+    throw new Error("Invalid rate limit policy");
+  }
 
+  const key = buildKey(params);
   try {
     const db = await getDb();
-    if (!db) {
-      assertRateLimitMemory(params);
-      return;
-    }
+    if (!db) throw new Error("Database unavailable");
 
-    const existingRes: any = await db.execute(sql`
-      SELECT "count", "resetAt"
-      FROM "rate_limits"
-      WHERE "key" = ${k}
-      LIMIT 1
-    `);
-    const existingRows = existingRes?.rows ?? existingRes ?? [];
-    const existing = existingRows[0] as { count?: number; resetAt?: Date | string } | undefined;
-
-    if (!existing || !existing.resetAt || new Date(existing.resetAt).getTime() <= t) {
-      await db.execute(sql`
-        INSERT INTO "rate_limits" ("key", "count", "resetAt", "updatedAt")
-        VALUES (${k}, 1, ${resetAt}, NOW())
-        ON CONFLICT ("key") DO UPDATE
-        SET "count" = 1,
-            "resetAt" = ${resetAt},
-            "updatedAt" = NOW()
-      `);
-      return;
-    }
-
-    const currentCount = Number(existing.count ?? 0) + 1;
-    const currentResetAt = new Date(existing.resetAt).getTime();
-
-    await db.execute(sql`
-      UPDATE "rate_limits"
-      SET "count" = ${currentCount},
-          "updatedAt" = NOW()
-      WHERE "key" = ${k}
+    const result: any = await db.execute(sql`
+      INSERT INTO "rate_limits" ("key", "count", "resetAt", "updatedAt")
+      VALUES (
+        ${key},
+        1,
+        (statement_timestamp() AT TIME ZONE 'UTC') + (${params.windowMs} * INTERVAL '1 millisecond'),
+        statement_timestamp() AT TIME ZONE 'UTC'
+      )
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = CASE
+          WHEN "rate_limits"."resetAt" <= (statement_timestamp() AT TIME ZONE 'UTC') THEN 1
+          ELSE LEAST("rate_limits"."count"::bigint + 1, 2147483647)::integer
+        END,
+        "resetAt" = CASE
+          WHEN "rate_limits"."resetAt" <= (statement_timestamp() AT TIME ZONE 'UTC') THEN EXCLUDED."resetAt"
+          ELSE "rate_limits"."resetAt"
+        END,
+        "updatedAt" = statement_timestamp() AT TIME ZONE 'UTC'
+      RETURNING "count",
+        GREATEST(1, CEIL(EXTRACT(EPOCH FROM ("resetAt" - (statement_timestamp() AT TIME ZONE 'UTC')))))::integer AS "retryAfter"
     `);
 
-    if (currentCount > params.limit) {
-      assertTooManyRequests(currentResetAt);
+    const rows = result?.rows ?? result;
+    const row = rows?.[0];
+    if (!row || !Number.isFinite(Number(row.count))) throw new Error("Rate limit database response invalid");
+
+    if (Number(row.count) > params.limit) {
+      const seconds = Math.max(1, Number(row.retryAfter) || 1);
+      throw new TRPCError({
+        code: "TOO_MANY_REQUESTS",
+        message: `Muitas requisições. Tente novamente em ${seconds}s.`,
+      });
     }
   } catch (error) {
     if (error instanceof TRPCError) throw error;
-    console.warn("[RateLimit] fallback para memória:", error);
-    assertRateLimitMemory(params);
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Controle de segurança temporariamente indisponível",
+      cause: new Error("AUTH_UNAVAILABLE"),
+    });
   }
 }

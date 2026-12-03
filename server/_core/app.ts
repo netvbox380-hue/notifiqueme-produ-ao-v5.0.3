@@ -9,6 +9,8 @@ import { and, eq } from "drizzle-orm";
 import { storageGet } from "../storage";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { assertTenantInScopeOrThrow } from "./ownership";
+import { assertAuthenticatedAccess } from "./trpc";
+import { TRPCError } from "@trpc/server";
 
 import { registerOAuthRoutes } from "./oauth";
 import { appRouter } from "../routers";
@@ -128,6 +130,7 @@ export async function createApp() {
       if (!ctx.user) {
         return res.status(401).json({ error: "Não autenticado" });
       }
+      await assertAuthenticatedAccess(ctx.user, req);
 
       const fileKey = String(req.query.fileKey || "").trim();
 
@@ -248,6 +251,10 @@ export async function createApp() {
       const buf = Buffer.from(await upstream.arrayBuffer());
       res.end(buf);
     } catch (e) {
+      if (e instanceof TRPCError) {
+        const status = e.cause?.message === "AUTH_UNAVAILABLE" ? 503 : e.code === "UNAUTHORIZED" ? 401 : e.code === "FORBIDDEN" ? 403 : 500;
+        return res.status(status).json({ error: e.message });
+      }
       console.error("[media proxy] error:", e);
       return res.status(500).json({ error: "Falha ao carregar mídia" });
     }
