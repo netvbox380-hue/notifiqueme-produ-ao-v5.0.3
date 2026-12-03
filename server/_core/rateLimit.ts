@@ -3,8 +3,8 @@ import { sql } from "drizzle-orm";
 import { getDb } from "../db";
 
 function getIp(req: any) {
-  const forwarded = req?.headers?.["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim()) return forwarded.split(",")[0].trim();
+  // Express req.ip respects the explicitly configured trusted-proxy hop.
+  // Never trust an arbitrary client-supplied X-Forwarded-For value here.
   return String(req?.ip || req?.socket?.remoteAddress || req?.connection?.remoteAddress || "unknown");
 }
 

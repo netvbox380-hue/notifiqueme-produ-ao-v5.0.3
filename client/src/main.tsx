@@ -29,22 +29,9 @@ if (typeof window !== "undefined") {
 }
 
 
-function invalidateCentralAuthAfterUnauthorized(error: any, sourcePath?: string) {
-  if (error?.data?.code !== "UNAUTHORIZED" || sourcePath === "auth.me") return;
-  void queryClient.invalidateQueries({
-    predicate: query => {
-      const first = query.queryKey[0];
-      return Array.isArray(first) && first.join(".") === "auth.me";
-    },
-  });
-}
-
 queryClient.getQueryCache().subscribe((event) => {
   if (event.type === "updated" && event.action.type === "error") {
-    const error: any = event.query.state.error;
-    const first = event.query.queryKey[0];
-    const sourcePath = Array.isArray(first) ? first.join(".") : undefined;
-    invalidateCentralAuthAfterUnauthorized(error, sourcePath);
+    const error = event.query.state.error;
     writeDiagnosticLog("error", "trpc.query", "Falha em consulta da API", error);
     console.error("[API Query Error]", error);
   }
@@ -53,7 +40,6 @@ queryClient.getQueryCache().subscribe((event) => {
 queryClient.getMutationCache().subscribe((event) => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.mutation.state.error;
-    invalidateCentralAuthAfterUnauthorized(error);
     writeDiagnosticLog("error", "trpc.mutation", "Falha em alteração da API", error);
     console.error("[API Mutation Error]", error);
   }

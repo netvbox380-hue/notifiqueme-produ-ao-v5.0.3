@@ -139,7 +139,7 @@ export async function createApp() {
       }
 
       const db = await getDb();
-      if (!db) return res.status(500).json({ error: "Banco indisponível" });
+      if (!db) return res.status(503).json({ error: "Banco temporariamente indisponível" });
 
       const row = (
         await db.select().from(files).where(eq(files.fileKey, fileKey)).limit(1)
