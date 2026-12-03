@@ -29,27 +29,9 @@ if (typeof window !== "undefined") {
 }
 
 
-const handleApiError = (error: unknown) => {
-  if (!(error instanceof TRPCClientError)) return;
-  if (typeof window === "undefined") return;
-
-  const isUnauthorized = error.message === UNAUTHED_ERR_MSG;
-
-  if (isUnauthorized) {
-    console.warn("[Auth] Sessão expirada ou inválida.");
-
-    if (window.location.pathname !== "/login") {
-      console.log("[Auth] Redirecionando para login...");
-      queryClient.clear();
-      window.location.replace("/login");
-    }
-  }
-};
-
 queryClient.getQueryCache().subscribe((event) => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.query.state.error;
-    handleApiError(error);
     writeDiagnosticLog("error", "trpc.query", "Falha em consulta da API", error);
     console.error("[API Query Error]", error);
   }
@@ -58,7 +40,6 @@ queryClient.getQueryCache().subscribe((event) => {
 queryClient.getMutationCache().subscribe((event) => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.mutation.state.error;
-    handleApiError(error);
     writeDiagnosticLog("error", "trpc.mutation", "Falha em alteração da API", error);
     console.error("[API Mutation Error]", error);
   }

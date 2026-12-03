@@ -20,6 +20,8 @@ interface AuthContextType {
   userData: UserData | null;
   loading: boolean;
   isAuthenticated: boolean;
+  status: "loading" | "authenticated" | "unauthenticated" | "restricted" | "unavailable";
+  error: unknown;
 
   // flags
   isAdmin: boolean; // owner OU admin com tenant
@@ -63,7 +65,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const meQuery = trpc.auth.me.useQuery(undefined, {
     retry: false,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
     onError: (err: any) => {
       // ✅ evita estado “fantasma” quando sessão expira
       // (instanceof pode falhar no bundle, então checamos o formato)
@@ -128,12 +131,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Logout não pode ficar bloqueado por falha de rede/push.
     }
 
-    // ✅ NÃO pode travar UX: “Sair” deve funcionar mesmo se a API falhar
+    // A saída local só é confirmada após revogação no servidor.
+    // 401 significa que a sessão já não é válida; 503/rede deve preservar o estado.
     try {
       await logoutMutation.mutateAsync();
-    } catch {
-      // ignora (rede / já deslogado / cookie expirou)
-    } finally {
+    } catch (error: any) {
+      if (error?.data?.code !== "UNAUTHORIZED") throw error;
+    }
+    {
       window.dispatchEvent(new Event("notifique-me:auth-session-ended"));
 
       // Fronteira forte de sessão: nenhuma query da conta/tenant anterior
@@ -160,7 +165,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await utils.auth.me.refetch();
   }, [utils.auth.me]);
 
-  const userData = normalizeMe(meQuery.data);
+  const authCode = (meQuery.error as any)?.data?.code;
+  const status: AuthContextType["status"] = meQuery.isLoading
+    ? "loading"
+    : meQuery.isError
+      ? authCode === "UNAUTHORIZED" ? "unauthenticated" : authCode === "FORBIDDEN" ? "restricted" : "unavailable"
+      : normalizeMe(meQuery.data) ? "authenticated" : "unauthenticated";
+  const userData = status === "authenticated" ? normalizeMe(meQuery.data) : null;
 
   const value = useMemo<AuthContextType>(() => {
     const role = userData?.role;
@@ -173,9 +184,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return {
       userData,
+      status,
+      error: meQuery.error,
       loading:
         meQuery.isLoading ||
-        meQuery.isFetching ||
         loginMutation.isPending ||
         authorizeDeviceMutation.isPending ||
         logoutMutation.isPending,
@@ -194,6 +206,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [
     userData,
+    status,
+    meQuery.error,
     meQuery.isLoading,
     meQuery.isFetching,
     loginMutation.isPending,

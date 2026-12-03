@@ -44,7 +44,20 @@ function ProtectedRoute({
   requireAdmin?: boolean;
   requireUser?: boolean;
 }) {
-  const { loading, isAuthenticated, userData, isOwner, isAdmin, isUser, isReseller } = useAuth();
+  const { loading, status, refresh, logout, isAuthenticated, userData, isOwner, isAdmin, isUser, isReseller } = useAuth();
+
+  if (status === "unavailable" || status === "restricted") {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <div className="max-w-md space-y-4 text-center" role="status">
+          <h1 className="text-xl font-semibold">{status === "restricted" ? "Acesso restrito" : "Serviço temporariamente indisponível"}</h1>
+          <p className="text-sm text-muted-foreground">{status === "restricted" ? "Esta conta está temporariamente sem autorização de acesso." : "Não foi possível validar sua sessão. Ela não foi encerrada. Verifique a conexão e tente novamente."}</p>
+          <button className="rounded border px-4 py-2" onClick={() => void refresh()}>Tentar novamente</button>
+          <button className="ml-3 text-sm underline" onClick={() => void logout().catch(() => toast.error("Não foi possível confirmar a saída. Tente novamente."))}>Sair</button>
+        </div>
+      </div>
+    );
+  }
 
   if (loading) {
     return (

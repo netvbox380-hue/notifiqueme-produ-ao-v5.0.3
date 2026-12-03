@@ -583,20 +583,10 @@ export default function UserNotifications() {
 
   async function handleLogout() {
     try {
-      // O AuthContext remove do backend somente a associação da subscription
-      // com a conta atual. O Service Worker, a subscription local e os caches
-      // estruturais do PWA permanecem intactos para evitar reinstalações e
-      // falhas temporárias no próximo login.
       await logout();
+      try { await setNativeBadge(0); } catch {}
     } catch {
-      // O logout local continua mesmo em caso de falha de rede/API.
-    } finally {
-      // Remove apenas o indicador visual pertencente à sessão encerrada.
-      try {
-        await setNativeBadge(0);
-      } catch {}
-
-      window.location.href = "/login";
+      toast.error("Não foi possível confirmar a saída. Tente novamente.");
     }
   }
 
