@@ -6,7 +6,7 @@ import { Readable } from "stream";
 import { getDb } from "../db";
 import { files, deliveries, tenants } from "../../drizzle/schema";
 import { and, eq } from "drizzle-orm";
-import { storageGet } from "../storage";
+import { storageGet, LOCAL_UPLOADS_DIR } from "../storage";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { assertTenantInScopeOrThrow } from "./ownership";
 import { assertAuthenticatedAccess } from "./trpc";
@@ -39,6 +39,10 @@ function isPrivateLanOrigin(o: string) {
  */
 export async function createApp() {
   const app = express();
+  // Direct/local requests trust no forwarding headers by default. Configure trusted proxy hops explicitly.
+  const proxyHops = process.env.TRUST_PROXY_HOPS ?? (process.env.RENDER === "true" ? "1" : "0");
+  if (!/^\d+$/.test(proxyHops) || Number(proxyHops) > 5) throw new Error("Invalid TRUST_PROXY_HOPS");
+  app.set("trust proxy", Number(proxyHops));
 
   // Em produção, não deixa subir sem segredos
   if (ENV.isProduction) {
@@ -132,9 +136,9 @@ export async function createApp() {
       }
       await assertAuthenticatedAccess(ctx.user, req);
 
-      const fileKey = String(req.query.fileKey || "").trim();
+      const fileKey = String(req.params[0] ? `uploads/${req.params[0]}` : req.query.fileKey || "").trim();
 
-      if (!fileKey || !fileKey.startsWith("uploads/")) {
+      if (!fileKey || !fileKey.startsWith("uploads/") || fileKey.includes("..") || fileKey.includes("\\") || fileKey.includes("\0")) {
         return res.status(400).json({ error: "fileKey inválido" });
       }
 
@@ -155,7 +159,7 @@ export async function createApp() {
       }
 
       if (role === "admin") {
-        if (!ctx.user.tenantId || Number(row.tenantId) !== Number(ctx.user.tenantId)) {
+        if (!ctx.user.tenantId || Number(row.tenantId) !== Number(ctx.user.tenantId) || Number(row.uploadedBy) !== Number(ctx.user.id)) {
           return res.status(403).json({ error: "Sem acesso" });
         }
       }
@@ -193,9 +197,14 @@ export async function createApp() {
 
       const got = await storageGet(row.fileKey);
 
-      // modo local: redireciona para o static (que suporta Range automaticamente)
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      // Local delivery stays inside the authorized request, including Range/HEAD.
       if (got.url.startsWith("/uploads/")) {
-        return res.redirect(got.url);
+        return res.sendFile(row.fileKey.slice("uploads/".length), { root: LOCAL_UPLOADS_DIR, dotfiles: "deny", cacheControl: false }, error => {
+          if (error && !res.headersSent) res.status((error as any).status === 404 ? 404 : 500).end();
+          else if (error) res.destroy(error);
+        });
       }
 
       // bucket sem suporte local no netlify: retorna erro claro
@@ -218,7 +227,6 @@ export async function createApp() {
         "content-length",
         "content-range",
         "accept-ranges",
-        "cache-control",
         "etag",
         "last-modified",
       ];
@@ -264,6 +272,9 @@ export async function createApp() {
   app.get("/media", mediaHandler);
   // Render/Express direto (sem redirects)
   app.get("/api/media", mediaHandler);
+  app.get("/uploads/*", mediaHandler);
+  // Never fall through to public static middleware for upload paths.
+  app.use("/uploads", (_req, res) => res.status(404).end());
 
 
   // URL pública e estável da logo; o backend renova a URL assinada do storage.
@@ -277,6 +288,10 @@ export async function createApp() {
       if (!tenant?.fileKey) return res.status(404).end();
       const got = await storageGet(tenant.fileKey);
       res.setHeader("Cache-Control", "public, max-age=300, stale-while-revalidate=3600");
+      if (got.url.startsWith("/uploads/")) {
+        if (!tenant.fileKey.startsWith("uploads/") || tenant.fileKey.includes("..") || tenant.fileKey.includes("\\")) return res.status(404).end();
+        return res.sendFile(tenant.fileKey.slice("uploads/".length), { root: LOCAL_UPLOADS_DIR, dotfiles: "deny" });
+      }
       return res.redirect(302, got.url);
     } catch (error) {
       console.error("[tenant-logo]", error);

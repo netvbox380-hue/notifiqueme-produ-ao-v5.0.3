@@ -405,10 +405,10 @@ export const systemRouter = router({
       try {
         for (let i = 0; i < maxBatches; i++) {
           const expired = await db.select({ key: rateLimits.key }).from(rateLimits)
-            .where(lte(rateLimits.resetAt, sql`now()`)).orderBy(rateLimits.resetAt, rateLimits.key).limit(batchSize);
+            .where(lte(rateLimits.resetAt, sql`statement_timestamp() AT TIME ZONE 'UTC'`)).orderBy(rateLimits.resetAt, rateLimits.key).limit(batchSize);
           if (!expired.length) break;
           const removed = await db.delete(rateLimits)
-            .where(and(inArray(rateLimits.key, expired.map(row => row.key)), lte(rateLimits.resetAt, sql`now()`)))
+            .where(and(inArray(rateLimits.key, expired.map(row => row.key)), lte(rateLimits.resetAt, sql`statement_timestamp() AT TIME ZONE 'UTC'`)))
             .returning({ key: rateLimits.key });
           deletedRateLimits += removed.length;
           if (expired.length < batchSize) break;

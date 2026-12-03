@@ -8,14 +8,45 @@ import { ensureSchema } from "./_core/ensureSchema";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 let _dbInitPromise: Promise<ReturnType<typeof drizzle>> | null = null;
+let activeClient: ReturnType<typeof postgres> | null = null;
+let generation = 0;
+let draining: Promise<void> | null = null;
+
+/** Bound security-operation latency and destroy an unhealthy pool, not just its caller. */
+export async function withDbDeadline<T>(operation: () => Promise<T>, timeoutMs = 8000): Promise<T> {
+  const started = generation;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([operation(), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        if (generation === started) {
+          generation++;
+          const old = activeClient;
+          activeClient = null;
+          _db = null;
+          _dbInitPromise = null;
+          if (old) {
+            const closing = old.end({ timeout: 0 }).catch(() => undefined);
+            draining = closing;
+            void closing.finally(() => { if (draining === closing) draining = null; });
+          }
+        }
+        reject(new Error("Database operation deadline exceeded"));
+      }, timeoutMs);
+    })]);
+  } finally { if (timer) clearTimeout(timer); }
+}
 
 async function initializeDb() {
+  const started = generation;
   const client = postgres(ENV.databaseUrl, {
     ssl: { rejectUnauthorized: false },
     max: 10,
     idle_timeout: 20,
-    connect_timeout: 10,
+    connect_timeout: 5,
+    connection: { statement_timeout: 7000, lock_timeout: 5000 },
   });
+  activeClient = client;
   try {
     const candidate = drizzle(client);
     // Serialize schema changes across web/worker processes on one transaction.
@@ -23,6 +54,7 @@ async function initializeDb() {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(726418031)`);
       await ensureSchema(tx as unknown as Parameters<typeof ensureSchema>[0]);
     });
+    if (generation !== started) throw new Error("Database pool superseded");
     _db = candidate;
     return candidate;
   } catch (error) {
@@ -32,12 +64,13 @@ async function initializeDb() {
 }
 
 export async function getDb(): Promise<NonNullable<typeof _db>> {
+  if (draining) await draining;
   if (_db) return _db;
   if (!ENV.databaseUrl) throw new Error("[Database] DATABASE_URL ausente.");
   if (!_dbInitPromise) {
-    _dbInitPromise = initializeDb().finally(() => {
-      _dbInitPromise = null;
-    });
+    const pending = initializeDb();
+    _dbInitPromise = pending;
+    void pending.finally(() => { if (_dbInitPromise === pending) _dbInitPromise = null; }).catch(() => undefined);
   }
   return _dbInitPromise;
 }

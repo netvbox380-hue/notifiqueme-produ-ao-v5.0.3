@@ -7,6 +7,7 @@ import { TRPCError } from "@trpc/server";
 import { ensureTenantAccessOrThrow } from "../_core/tenantAccess";
 import { isValidLoginIdOrEmail, isValidPassword, verifyPassword } from "../_core/password";
 import { assertRateLimit } from "../_core/rateLimit";
+import { requestIp } from "../_core/requestIp";
 import {
   DEVICE_COOKIE_NAME,
   createDeviceChallenge,
@@ -39,7 +40,6 @@ function clearCookie(name:string,opts?:{secure?:boolean;sameSite?:SameSite}) {
 }
 function requireRes(ctx:any){ const res=ctx?.res; if(!res||typeof res.setHeader!=="function") throw new TRPCError({code:"INTERNAL_SERVER_ERROR",message:"Contexto sem resposta HTTP"}); return res; }
 function sessionCookieName(){ return (sdk as any).COOKIE_NAME?String((sdk as any).COOKIE_NAME):(ENV.sessionCookieName||"app_session_id").trim(); }
-function requestIp(req:any){ return String(req?.headers?.["x-forwarded-for"]||req?.socket?.remoteAddress||"").split(",")[0].trim(); }
 async function finishLogin(ctx:any,user:any,deviceCookie?:string){
   const res=requireRes(ctx); const maxAge=60*60*24*30;
   await ensureTenantAccessOrThrow(user);

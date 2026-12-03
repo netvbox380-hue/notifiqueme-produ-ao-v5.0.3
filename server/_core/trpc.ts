@@ -22,46 +22,64 @@ export const router = t.router;
 export const publicProcedure = t.procedure;
 export const createCallerFactory = t.createCallerFactory;
 
-/**
- * Fonte única de autenticação:
- * - ctx.user (setado no createContext via sdk.authenticateRequest)
- */
 function requireUser(ctx: TrpcContext) {
   const user = ctx.user;
-  if (!user) {
-    throw new TRPCError({ code: "UNAUTHORIZED", message: "Não autenticado" });
-  }
+  if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Não autenticado" });
   return user;
 }
 
-export async function assertAuthenticatedAccess(user: NonNullable<TrpcContext["user"]>, req: TrpcContext["req"]) {
+/** Reapplies tenant and trusted-device authorization to both tRPC and direct HTTP media routes. */
+export async function assertAuthenticatedAccess(
+  user: NonNullable<TrpcContext["user"]>,
+  req: TrpcContext["req"],
+) {
   try {
-    await assertAuthenticatedAccess(user, ctx.req);
+    await ensureTenantAccessOrThrow(user as any);
+    if (requiresDeviceProtection(user.role)) {
+      const rawDevice = parseCookies((req as any)?.headers?.cookie)[DEVICE_COOKIE_NAME];
+      if (!(await isTrustedDevice(user.id, rawDevice))) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Aparelho não autorizado ou revogado" });
+      }
+    }
+  } catch (error) {
+    if (error instanceof TRPCError && error.code !== "INTERNAL_SERVER_ERROR") throw error;
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Autorização temporariamente indisponível",
+      cause: new Error("AUTH_UNAVAILABLE"),
+    });
+  }
+}
 
+export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
+  let user;
+  try {
+    user = ctx.refreshAuth ? await ctx.refreshAuth() : ctx.user;
+  } catch {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Autenticação temporariamente indisponível",
+      cause: new Error("AUTH_UNAVAILABLE"),
+    });
+  }
+  if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Não autenticado" });
+  await assertAuthenticatedAccess(user, ctx.req);
   return next({ ctx: { ...ctx, user } });
 });
 
 export const adminOnlyProcedure = protectedProcedure.use(({ ctx, next }) => {
   const user = requireUser(ctx);
-
-  // ✅ owner normalmente pode tudo que admin pode
   if (user.role !== "admin" && user.role !== "owner" && user.role !== "reseller") {
     throw new TRPCError({ code: "FORBIDDEN", message: "Apenas admin/owner" });
   }
-
   return next({ ctx });
 });
 
 export const ownerOnlyProcedure = protectedProcedure.use(({ ctx, next }) => {
   const user = requireUser(ctx);
-
-  if (user.role !== "owner") {
-    throw new TRPCError({ code: "FORBIDDEN", message: "Apenas owner" });
-  }
-
+  if (user.role !== "owner") throw new TRPCError({ code: "FORBIDDEN", message: "Apenas owner" });
   return next({ ctx });
 });
 
-// Aliases de compatibilidade (seu projeto importa esses nomes)
 export const adminProcedure = adminOnlyProcedure;
 export const ownerProcedure = ownerOnlyProcedure;

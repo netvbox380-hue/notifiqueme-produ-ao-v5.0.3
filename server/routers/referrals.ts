@@ -7,11 +7,11 @@ import { getDb } from "../db";
 import { payments, referralInvites, referralSubscriptionConfirmations, referralSubscriptionEvents, tenants, users } from "../../drizzle/schema";
 import { hashPassword, isValidLoginIdOrEmail, isValidPassword } from "../_core/password";
 import { assertRateLimit } from "../_core/rateLimit";
+import { requestIp } from "../_core/requestIp";
 import { ENV } from "../_core/env";
 
 const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=work.notifique_me.twa";
 const tokenHash = (value: string) => createHash("sha256").update(value).digest("hex");
-const requestIp = (req: any) => String(req?.headers?.["x-forwarded-for"] || req?.socket?.remoteAddress || "").split(",")[0].trim();
 
 export const referralsRouter = router({
   createInvite: protectedProcedure.mutation(async ({ ctx }) => {

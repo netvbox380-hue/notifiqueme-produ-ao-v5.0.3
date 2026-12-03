@@ -329,7 +329,7 @@ getDownloadUrl: protectedProcedure
         await assertUserCanAccessFileOrThrow(db, ctx, file);
       }
 
-      const { url } = await storageGet(file.fileKey);
+      const url = `/api/media?fileKey=${encodeURIComponent(file.fileKey)}`;
 
       return { success: true, url, filename: file.filename };
     }),

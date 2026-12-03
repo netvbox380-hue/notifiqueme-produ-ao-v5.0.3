@@ -427,3 +427,12 @@ CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at)
 -- Existing enum types may predate these values.
 ALTER TYPE role ADD VALUE IF NOT EXISTS 'reseller';
 ALTER TYPE "deliveryStatus" ADD VALUE IF NOT EXISTS 'read';
+
+-- Persistent rate limit counters, matching ensureSchema.
+CREATE TABLE IF NOT EXISTS rate_limits (
+  "key" text PRIMARY KEY,
+  "count" integer NOT NULL DEFAULT 0,
+  "resetAt" timestamp NOT NULL,
+  "updatedAt" timestamp NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rate_limits_resetAt ON rate_limits("resetAt");

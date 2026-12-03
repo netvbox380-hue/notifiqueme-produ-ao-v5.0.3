@@ -380,8 +380,6 @@ export const uploadRouter = router({
 
       // ✅ Sempre gerar URL atual do storage para evitar signed URL expirada salva no banco.
       // Mesmo que `row.url` exista, ela pode ser temporária e já ter vencido.
-      const got = await storageGet(row.fileKey);
-
-      return { success: true, fileId: row.id, fileKey: row.fileKey, url: got.url };
+      return { success: true, fileId: row.id, fileKey: row.fileKey, url: `/api/media?fileKey=${encodeURIComponent(row.fileKey)}` };
     }),
 });

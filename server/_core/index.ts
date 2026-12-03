@@ -5,7 +5,6 @@ import express from "express";
 
 import { createApp } from "./app";
 import { ENV } from "./env";
-import { LOCAL_UPLOADS_DIR, getStorageMode } from "../storage";
 
 /* ============================
    ✅ FIX __dirname (ESM + CJS/Netlify)
@@ -19,8 +18,6 @@ async function startServer() {
   const app = await createApp();
   const server = createServer(app);
 
-  // ✅ Necessário para cookies funcionarem atrás do proxy (Render)
-  app.set("trust proxy", 1);
 
   /* ============================
      FRONTEND ESTÁTICO (dist/public)
@@ -43,9 +40,6 @@ async function startServer() {
 
   app.use(express.static(publicPath));
 
-  if (getStorageMode() === "local") {
-    app.use("/uploads", express.static(LOCAL_UPLOADS_DIR, { fallthrough: true, maxAge: ENV.isProduction ? "1h" : 0 }));
-  }
 
   // SPA fallback
   app.use((req, res, next) => {

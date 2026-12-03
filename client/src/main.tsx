@@ -1,7 +1,6 @@
 import { trpc } from "@/lib/trpc";
-import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { httpBatchLink, TRPCClientError } from "@trpc/client";
+import { httpBatchLink } from "@trpc/client";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
@@ -29,9 +28,16 @@ if (typeof window !== "undefined") {
 }
 
 
+function revalidateAuth(error: any, path?: string) {
+  if (error?.data?.code !== "UNAUTHORIZED" || path === "auth.me") return;
+  void queryClient.invalidateQueries({ predicate: q => Array.isArray(q.queryKey[0]) && q.queryKey[0].join(".") === "auth.me" });
+}
+
 queryClient.getQueryCache().subscribe((event) => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.query.state.error;
+    const key = event.query.queryKey[0];
+    revalidateAuth(error, Array.isArray(key) ? key.join(".") : undefined);
     writeDiagnosticLog("error", "trpc.query", "Falha em consulta da API", error);
     console.error("[API Query Error]", error);
   }

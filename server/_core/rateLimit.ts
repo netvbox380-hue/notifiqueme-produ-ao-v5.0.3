@@ -1,16 +1,11 @@
 import { TRPCError } from "@trpc/server";
 import { sql } from "drizzle-orm";
-import { getDb } from "../db";
-
-function getIp(req: any) {
-  // Express req.ip respects the explicitly configured trusted-proxy hop.
-  // Never trust an arbitrary client-supplied X-Forwarded-For value here.
-  return String(req?.ip || req?.socket?.remoteAddress || req?.connection?.remoteAddress || "unknown");
-}
+import { getDb, withDbDeadline } from "../db";
+import { requestIp } from "./requestIp";
 
 function buildKey(params: { req: any; key: string; scope?: string | number | null }) {
   const scope = String(params.scope ?? "").trim();
-  const ip = getIp(params.req);
+  const ip = requestIp(params.req);
   return scope ? `${params.key}:${ip}:${scope}` : `${params.key}:${ip}`;
 }
 
@@ -28,10 +23,9 @@ export async function assertRateLimit(params: {
 
   const key = buildKey(params);
   try {
-    const db = await getDb();
-    if (!db) throw new Error("Database unavailable");
-
-    const result: any = await db.execute(sql`
+    const result: any = await withDbDeadline(async () => {
+      const db = await getDb();
+      return db.execute(sql`
       INSERT INTO "rate_limits" ("key", "count", "resetAt", "updatedAt")
       VALUES (
         ${key},
@@ -52,6 +46,7 @@ export async function assertRateLimit(params: {
       RETURNING "count",
         GREATEST(1, CEIL(EXTRACT(EPOCH FROM ("resetAt" - (statement_timestamp() AT TIME ZONE 'UTC')))))::integer AS "retryAfter"
     `);
+    });
 
     const rows = result?.rows ?? result;
     const row = rows?.[0];
