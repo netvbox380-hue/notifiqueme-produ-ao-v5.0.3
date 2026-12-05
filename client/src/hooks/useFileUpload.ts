@@ -168,12 +168,14 @@ export function useFileUpload() {
 
           let putRes: Response;
           try {
+            const headers = new Headers({ "Content-Type": file.type });
+            // Older servers may omit requiredHeaders; preserve their upload contract.
+            for (const [name, value] of Object.entries(signed.requiredHeaders ?? {})) {
+              if (typeof value === "string") headers.set(name, value);
+            }
             putRes = await fetch(putUrl, {
               method: "PUT",
-              headers: {
-                "Content-Type": file.type,
-                ...signed.requiredHeaders,
-              },
+              headers,
               body: file,
             });
           } catch (e) {
