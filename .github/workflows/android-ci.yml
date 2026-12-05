@@ -43,7 +43,15 @@ jobs:
             echo "sdkmanager não encontrado em $SDK_ROOT/cmdline-tools." >&2
             exit 1
           fi
-          yes | "$SDKMANAGER" --licenses >/dev/null
+          # sdkmanager closes stdin when finished; yes may then exit nonzero.
+          # Check sdkmanager itself, not the producer's broken-pipe status.
+          set +e
+          yes | "$SDKMANAGER" --licenses
+          license_status=${PIPESTATUS[1]}
+          set -e
+          if [[ "$license_status" -ne 0 ]]; then
+            exit "$license_status"
+          fi
           "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
       - uses: gradle/actions/setup-gradle@v4
         with:
