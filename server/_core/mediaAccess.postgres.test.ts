@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import { createApp } from "./app";
 import { getDb } from "../db";
-import { authSessions, files, tenants, users } from "../../drizzle/schema";
+import { authSessions, files, tenants, users, fileUploadLifecycle } from "../../drizzle/schema";
 import { LOCAL_UPLOADS_DIR } from "../storage";
 import { sdk } from "./sdk";
 import { revokeAuthSession } from "./authSessions";
@@ -153,6 +153,24 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       headers: { Cookie: cookie(otherSessionToken) },
     });
     expect(denied.status).toBe(403);
+  });
+
+  it("does not expose a tracked upload before persistent confirmation", async () => {
+    const db = await getDb();
+    await db.insert(fileUploadLifecycle).values({
+      fileId,
+      state: "PENDING",
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 15 * 60_000),
+    });
+    try {
+      const response = await fetch(`${baseUrl}/api/media?fileKey=${encodeURIComponent(fileKey)}`, {
+        headers: { Cookie: cookie(sessionToken) },
+      });
+      expect(response.status).toBe(404);
+    } finally {
+      await db.delete(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, fileId));
+    }
   });
 
   it("denies a valid user from a different tenant even when given the exact file key", async () => {

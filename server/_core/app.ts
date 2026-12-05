@@ -4,7 +4,7 @@ import cookieParser from "cookie-parser";
 import { Readable } from "stream";
 
 import { getDb } from "../db";
-import { files, deliveries, tenants } from "../../drizzle/schema";
+import { files, deliveries, tenants, fileUploadLifecycle } from "../../drizzle/schema";
 import { and, eq } from "drizzle-orm";
 import { storageGet, LOCAL_UPLOADS_DIR } from "../storage";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
@@ -150,6 +150,16 @@ export async function createApp() {
       )?.[0];
 
       if (!row) return res.status(404).json({ error: "Arquivo não encontrado" });
+
+      // Legacy files have no lifecycle row and retain their existing access behavior.
+      // Tracked uploads are private until the persisted state is CONFIRMED.
+      const [uploadLifecycle] = await db.select({ state: fileUploadLifecycle.state })
+        .from(fileUploadLifecycle)
+        .where(eq(fileUploadLifecycle.fileId, row.id))
+        .limit(1);
+      if (uploadLifecycle && uploadLifecycle.state !== "CONFIRMED") {
+        return res.status(404).json({ error: "Arquivo não encontrado" });
+      }
 
       const role = ctx.user.role;
 
