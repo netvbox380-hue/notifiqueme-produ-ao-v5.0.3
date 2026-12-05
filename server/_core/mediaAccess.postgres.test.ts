@@ -10,7 +10,7 @@ import { authSessions, files, tenants, users, fileUploadLifecycle, schedules, no
 import { LOCAL_UPLOADS_DIR } from "../storage";
 import { sdk } from "./sdk";
 import { revokeAuthSession } from "./authSessions";
-import { findAbandonedUploadCandidates } from "./uploadLifecycle";
+import { findAbandonedUploadCandidates, reserveAbandonedUpload } from "./uploadLifecycle";
 
 const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
 const pgDescribe = enabled ? describe : describe.skip;
@@ -227,6 +227,32 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       const retained = await db.select({ id: files.id }).from(files).where(inArray(files.id, ids));
       expect(retained).toHaveLength(ids.length);
       await expect(findAbandonedUploadCandidates(db, 501)).rejects.toThrow(RangeError);
+
+      // A known reference introduced after inventory must block reservation.
+      const lateReference = await fixture("late-reference", "PENDING");
+      await db.update(tenants).set({ brandLogoFileKey: lateReference.key }).where(eq(tenants.id, tenantId));
+      expect(await reserveAbandonedUpload(db, lateReference.id)).toBeNull();
+
+      const results = await Promise.all(Array.from({ length: 12 }, () => reserveAbandonedUpload(db, abandoned.id)));
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(results.find(Boolean)?.fileId).toBe(abandoned.id);
+      expect(await reserveAbandonedUpload(db, abandoned.id)).toBeNull();
+      const [reserved] = await db.select().from(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, abandoned.id));
+      expect(reserved.state).toBe("CLEANUP_PENDING");
+      const [stillExists] = await db.select().from(files).where(eq(files.id, abandoned.id));
+      expect(stillExists.fileKey).toBe(abandoned.key);
+
+      // Confirmation and reservation compete on the same persisted row.
+      const race = await fixture("confirmation-race", "PENDING");
+      const [reservation, confirmation] = await Promise.all([
+        reserveAbandonedUpload(db, race.id),
+        db.update(fileUploadLifecycle).set({ state: "CONFIRMED", confirmedAt: new Date() })
+          .where(and(eq(fileUploadLifecycle.fileId, race.id), eq(fileUploadLifecycle.state, "PENDING")))
+          .returning({ fileId: fileUploadLifecycle.fileId }),
+      ]);
+      expect(Number(Boolean(reservation)) + confirmation.length).toBe(1);
+      const [winner] = await db.select().from(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, race.id));
+      expect(winner.state).toBe(reservation ? "CLEANUP_PENDING" : "CONFIRMED");
     } finally {
       await db.update(tenants).set({ brandLogoFileKey: null }).where(eq(tenants.id, tenantId));
       if (scheduleIds.length) await db.delete(schedules).where(inArray(schedules.id, scheduleIds));

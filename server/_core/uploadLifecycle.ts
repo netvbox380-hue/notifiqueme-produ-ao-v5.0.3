@@ -40,7 +40,7 @@ export async function assertUploadsConfirmed(db: any, fileKeys: string[]): Promi
 // Read-only candidate discovery. A candidate is NOT authorization to delete.
 // Keep the signing grace period, legacy files, active/confirmed uploads and
 // known references intact. The caller must revalidate before any future cleanup.
-export async function findAbandonedUploadCandidates(db: any, limit = 100) {
+function abandonedUploadQuery(db: any, limit: number, fileId?: number) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
     throw new RangeError("Upload candidate limit must be between 1 and 500");
   }
@@ -54,6 +54,7 @@ export async function findAbandonedUploadCandidates(db: any, limit = 100) {
     .from(fileUploadLifecycle)
     .innerJoin(files, eq(files.id, fileUploadLifecycle.fileId))
     .where(and(
+      fileId === undefined ? undefined : eq(files.id, fileId),
       eq(fileUploadLifecycle.state, "PENDING"),
       isNull(fileUploadLifecycle.confirmedAt),
       lte(fileUploadLifecycle.expiresAt, sql`statement_timestamp() - interval '24 hours'`),
@@ -75,4 +76,35 @@ export async function findAbandonedUploadCandidates(db: any, limit = 100) {
     ))
     .orderBy(asc(fileUploadLifecycle.expiresAt), asc(files.id))
     .limit(limit);
+}
+
+// Inventory remains read-only; no caller automatically reserves or deletes.
+export async function findAbandonedUploadCandidates(db: any, limit = 100) {
+  return abandonedUploadQuery(db, limit);
+}
+
+/**
+ * Explicit, single-file reservation primitive. Not wired into any production
+ * scheduler or API. Serializes reservations and confirmation on the lifecycle
+ * row, then checks known references in a new statement after acquiring locks.
+ * CLEANUP_PENDING is durable, not permission to delete: references can still
+ * be introduced by independent writers until all writers share a lock protocol.
+ */
+export async function reserveAbandonedUpload(db: any, fileId: number) {
+  if (!Number.isSafeInteger(fileId) || fileId <= 0) throw new RangeError("Invalid file ID");
+  return db.transaction(async (tx: any) => {
+    const locked = await tx.select({ fileId: fileUploadLifecycle.fileId })
+      .from(fileUploadLifecycle)
+      .innerJoin(files, eq(files.id, fileUploadLifecycle.fileId))
+      .where(and(eq(fileUploadLifecycle.fileId, fileId), eq(fileUploadLifecycle.state, "PENDING")))
+      .for("update", { skipLocked: true });
+    if (locked.length !== 1) return null;
+    const candidates = await abandonedUploadQuery(tx, 1, fileId);
+    if (candidates.length !== 1) return null;
+    const changed = await tx.update(fileUploadLifecycle)
+      .set({ state: "CLEANUP_PENDING", updatedAt: sql`statement_timestamp()` })
+      .where(and(eq(fileUploadLifecycle.fileId, fileId), eq(fileUploadLifecycle.state, "PENDING")))
+      .returning({ fileId: fileUploadLifecycle.fileId });
+    return changed.length === 1 ? candidates[0] : null;
+  });
 }
