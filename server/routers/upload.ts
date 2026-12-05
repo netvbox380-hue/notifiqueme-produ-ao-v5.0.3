@@ -224,12 +224,13 @@ export const uploadRouter = router({
       const expectedType = String(row.mimeType || "").split(";")[0].trim().toLowerCase();
       const actualType = String(actual.contentType || "").split(";")[0].trim().toLowerCase();
       if (actual.size !== expectedSize || actualType !== expectedType) {
-        let deleteError: unknown;
-        try { await storageDelete(row.fileKey); } catch (error) { deleteError = error; }
-        await db.delete(files).where(eq(files.id, row.id));
-        if (deleteError) {
-          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Arquivo incompatível removido do cadastro; a limpeza do objeto precisa ser repetida" });
+        try {
+          await storageDelete(row.fileKey);
+        } catch {
+          // Keep the reference so a later retry can locate the incompatible object.
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível remover o arquivo incompatível; o cadastro foi preservado para nova tentativa" });
         }
+        await db.delete(files).where(eq(files.id, row.id));
         throw new TRPCError({ code: "BAD_REQUEST", message: "O tamanho ou tipo do arquivo enviado não corresponde ao solicitado" });
       }
 
