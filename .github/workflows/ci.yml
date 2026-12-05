@@ -54,11 +54,11 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: notifiqueme_ci?sslmode=disable
+          POSTGRES_DB: notifiqueme_ci
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d notifiqueme_ci?sslmode=disable"
+          --health-cmd "pg_isready -U postgres -d notifiqueme_ci"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -93,7 +93,7 @@ jobs:
         env:
           NODE_ENV: test
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
-          PESSOASAQUI_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
+          NOTIFIQUEME_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
           SESSION_SECRET: ci-only-session-secret-not-for-production
           JWT_SECRET: ci-only-jwt-secret-not-for-production
           COOKIE_SECRET: ci-only-cookie-secret-not-for-production
@@ -102,7 +102,7 @@ jobs:
         env:
           NODE_ENV: test
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
-          PESSOASAQUI_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
+          NOTIFIQUEME_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
           SESSION_SECRET: ci-only-session-secret-not-for-production
           JWT_SECRET: ci-only-jwt-secret-not-for-production
           COOKIE_SECRET: ci-only-cookie-secret-not-for-production

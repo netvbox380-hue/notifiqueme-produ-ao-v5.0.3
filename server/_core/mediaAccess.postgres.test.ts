@@ -11,7 +11,7 @@ import { LOCAL_UPLOADS_DIR } from "../storage";
 import { sdk } from "./sdk";
 import { revokeAuthSession } from "./authSessions";
 
-const enabled = Boolean(process.env.PESSOASAQUI_TEST_PG_URL);
+const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
 const pgDescribe = enabled ? describe : describe.skip;
 
 pgDescribe("HTTP media authorization with PostgreSQL", () => {

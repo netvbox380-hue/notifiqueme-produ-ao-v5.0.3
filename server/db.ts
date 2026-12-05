@@ -41,7 +41,12 @@ function databaseSslOption(connectionString: string) {
   // Explicit sslmode=disable is reserved for isolated local/test PostgreSQL.
   // Managed production databases keep the existing TLS behavior by default.
   const mode = new URL(connectionString).searchParams.get("sslmode")?.toLowerCase();
-  return mode === "disable" ? false : { rejectUnauthorized: false };
+  if (mode === "disable") {
+    const host = new URL(connectionString).hostname;
+    if (ENV.isProduction || !["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new Error("TLS disable permitted only for non-production loopback databases");
+    return false;
+  }
+  return { rejectUnauthorized: false };
 }
 
 async function initializeDb() {

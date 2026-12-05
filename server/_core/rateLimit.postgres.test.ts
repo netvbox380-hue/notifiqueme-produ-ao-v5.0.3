@@ -6,7 +6,7 @@ import { getDb } from "../db";
 import { rateLimits } from "../../drizzle/schema";
 import { assertRateLimit } from "./rateLimit";
 
-const enabled = Boolean(process.env.PESSOASAQUI_TEST_PG_URL);
+const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
 const pgDescribe = enabled ? describe : describe.skip;
 const createdKeys: string[] = [];
 
@@ -28,7 +28,7 @@ afterAll(async () => {
 pgDescribe("PostgreSQL-backed rate limiting", () => {
   it("enforces exactly 10 admissions across 100 concurrent requests", async () => {
     const key = `ci.concurrent.${randomUUID()}`;
-    createdKeys.push(key);
+    createdKeys.push(`${key}:${key.startsWith("ci.forwarded.") ? "203.0.113.9" : "198.51.100.42"}`);
 
     const results = await Promise.all(
       Array.from({ length: 100 }, async () => {
@@ -56,14 +56,14 @@ pgDescribe("PostgreSQL-backed rate limiting", () => {
     const [row] = await db
       .select({ count: rateLimits.count })
       .from(rateLimits)
-      .where(eq(rateLimits.key, key))
+      .where(eq(rateLimits.key, `${key}:198.51.100.42`))
       .limit(1);
     expect(row?.count).toBe(100);
   });
 
   it("does not trust a caller-supplied X-Forwarded-For to split the bucket", async () => {
     const key = `ci.forwarded.${randomUUID()}`;
-    createdKeys.push(key);
+    createdKeys.push(`${key}:${key.startsWith("ci.forwarded.") ? "203.0.113.9" : "198.51.100.42"}`);
 
     await assertRateLimit({
       req: request("203.0.113.9", "192.0.2.1"),
@@ -89,14 +89,14 @@ pgDescribe("PostgreSQL-backed rate limiting", () => {
 
   it("resets an expired bucket atomically without carrying the old count", async () => {
     const key = `ci.expiry.${randomUUID()}`;
-    createdKeys.push(key);
+    createdKeys.push(`${key}:${key.startsWith("ci.forwarded.") ? "203.0.113.9" : "198.51.100.42"}`);
     await assertRateLimit({ req: request(), key, limit: 1, windowMs: 60_000 });
 
     const db = await getDb();
     await db
       .update(rateLimits)
       .set({ resetAt: new Date(Date.now() - 1_000) })
-      .where(eq(rateLimits.key, key));
+      .where(eq(rateLimits.key, `${key}:198.51.100.42`));
 
     await expect(
       assertRateLimit({ req: request(), key, limit: 1, windowMs: 60_000 }),
