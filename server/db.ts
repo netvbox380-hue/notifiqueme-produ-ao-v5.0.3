@@ -37,10 +37,17 @@ export async function withDbDeadline<T>(operation: () => Promise<T>, timeoutMs =
   } finally { if (timer) clearTimeout(timer); }
 }
 
+function databaseSslOption(connectionString: string) {
+  // Explicit sslmode=disable is reserved for isolated local/test PostgreSQL.
+  // Managed production databases keep the existing TLS behavior by default.
+  const mode = new URL(connectionString).searchParams.get("sslmode")?.toLowerCase();
+  return mode === "disable" ? false : { rejectUnauthorized: false };
+}
+
 async function initializeDb() {
   const started = generation;
   const client = postgres(ENV.databaseUrl, {
-    ssl: { rejectUnauthorized: false },
+    ssl: databaseSslOption(ENV.databaseUrl),
     max: 10,
     idle_timeout: 20,
     connect_timeout: 5,
