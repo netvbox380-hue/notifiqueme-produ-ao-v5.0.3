@@ -8,6 +8,7 @@ import { storageCreatePutUrl, storageGet, storagePut, storageHead, storageDelete
 import { getTenantPlanLimits } from "../_core/credits";
 import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
+import { confirmLegacyPendingUpload } from "../_core/uploadLifecycle";
 
 
 const allowedTypes = new Set([
@@ -469,6 +470,10 @@ export const uploadRouter = router({
       // 🔒 REVENDA só dos tenants da própria revenda
       if (ctx.user.role === "reseller") {
         await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));
+      }
+
+      if (!(await confirmLegacyPendingUpload(db, row))) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O arquivo ainda não está disponível no armazenamento" });
       }
 
       // ✅ Sempre gerar URL atual do storage para evitar signed URL expirada salva no banco.

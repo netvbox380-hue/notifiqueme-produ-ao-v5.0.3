@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNull, lte, sql, notExists } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
+import { storageHead, getStorageMode } from "../storage";
 import { alias } from "drizzle-orm/pg-core";
 import { files, fileUploadLifecycle, notifications, schedules, tenants } from "../../drizzle/schema";
 
@@ -183,4 +184,35 @@ export async function lockMetadataRegistration(tx: any, fileKey: string, tenantI
       throw new TRPCError({ code: "CONFLICT", message: "O arquivo já possui cadastro de upload" });
     }
   }
+}
+
+// Compatibility for cached PWA clients which PUT successfully but never call
+// confirmPutUpload. Invoke only AFTER authorization of the selected file.
+// Never delete on mismatch, never resurrect terminal states, and never trust
+// client declarations without checking the actual S3 object.
+export async function confirmLegacyPendingUpload(db: any, row: Pick<typeof files.$inferSelect, "id" | "fileKey" | "fileSize" | "mimeType">): Promise<boolean> {
+  const [lifecycle] = await db.select({ state: fileUploadLifecycle.state })
+    .from(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, row.id)).limit(1);
+  if (!lifecycle || lifecycle.state === "CONFIRMED") return true;
+  if (lifecycle.state !== "PENDING" || getStorageMode() !== "s3") return false;
+  if (!row.fileKey.startsWith("uploads/") || row.fileKey.includes("..") ||
+      row.fileKey.includes("\\") || row.fileKey.includes("\0") ||
+      !Number.isSafeInteger(row.fileSize) || Number(row.fileSize) <= 0 || !row.mimeType) return false;
+  let actual: Awaited<ReturnType<typeof storageHead>>;
+  try {
+    actual = await storageHead(row.fileKey);
+  } catch (error: any) {
+    if (error?.name === "NotFound" || error?.name === "NoSuchKey" || error?.$metadata?.httpStatusCode === 404) return false;
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível verificar o arquivo no armazenamento" });
+  }
+  const mime = (value: string | null) => (value ?? "").split(";")[0].trim().toLowerCase();
+  if (actual.size !== row.fileSize || !mime(actual.contentType) || mime(actual.contentType) !== mime(row.mimeType)) return false;
+  const changed = await db.update(fileUploadLifecycle)
+    .set({ state: "CONFIRMED", confirmedAt: sql`statement_timestamp()`, updatedAt: sql`statement_timestamp()` })
+    .where(and(eq(fileUploadLifecycle.fileId, row.id), eq(fileUploadLifecycle.state, "PENDING")))
+    .returning({ fileId: fileUploadLifecycle.fileId });
+  if (changed.length === 1) return true;
+  const [current] = await db.select({ state: fileUploadLifecycle.state })
+    .from(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, row.id)).limit(1);
+  return current?.state === "CONFIRMED";
 }
