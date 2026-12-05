@@ -1,6 +1,7 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, sql, notExists } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { files, fileUploadLifecycle } from "../../drizzle/schema";
+import { alias } from "drizzle-orm/pg-core";
+import { files, fileUploadLifecycle, notifications, schedules, tenants } from "../../drizzle/schema";
 
 /**
  * Tracked uploads must be confirmed before being attached to a notification
@@ -34,4 +35,44 @@ export async function assertUploadsConfirmed(db: any, fileKeys: string[]): Promi
       });
     }
   }
+}
+
+// Read-only candidate discovery. A candidate is NOT authorization to delete.
+// Keep the signing grace period, legacy files, active/confirmed uploads and
+// known references intact. The caller must revalidate before any future cleanup.
+export async function findAbandonedUploadCandidates(db: any, limit = 100) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+    throw new RangeError("Upload candidate limit must be between 1 and 500");
+  }
+  const otherFile = alias(files, "other_file");
+  return db.select({
+    fileId: files.id,
+    fileKey: files.fileKey,
+    tenantId: files.tenantId,
+    expiresAt: fileUploadLifecycle.expiresAt,
+  })
+    .from(fileUploadLifecycle)
+    .innerJoin(files, eq(files.id, fileUploadLifecycle.fileId))
+    .where(and(
+      eq(fileUploadLifecycle.state, "PENDING"),
+      isNull(fileUploadLifecycle.confirmedAt),
+      lte(fileUploadLifecycle.expiresAt, sql`statement_timestamp() - interval '24 hours'`),
+      isNull(files.relatedNotificationId),
+      eq(files.isPublic, false),
+      notExists(db.select({ id: otherFile.id }).from(otherFile).where(and(
+        eq(otherFile.fileKey, files.fileKey),
+        sql`${otherFile.id} <> ${files.id}`,
+      ))),
+      notExists(db.select({ id: notifications.id }).from(notifications).where(
+        eq(notifications.imageUrl, files.fileKey),
+      )),
+      notExists(db.select({ id: schedules.id }).from(schedules).where(
+        eq(schedules.imageUrl, files.fileKey),
+      )),
+      notExists(db.select({ id: tenants.id }).from(tenants).where(
+        eq(tenants.brandLogoFileKey, files.fileKey),
+      )),
+    ))
+    .orderBy(asc(fileUploadLifecycle.expiresAt), asc(files.id))
+    .limit(limit);
 }

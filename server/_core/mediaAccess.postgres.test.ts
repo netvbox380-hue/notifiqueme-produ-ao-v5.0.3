@@ -6,10 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import { createApp } from "./app";
 import { getDb } from "../db";
-import { authSessions, files, tenants, users, fileUploadLifecycle } from "../../drizzle/schema";
+import { authSessions, files, tenants, users, fileUploadLifecycle, schedules, notifications } from "../../drizzle/schema";
 import { LOCAL_UPLOADS_DIR } from "../storage";
 import { sdk } from "./sdk";
 import { revokeAuthSession } from "./authSessions";
+import { findAbandonedUploadCandidates } from "./uploadLifecycle";
 
 const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
 const pgDescribe = enabled ? describe : describe.skip;
@@ -170,6 +171,67 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       expect(response.status).toBe(404);
     } finally {
       await db.delete(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, fileId));
+    }
+  });
+
+  it("finds only old unreferenced pending uploads without mutating any records", async () => {
+    const db = await getDb();
+    const createdAt = new Date(Date.now() - 72 * 60 * 60_000);
+    const expiredAt = new Date(Date.now() - 48 * 60 * 60_000);
+    const ids: number[] = [];
+    const scheduleIds: number[] = [];
+    const notificationIds: number[] = [];
+    async function fixture(label: string, state: string | null, options: { recent?: boolean; isPublic?: boolean; key?: string } = {}) {
+      const key = options.key ?? `uploads/${tenantId}/${userId}/${randomUUID()}-${label}.png`;
+      const [file] = await db.insert(files).values({
+        tenantId, uploadedBy: userId, filename: label + ".png", fileKey: key,
+        url: "", mimeType: "image/png", fileSize: 12, isPublic: options.isPublic ?? false,
+      }).returning({ id: files.id });
+      ids.push(file.id);
+      if (state) await db.insert(fileUploadLifecycle).values({
+        fileId: file.id, state, createdAt,
+        expiresAt: options.recent ? new Date(Date.now() + 60_000) : expiredAt,
+        confirmedAt: state === "CONFIRMED" ? createdAt : null,
+      });
+      return { id: file.id, key };
+    }
+    try {
+      const abandoned = await fixture("abandoned", "PENDING");
+      await fixture("legacy", null);
+      await fixture("confirmed", "CONFIRMED");
+      await fixture("recent", "PENDING", { recent: true });
+      await fixture("public", "PENDING", { isPublic: true });
+      await fixture("rejected", "REJECTED");
+      const duplicate = await fixture("duplicate", "PENDING");
+      await fixture("duplicate-alias", null, { key: duplicate.key });
+      const scheduled = await fixture("scheduled", "PENDING");
+      const [schedule] = await db.insert(schedules).values({
+        tenantId, createdBy: userId, title: "CI only", content: "CI only",
+        imageUrl: scheduled.key, scheduledFor: new Date(), isActive: false,
+      }).returning({ id: schedules.id });
+      scheduleIds.push(schedule.id);
+      const referenced = await fixture("notification", "PENDING");
+      const [notification] = await db.insert(notifications).values({
+        tenantId, createdBy: userId, title: "CI only", content: "CI only",
+        imageUrl: referenced.key,
+      }).returning({ id: notifications.id });
+      notificationIds.push(notification.id);
+      const logo = await fixture("logo", "PENDING");
+      await db.update(tenants).set({ brandLogoFileKey: logo.key }).where(eq(tenants.id, tenantId));
+
+      const candidates = await findAbandonedUploadCandidates(db, 500);
+      expect(candidates.filter((r: { fileId: number }) => ids.includes(r.fileId))
+        .map((r: { fileId: number }) => r.fileId)).toEqual([abandoned.id]);
+      const [unchanged] = await db.select().from(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, abandoned.id));
+      expect(unchanged.state).toBe("PENDING");
+      const retained = await db.select({ id: files.id }).from(files).where(inArray(files.id, ids));
+      expect(retained).toHaveLength(ids.length);
+      await expect(findAbandonedUploadCandidates(db, 501)).rejects.toThrow(RangeError);
+    } finally {
+      await db.update(tenants).set({ brandLogoFileKey: null }).where(eq(tenants.id, tenantId));
+      if (scheduleIds.length) await db.delete(schedules).where(inArray(schedules.id, scheduleIds));
+      if (notificationIds.length) await db.delete(notifications).where(inArray(notifications.id, notificationIds));
+      if (ids.length) await db.delete(files).where(inArray(files.id, ids));
     }
   });
 
