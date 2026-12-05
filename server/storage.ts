@@ -81,7 +81,9 @@ function ensureDir(dir: string) {
 
 function normalizeKey(relKey: string): string {
   const key = relKey.replace(/^\/+/, "");
-  if (key.includes("..")) throw new Error("Invalid storage key");
+  if (!key || key.includes("..") || key.includes("\\") || key.includes("\0")) {
+    throw new Error("Invalid storage key");
+  }
   return key;
 }
 
