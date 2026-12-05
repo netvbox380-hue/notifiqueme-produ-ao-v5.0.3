@@ -4,7 +4,7 @@ import { getDb } from "../db";
 import { files, deliveries, notifications } from "../../drizzle/schema";
 import { eq, and } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { storageCreatePutUrl, storageGet, storagePut } from "../storage";
+import { storageCreatePutUrl, storageGet, storagePut, storageHead, storageDelete } from "../storage";
 import { getTenantPlanLimits } from "../_core/credits";
 import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
@@ -183,6 +183,57 @@ export const uploadRouter = router({
         fileKey: inserted[0]?.fileKey || fileKey,
         putUrl,
       };
+    }),
+
+  confirmPutUpload: protectedProcedure
+    .input(z.object({ fileId: z.number().int().positive() }))
+    .mutation(async ({ ctx, input }) => {
+      if (ctx.user.role === "user") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Apenas admin/owner podem confirmar uploads" });
+      }
+
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco indisponível" });
+
+      const [row] = await db.select().from(files).where(eq(files.id, input.fileId)).limit(1);
+      if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Upload não encontrado" });
+
+      await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));
+      if (Number(row.uploadedBy) !== Number(ctx.user.id)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Upload não pertence ao usuário autenticado" });
+      }
+
+      const expectedPrefix = `uploads/${row.tenantId}/${ctx.user.id}/`;
+      if (!row.fileKey.startsWith(expectedPrefix)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Chave de upload fora do escopo autorizado" });
+      }
+
+      let actual: Awaited<ReturnType<typeof storageHead>>;
+      try {
+        actual = await storageHead(row.fileKey);
+      } catch (error: any) {
+        const missing = error?.name === "NotFound" || error?.name === "NoSuchKey" ||
+          error?.$metadata?.httpStatusCode === 404;
+        if (missing) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O arquivo ainda não foi recebido pelo armazenamento" });
+        }
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível verificar o arquivo no armazenamento" });
+      }
+
+      const expectedSize = Number(row.fileSize);
+      const expectedType = String(row.mimeType || "").split(";")[0].trim().toLowerCase();
+      const actualType = String(actual.contentType || "").split(";")[0].trim().toLowerCase();
+      if (actual.size !== expectedSize || actualType !== expectedType) {
+        let deleteError: unknown;
+        try { await storageDelete(row.fileKey); } catch (error) { deleteError = error; }
+        await db.delete(files).where(eq(files.id, row.id));
+        if (deleteError) {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Arquivo incompatível removido do cadastro; a limpeza do objeto precisa ser repetida" });
+        }
+        throw new TRPCError({ code: "BAD_REQUEST", message: "O tamanho ou tipo do arquivo enviado não corresponde ao solicitado" });
+      }
+
+      return { success: true, fileId: row.id, fileKey: row.fileKey, fileSize: actual.size };
     }),
 
   upload: protectedProcedure

@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  HeadObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import fs from "fs";
@@ -222,6 +223,32 @@ export async function storageGet(
     try { s3.destroy(); } catch {}
   }
 
+}
+
+/* ============================
+   HEAD (direct upload confirmation)
+============================ */
+export async function storageHead(
+  relKey: string
+): Promise<{ key: string; size: number | null; contentType: string | null }> {
+  const key = normalizeKey(relKey);
+  if (getStorageMode() !== "s3") {
+    throw new Error("Object metadata verification requires S3 storage");
+  }
+
+  const s3 = makeS3Client();
+  try {
+    const result = await s3.send(
+      new HeadObjectCommand({ Bucket: BUCKET, Key: key })
+    );
+    return {
+      key,
+      size: typeof result.ContentLength === "number" ? result.ContentLength : null,
+      contentType: typeof result.ContentType === "string" ? result.ContentType : null,
+    };
+  } finally {
+    try { s3.destroy(); } catch {}
+  }
 }
 
 /* ============================

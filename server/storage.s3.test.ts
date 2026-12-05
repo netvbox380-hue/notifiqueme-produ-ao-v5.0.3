@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { clients, getSignedUrlMock } = vi.hoisted(() => ({
   clients: [] as Array<{ instance: any; config: any }>,
   getSignedUrlMock: vi.fn(),
+  sendMock: vi.fn(),
 }));
 
 vi.mock("@aws-sdk/client-s3", () => ({
   S3Client: class {
-    send = vi.fn().mockResolvedValue({});
+    send = sendMock;
     destroy = vi.fn();
     config: any;
     constructor(config: any) {
@@ -20,6 +21,10 @@ vi.mock("@aws-sdk/client-s3", () => ({
     constructor(input: any) { this.input = input; }
   },
   GetObjectCommand: class {
+    input: any;
+    constructor(input: any) { this.input = input; }
+  },
+  HeadObjectCommand: class {
     input: any;
     constructor(input: any) { this.input = input; }
   },
@@ -46,6 +51,8 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "");
     clients.length = 0;
     getSignedUrlMock.mockReset();
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({});
     getSignedUrlMock.mockResolvedValue("https://s3.invalid/presigned-test");
     storage = await import("./storage");
   });
@@ -112,6 +119,35 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     expect(command.input.ACL).toBeUndefined();
     expect(getSignedUrlMock).toHaveBeenCalledTimes(1);
     expect(client.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("reads the exact S3 object's actual size and MIME type", async () => {
+    sendMock.mockResolvedValueOnce({ ContentLength: 4096, ContentType: "image/png" });
+    const result = await storage.storageHead("uploads/41/902/confirmed.png");
+    expect(result).toEqual({
+      key: "uploads/41/902/confirmed.png",
+      size: 4096,
+      contentType: "image/png",
+    });
+    expect(clients[0].instance.send).toHaveBeenCalledTimes(1);
+    expect(clients[0].instance.send.mock.calls[0][0].input).toEqual({
+      Bucket: "notifiqueme-ci-private",
+      Key: "uploads/41/902/confirmed.png",
+    });
+    expect(clients[0].instance.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("propagates S3 not-found responses so the API cannot confirm a missing object", async () => {
+    const missing = Object.assign(new Error("Not Found"), {
+      name: "NotFound",
+      $metadata: { httpStatusCode: 404 },
+    });
+    sendMock.mockRejectedValueOnce(missing);
+    await expect(storage.storageHead("uploads/41/902/missing.png")).rejects.toMatchObject({
+      name: "NotFound",
+      $metadata: { httpStatusCode: 404 },
+    });
+    expect(clients[0].instance.destroy).toHaveBeenCalledOnce();
   });
 
   it("deletes only the exact object key requested", async () => {

@@ -31,6 +31,7 @@ export function useFileUpload() {
 
   const uploadMutation = trpc.upload.upload.useMutation();
   const createPutUrlMutation = trpc.upload.createPutUrl.useMutation();
+  const confirmPutUploadMutation = trpc.upload.confirmPutUpload.useMutation();
   const utils = trpc.useUtils();
 
   const fileToBase64 = (file: File): Promise<string> =>
@@ -130,6 +131,7 @@ export function useFileUpload() {
         isProductionHost;
 
       let result: any;
+      let directPutCompleted = false;
 
       const tryUploadBase64 = async () => {
         const base64Data = await fileToBase64(file);
@@ -189,6 +191,10 @@ export function useFileUpload() {
             );
           }
 
+          directPutCompleted = true;
+          if (!fileId) throw new Error("O servidor não retornou o identificador do upload");
+          await confirmPutUploadMutation.mutateAsync({ fileId });
+
           // preview (signed GET) com o fileKey
           const urlRes = await utils.upload.getFileUrl.fetch({ fileKey });
 
@@ -201,7 +207,7 @@ export function useFileUpload() {
         } catch (e) {
           // ✅ fallback seguro para imagens pequenas quando o PUT falhar (geralmente CORS)
           // (vídeo não tem fallback viável via base64)
-          if (!isVideo && file.size <= 8 * 1024 * 1024) {
+          if (!directPutCompleted && !isVideo && file.size <= 8 * 1024 * 1024) {
             result = await tryUploadBase64();
           } else {
             const msg = e instanceof Error ? e.message : "Falha no upload direto";
