@@ -1,0 +1,108 @@
+name: Notifique-me CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notifiqueme-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Typecheck, tests and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: TypeScript check
+        run: npm run check
+      - name: Unit and integration tests
+        run: npm test
+        env:
+          NODE_ENV: test
+          SESSION_SECRET: ci-only-session-secret-not-for-production
+          JWT_SECRET: ci-only-jwt-secret-not-for-production
+          COOKIE_SECRET: ci-only-cookie-secret-not-for-production
+          VAPID_PUBLIC_KEY: BElocalCiOnlyPublicKeyNotForProduction
+          VAPID_PRIVATE_KEY: ci-only-private-key-not-for-production
+          VAPID_SUBJECT: mailto:ci@example.invalid
+      - name: Production build
+        run: npm run build
+
+  postgres-schema:
+    name: PostgreSQL 18 schema bootstrap and idempotency
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: notifiqueme_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d notifiqueme_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Initialize empty database
+        run: npm run db:init
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci
+          SESSION_SECRET: ci-only-session-secret-not-for-production
+          JWT_SECRET: ci-only-jwt-secret-not-for-production
+          COOKIE_SECRET: ci-only-cookie-secret-not-for-production
+      - name: Verify schema bootstrap is idempotent
+        run: npm run db:init
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci
+          SESSION_SECRET: ci-only-session-secret-not-for-production
+          JWT_SECRET: ci-only-jwt-secret-not-for-production
+          COOKIE_SECRET: ci-only-cookie-secret-not-for-production
+      - name: Assert critical tables and indexes
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF to_regclass('public.auth_sessions') IS NULL THEN
+              RAISE EXCEPTION 'auth_sessions missing';
+            END IF;
+            IF to_regclass('public.rate_limits') IS NULL THEN
+              RAISE EXCEPTION 'rate_limits missing';
+            END IF;
+            IF to_regclass('public.idx_rate_limits_resetAt') IS NULL THEN
+              RAISE EXCEPTION 'rate_limits reset index missing';
+            END IF;
+          END $$;
+          SQL
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci
