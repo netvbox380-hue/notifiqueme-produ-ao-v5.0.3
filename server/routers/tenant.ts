@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
 import { router, protectedProcedure, ownerProcedure, adminProcedure } from "../_core/trpc";
 import { getDb } from "../db";
 import {
@@ -1086,7 +1087,7 @@ getPlanLimits: protectedProcedure
       throw new TRPCError({ code: "BAD_REQUEST", message: "A logo deve ter no máximo 2 MB." });
     }
     const ext = input.mimeType === "image/png" ? "png" : input.mimeType === "image/webp" ? "webp" : "jpg";
-    const fileKey = `uploads/tenant-logos/${tenantId}/logo-${Date.now()}.${ext}`;
+    const fileKey = `uploads/tenant-logos/${tenantId}/logo-${randomUUID()}.${ext}`;
     await storagePut(fileKey, buffer, input.mimeType);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });

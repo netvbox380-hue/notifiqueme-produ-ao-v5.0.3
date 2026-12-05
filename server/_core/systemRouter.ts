@@ -21,7 +21,7 @@ import { ENV } from "./env";
 import { enqueueJob, processJobs } from "./queue";
 import { createScheduleAdminAlert } from "./adminAlerts";
 import { resolveRecipientIds } from "./recipientScope";
-import { assertUploadsConfirmed } from "./uploadLifecycle";
+import { lockConfirmedUploadReferences } from "./uploadLifecycle";
 
 /**
  * systemRouter
@@ -191,8 +191,8 @@ async function executeSchedules(limit: number) {
 
     const base = coerceDate(s.nextRunAt ?? s.scheduledFor, now);
 
+    let notificationId: number | undefined;
     try {
-      await assertUploadsConfirmed(db, s.imageUrl ? [String(s.imageUrl)] : []);
       const tenantInfo = await getTenantStatusInfo(Number(s.tenantId));
       if (tenantInfo.effectiveStatus === "expired") {
         throw new Error("Plano expirado. Renove a assinatura para reativar os agendamentos.");
@@ -201,7 +201,34 @@ async function executeSchedules(limit: number) {
         throw new Error("Tenant suspenso. Regularize o plano para reativar os agendamentos.");
       }
 
-      await checkAndConsumeCredits({ tenantId: Number(s.tenantId), cost: userIds.length });
+      notificationId = await db.transaction(async tx => {
+        await lockConfirmedUploadReferences(tx, s.imageUrl ? [String(s.imageUrl)] : []);
+        await checkAndConsumeCredits({ tenantId: Number(s.tenantId), cost: userIds.length, executor: tx as any });
+        const inserted = await tx
+      .insert(notifications)
+      .values({
+        tenantId: s.tenantId,
+        title: s.title,
+        content: s.content,
+        priority: s.priority,
+        createdBy: s.createdBy,
+        targetType: s.targetType,
+        targetIds: s.targetIds,
+        imageUrl: s.imageUrl,
+        feedbackSegment: s.feedbackSegment || "generic",
+        feedbackOptions: Array.isArray(s.feedbackOptions) ? s.feedbackOptions : [],
+        scheduleId: s.id,
+        isScheduled: true,
+        // PgTimestamp espera Date
+        createdAt: now as any,
+        isActive: true,
+      } as any)
+      .returning({ id: notifications.id });
+
+        const id = inserted[0]?.id;
+        if (!id) throw new Error("Não foi possível criar a notificação agendada");
+        return id;
+      });
     } catch (err: any) {
       const failMessage = String(err?.message || err || "Falha ao consumir créditos do agendamento").slice(0, 500);
       if (s.recurrence === "none") {
@@ -252,29 +279,6 @@ async function executeSchedules(limit: number) {
       continue;
     }
 
-    // Cria a notification (agendada)
-    const inserted = await db
-      .insert(notifications)
-      .values({
-        tenantId: s.tenantId,
-        title: s.title,
-        content: s.content,
-        priority: s.priority,
-        createdBy: s.createdBy,
-        targetType: s.targetType,
-        targetIds: s.targetIds,
-        imageUrl: s.imageUrl,
-        feedbackSegment: s.feedbackSegment || "generic",
-        feedbackOptions: Array.isArray(s.feedbackOptions) ? s.feedbackOptions : [],
-        scheduleId: s.id,
-        isScheduled: true,
-        // PgTimestamp espera Date
-        createdAt: now as any,
-        isActive: true,
-      } as any)
-      .returning({ id: notifications.id });
-
-    const notificationId = inserted[0]?.id;
     if (!notificationId) continue;
 
     await db

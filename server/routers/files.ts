@@ -6,6 +6,7 @@ import { storageDelete, storageGet } from "../storage";
 import { and, eq, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
+import { lockMetadataRegistration } from "../_core/uploadLifecycle";
 
 function requireDbOrThrow(db: any) {
   if (!db) {
@@ -103,7 +104,9 @@ export const filesRouter = router({
         if (!ownedNotification) throw new TRPCError({ code: "FORBIDDEN", message: "Notificação fora do seu escopo" });
       }
 
-      const inserted = await db
+      const inserted = await db.transaction(async tx => {
+        await lockMetadataRegistration(tx, input.fileKey, tenantId, Number(ctx.user.id));
+        return tx
         .insert(files)
         .values({
           tenantId,
@@ -118,6 +121,7 @@ export const filesRouter = router({
           isPublic: input.isPublic,
         } as any)
         .returning({ id: files.id });
+      });
 
       return {
         success: true,

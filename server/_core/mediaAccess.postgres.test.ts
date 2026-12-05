@@ -10,7 +10,7 @@ import { authSessions, files, tenants, users, fileUploadLifecycle, schedules, no
 import { LOCAL_UPLOADS_DIR } from "../storage";
 import { sdk } from "./sdk";
 import { revokeAuthSession } from "./authSessions";
-import { findAbandonedUploadCandidates, reserveAbandonedUpload, recoverStaleUploadReservations, lockConfirmedUploadReferences } from "./uploadLifecycle";
+import { findAbandonedUploadCandidates, reserveAbandonedUpload, recoverStaleUploadReservations, lockConfirmedUploadReferences, lockMetadataRegistration } from "./uploadLifecycle";
 
 const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
 const pgDescribe = enabled ? describe : describe.skip;
@@ -242,6 +242,12 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       await expect(db.transaction(tx => lockConfirmedUploadReferences(tx, [abandoned.key])))
         .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
       await db.transaction(tx => lockConfirmedUploadReferences(tx, [fileKey]));
+      await expect(db.transaction(tx => lockMetadataRegistration(tx, abandoned.key, tenantId, userId)))
+        .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      await expect(db.transaction(tx => lockMetadataRegistration(tx, fileKey, otherTenantId, crossTenantUserId)))
+        .rejects.toMatchObject({ code: "FORBIDDEN" });
+      await db.transaction(tx => lockMetadataRegistration(tx, fileKey, tenantId, userId));
+      await db.transaction(tx => lockMetadataRegistration(tx, "uploads/new-" + randomUUID(), tenantId, userId));
       const [stillExists] = await db.select().from(files).where(eq(files.id, abandoned.id));
       expect(stillExists.fileKey).toBe(abandoned.key);
 

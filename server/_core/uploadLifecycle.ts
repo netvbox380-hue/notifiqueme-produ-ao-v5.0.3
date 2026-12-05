@@ -161,3 +161,26 @@ export async function lockConfirmedUploadReferences(tx: any, fileKeys: string[])
     .for("update");
   await assertUploadsConfirmed(tx, keys);
 }
+
+// Metadata registration may introduce a NEW key (no existing file row).
+// Existing keys must belong to the same actor and tenant and may not bypass
+// a tracked upload's lifecycle. Retain the legacy new-key registration path.
+export async function lockMetadataRegistration(tx: any, fileKey: string, tenantId: number, actorId: number) {
+  const existing = await tx.select({ id: files.id, tenantId: files.tenantId, uploadedBy: files.uploadedBy })
+    .from(files).where(eq(files.fileKey, fileKey)).orderBy(asc(files.id)).for("update");
+  if (existing.some((row: { tenantId: number; uploadedBy: number }) =>
+    row.tenantId !== tenantId || row.uploadedBy !== actorId)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Chave de arquivo fora do seu escopo" });
+  }
+  if (existing.length) {
+    const states = await tx.select({ state: fileUploadLifecycle.state }).from(fileUploadLifecycle)
+      .where(inArray(fileUploadLifecycle.fileId, existing.map((row: { id: number }) => row.id)));
+    if (states.some((row: { state: string }) => row.state !== "CONFIRMED")) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Upload ainda não confirmado" });
+    }
+    // A second metadata row would create an untracked alias for the same object.
+    if (states.length) {
+      throw new TRPCError({ code: "CONFLICT", message: "O arquivo já possui cadastro de upload" });
+    }
+  }
+}
