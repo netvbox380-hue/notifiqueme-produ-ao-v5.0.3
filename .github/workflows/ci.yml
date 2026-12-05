@@ -106,6 +106,16 @@ jobs:
           SESSION_SECRET: ci-only-session-secret-not-for-production
           JWT_SECRET: ci-only-jwt-secret-not-for-production
           COOKIE_SECRET: ci-only-cookie-secret-not-for-production
+      - name: PostgreSQL outage and recovery tests
+        run: npm exec -- vitest run server/_core/dbRecovery.postgres.test.ts
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
+          NOTIFIQUEME_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
+          NOTIFIQUEME_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
+          SESSION_SECRET: ci-only-session-secret-not-for-production
+          JWT_SECRET: ci-only-jwt-secret-not-for-production
+          COOKIE_SECRET: ci-only-cookie-secret-not-for-production
       - name: Assert critical tables and indexes
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
