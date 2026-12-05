@@ -1,9 +1,10 @@
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
-import { jobQueue, notifications, pushSubscriptions, deliveries, schedules, users, userGroups, groups } from "../../drizzle/schema";
+import { jobQueue, notifications, pushSubscriptions, deliveries, schedules, users, userGroups, groups, files } from "../../drizzle/schema";
 import { sendPushToUsers } from "./push";
 import { syncScheduleAdminAlert } from "./adminAlerts";
 import { resolveRecipientIds, validateExplicitRecipientIds } from "./recipientScope";
+import { assertUploadsConfirmed } from "./uploadLifecycle";
 
 export type JobType = "dispatch_notification";
 
@@ -164,6 +165,18 @@ async function handleJob(type: JobType, payloadStr: string) {
 
     const n = notif[0];
     if (!n) return;
+
+    // Revalidate every stored attachment at dispatch time, not only when the
+    // notification was created. This closes the queue-delay/state-change gap.
+    const linkedFiles = await db
+      .select({ fileKey: files.fileKey })
+      .from(files)
+      .where(eq(files.relatedNotificationId, Number(n.id)));
+    const attachmentKeys = linkedFiles.map((file: { fileKey: string }) => String(file.fileKey));
+    if (typeof n.imageUrl === "string" && n.imageUrl.startsWith("uploads/")) {
+      attachmentKeys.push(n.imageUrl);
+    }
+    await assertUploadsConfirmed(db, attachmentKeys);
 
     // Resolve e REVALIDA destinatários no worker. O payload nunca é tratado como autoridade.
     const creatorRows = await db
