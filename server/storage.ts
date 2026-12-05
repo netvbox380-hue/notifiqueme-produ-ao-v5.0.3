@@ -162,7 +162,8 @@ export async function storagePut(
 export async function storageCreatePutUrl(
   relKey: string,
   contentType = "application/octet-stream",
-  expiresInSeconds = 900
+  expiresInSeconds = 900,
+  createOnly = false,
 ): Promise<{ key: string; putUrl: string }> {
   const key = normalizeKey(relKey);
   const mode = getStorageMode();
@@ -181,8 +182,11 @@ export async function storageCreatePutUrl(
         Bucket: BUCKET,
         Key: key,
         ContentType: contentType,
+        ...(createOnly ? { IfNoneMatch: "*" } : {}),
       }),
-      { expiresIn: expiresInSeconds }
+      createOnly
+        ? { expiresIn: expiresInSeconds, signableHeaders: new Set(["if-none-match", "content-type"]) }
+        : { expiresIn: expiresInSeconds }
     );
 
     return { key, putUrl };

@@ -148,6 +148,7 @@ export function useFileUpload() {
       if (shouldUseDirectPut) {
         try {
           const signed = await createPutUrlMutation.mutateAsync({
+            createOnly: import.meta.env.VITE_S3_CREATE_ONLY_UPLOADS === "true",
             filename: file.name,
             mimeType: file.type,
             fileSize: file.size,
@@ -171,6 +172,7 @@ export function useFileUpload() {
               method: "PUT",
               headers: {
                 "Content-Type": file.type,
+                ...signed.requiredHeaders,
               },
               body: file,
             });
@@ -213,7 +215,7 @@ export function useFileUpload() {
             const msg = e instanceof Error ? e.message : "Falha no upload direto";
             throw new Error(
               isVideo
-                ? `${msg}. Para vídeo via S3, habilite CORS (PUT/GET/HEAD) no bucket e permita header Content-Type.`
+                ? `${msg}. Para vídeo via S3, habilite CORS (PUT/GET/HEAD) no bucket e permita os headers Content-Type e, se habilitado, If-None-Match.`
                 : msg
             );
           }

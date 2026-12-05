@@ -80,6 +80,8 @@ export const uploadRouter = router({
         filename: z.string().min(1),
         mimeType: z.string().min(1),
         fileSize: z.number().int().positive(),
+        // Explicit opt-in preserves older cached PWA clients.
+        createOnly: z.boolean().default(false),
         relatedNotificationId: z.number().optional(),
         tenantId: z.number().optional(),
         isPublic: z.boolean().default(false),
@@ -144,7 +146,7 @@ export const uploadRouter = router({
       const signedAt = new Date();
       let putUrl: string;
       try {
-        ({ putUrl } = await storageCreatePutUrl(fileKey, input.mimeType, putTtlSeconds));
+        ({ putUrl } = await storageCreatePutUrl(fileKey, input.mimeType, putTtlSeconds, input.createOnly));
       } catch (e) {
         // Se estiver em modo local (sem S3), este fluxo não é suportado.
         throw new TRPCError({
@@ -194,6 +196,9 @@ export const uploadRouter = router({
         fileId: inserted[0]?.id || 0,
         fileKey: inserted[0]?.fileKey || fileKey,
         putUrl,
+        requiredHeaders: input.createOnly
+          ? { "Content-Type": input.mimeType, "If-None-Match": "*" }
+          : { "Content-Type": input.mimeType },
       };
     }),
 

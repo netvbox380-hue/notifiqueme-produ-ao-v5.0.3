@@ -81,6 +81,16 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     expect(clients[0].instance.destroy).toHaveBeenCalledOnce();
   });
 
+  it("signs the create-only precondition when explicitly requested", async () => {
+    await storage.storageCreatePutUrl("uploads/41/902/immutable.png", "image/png", 900, true);
+    expect(getSignedUrlMock.mock.calls[0][1].input).toMatchObject({
+      Key: "uploads/41/902/immutable.png", ContentType: "image/png", IfNoneMatch: "*",
+    });
+    expect(getSignedUrlMock.mock.calls[0][2]).toEqual({
+      expiresIn: 900, signableHeaders: new Set(["if-none-match", "content-type"]),
+    });
+  });
+
   it("creates a short-lived signed GET for the exact object key", async () => {
     const result = await storage.storageGet("uploads/41/902/video-1.mp4");
 
