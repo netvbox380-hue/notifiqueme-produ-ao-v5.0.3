@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { clients, getSignedUrlMock } = vi.hoisted(() => ({
+const { clients, getSignedUrlMock, sendMock } = vi.hoisted(() => ({
   clients: [] as Array<{ instance: any; config: any }>,
   getSignedUrlMock: vi.fn(),
   sendMock: vi.fn(),
