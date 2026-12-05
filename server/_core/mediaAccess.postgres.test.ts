@@ -10,7 +10,7 @@ import { authSessions, files, tenants, users, fileUploadLifecycle, schedules, no
 import { LOCAL_UPLOADS_DIR } from "../storage";
 import { sdk } from "./sdk";
 import { revokeAuthSession } from "./authSessions";
-import { findAbandonedUploadCandidates, reserveAbandonedUpload, recoverStaleUploadReservations } from "./uploadLifecycle";
+import { findAbandonedUploadCandidates, reserveAbandonedUpload, recoverStaleUploadReservations, lockConfirmedUploadReferences } from "./uploadLifecycle";
 
 const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
 const pgDescribe = enabled ? describe : describe.skip;
@@ -239,6 +239,9 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       expect(await reserveAbandonedUpload(db, abandoned.id)).toBeNull();
       const [reserved] = await db.select().from(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, abandoned.id));
       expect(reserved.state).toBe("CLEANUP_PENDING");
+      await expect(db.transaction(tx => lockConfirmedUploadReferences(tx, [abandoned.key])))
+        .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      await db.transaction(tx => lockConfirmedUploadReferences(tx, [fileKey]));
       const [stillExists] = await db.select().from(files).where(eq(files.id, abandoned.id));
       expect(stillExists.fileKey).toBe(abandoned.key);
 

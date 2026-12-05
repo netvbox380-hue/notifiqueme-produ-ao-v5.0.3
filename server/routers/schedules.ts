@@ -7,7 +7,7 @@ import { TRPCError } from "@trpc/server";
 import { assertPlanFeature } from "../_core/planFeatures";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
 import { resolveRecipientIds } from "../_core/recipientScope";
-import { assertUploadsConfirmed } from "../_core/uploadLifecycle";
+import { assertUploadsConfirmed, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 
 /**
  * CRUD de schedules (executor do cron fica em system.runSchedules)
@@ -100,7 +100,9 @@ export const schedulesRouter = router({
       await assertUploadsConfirmed(db, input.imageUrl ? [input.imageUrl] : []);
       const feedbackSnapshot = await resolveFeedbackSnapshot(db, actorId, tenantId, input.feedbackSegment);
 
-      const result = await db
+      const result = await db.transaction(async tx => {
+        await lockConfirmedUploadReferences(tx, input.imageUrl ? [input.imageUrl] : []);
+        return tx
         .insert(schedules)
         .values({
           tenantId,
@@ -119,6 +121,7 @@ export const schedulesRouter = router({
           isActive: true,
         } as any)
         .returning({ id: schedules.id });
+      });
 
       return { success: true, id: result[0].id };
     }),
@@ -228,7 +231,9 @@ export const schedulesRouter = router({
       if (!resolvedRecipients.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Nenhum destinatário válido no seu escopo" });
       const feedbackSnapshot = await resolveFeedbackSnapshot(db, actorId, tenantId, input.feedbackSegment);
 
-      await db
+      await db.transaction(async tx => {
+        await lockConfirmedUploadReferences(tx, input.imageUrl ? [input.imageUrl] : []);
+        await tx
         .update(schedules)
         .set({
           title: input.title,
@@ -245,6 +250,7 @@ export const schedulesRouter = router({
           isActive: input.isActive ?? true,
         } as any)
         .where(whereClause as any);
+      });
 
       return { success: true };
     }),

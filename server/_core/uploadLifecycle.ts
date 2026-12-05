@@ -148,3 +148,16 @@ export async function recoverStaleUploadReservations(db: any, staleAfterMs = 15 
     return { recovered: recovered.map((row: { fileId: number }) => row.fileId) };
   });
 }
+
+// Call only within a transaction that also persists the reference.
+// Lock file rows in a consistent order, including legacy rows, and re-read
+// lifecycle state after locking. Reservation locks these same file rows.
+export async function lockConfirmedUploadReferences(tx: any, fileKeys: string[]) {
+  const keys = [...new Set(fileKeys.filter(key => key.startsWith("uploads/")))].sort();
+  if (!keys.length) return;
+  await tx.select({ id: files.id }).from(files)
+    .where(inArray(files.fileKey, keys))
+    .orderBy(asc(files.id))
+    .for("update");
+  await assertUploadsConfirmed(tx, keys);
+}

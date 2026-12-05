@@ -21,7 +21,7 @@ import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { sendPushToUsers } from "../_core/push";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
-import { assertUploadsConfirmed } from "../_core/uploadLifecycle";
+import { assertUploadsConfirmed, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 import { resolveRecipientIds } from "../_core/recipientScope";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
 
@@ -892,6 +892,7 @@ export const notificationsRouter = router({
       // Operação atômica: créditos, notificação, anexos e deliveries são
       // confirmados juntos. Qualquer falha reverte todo o envio no banco.
       const notificationId = await db.transaction(async (tx) => {
+        await lockConfirmedUploadReferences(tx, allAttachmentKeys);
         await checkAndConsumeCredits({
           tenantId,
           cost: userIds.length,
