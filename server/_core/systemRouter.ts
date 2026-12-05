@@ -21,6 +21,7 @@ import { ENV } from "./env";
 import { enqueueJob, processJobs } from "./queue";
 import { createScheduleAdminAlert } from "./adminAlerts";
 import { resolveRecipientIds } from "./recipientScope";
+import { assertUploadsConfirmed } from "./uploadLifecycle";
 
 /**
  * systemRouter
@@ -191,6 +192,7 @@ async function executeSchedules(limit: number) {
     const base = coerceDate(s.nextRunAt ?? s.scheduledFor, now);
 
     try {
+      await assertUploadsConfirmed(db, s.imageUrl ? [String(s.imageUrl)] : []);
       const tenantInfo = await getTenantStatusInfo(Number(s.tenantId));
       if (tenantInfo.effectiveStatus === "expired") {
         throw new Error("Plano expirado. Renove a assinatura para reativar os agendamentos.");

@@ -21,6 +21,7 @@ import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { sendPushToUsers } from "../_core/push";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
+import { assertUploadsConfirmed } from "../_core/uploadLifecycle";
 import { resolveRecipientIds } from "../_core/recipientScope";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
 
@@ -844,6 +845,8 @@ export const notificationsRouter = router({
         if (fmeta.length !== allAttachmentKeys.length) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Um ou mais anexos não foram encontrados" });
         }
+
+        await assertUploadsConfirmed(db, fmeta.map((file) => String(file.fileKey)));
 
         for (const file of fmeta) {
           await assertTenantInScopeOrThrow(db, ctx.user, Number(file.tenantId));
