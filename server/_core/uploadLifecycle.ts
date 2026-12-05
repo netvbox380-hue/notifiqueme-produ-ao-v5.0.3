@@ -17,6 +17,15 @@ export async function assertUploadsConfirmed(db: any, fileKeys: string[]): Promi
     .leftJoin(fileUploadLifecycle, eq(fileUploadLifecycle.fileId, files.id))
     .where(inArray(files.fileKey, keys));
 
+  const foundKeys = new Set(rows.map((row: { fileKey: string }) => row.fileKey));
+  const missingKeys = keys.filter((key) => !foundKeys.has(key));
+  if (missingKeys.length) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Um ou mais anexos não estão disponíveis. Selecione os arquivos novamente.",
+    });
+  }
+
   for (const row of rows) {
     if (row.state !== null && row.state !== "CONFIRMED") {
       throw new TRPCError({
