@@ -53,7 +53,8 @@ function caller(role = "admin", id = 902) {
 
 describe("confirmPutUpload authorization and storage verification", () => {
   beforeEach(() => {
-    vi.resetAllMocks();
+    vi.clearAllMocks();
+    for (const mock of Object.values(mocks)) mock.mockReset();
     mocks.find.mockResolvedValue([record]);
     mocks.head.mockResolvedValue({ size: 4096, contentType: "image/png", key: record.fileKey });
     mocks.scope.mockResolvedValue(undefined);
