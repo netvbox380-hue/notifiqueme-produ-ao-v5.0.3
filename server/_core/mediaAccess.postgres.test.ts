@@ -20,11 +20,14 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
   let tenantId = 0;
   let userId = 0;
   let otherUserId = 0;
+  let otherTenantId = 0;
+  let crossTenantUserId = 0;
   let fileId = 0;
   let fileKey = "";
   let absoluteFile = "";
   let sessionToken = "";
   let otherSessionToken = "";
+  let crossTenantSessionToken = "";
 
   beforeAll(async () => {
     const db = await getDb();
@@ -51,6 +54,20 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       name: "CI Other User",
     }).returning({ id: users.id });
     otherUserId = otherUser.id;
+
+    const [otherTenant] = await db.insert(tenants).values({
+      name: "CI isolated tenant",
+      slug: `ci-media-other-${suffix.slice(0, 10)}`,
+      status: "active",
+    }).returning({ id: tenants.id });
+    otherTenantId = otherTenant.id;
+    const [crossTenantUser] = await db.insert(users).values({
+      openId: `ci-media-cross-${suffix.slice(0, 16)}`,
+      role: "user",
+      tenantId: otherTenantId,
+      name: "CI Cross Tenant User",
+    }).returning({ id: users.id });
+    crossTenantUserId = crossTenantUser.id;
 
     const fileName = `${suffix}.png`;
     fileKey = `uploads/${tenantId}/${userId}/${fileName}`;
@@ -83,6 +100,10 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       `ci-media-other-${suffix.slice(0, 18)}`,
       { expectedUserId: otherUserId },
     );
+    crossTenantSessionToken = await sdk.createSessionToken(
+      `ci-media-cross-${suffix.slice(0, 16)}`,
+      { expectedUserId: crossTenantUserId },
+    );
 
     const app = await createApp();
     server = app.listen(0);
@@ -100,12 +121,13 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
     if (enabled) {
       const db = await getDb();
       if (fileId) await db.delete(files).where(eq(files.id, fileId));
-      const ids = [userId, otherUserId].filter(Boolean);
+      const ids = [userId, otherUserId, crossTenantUserId].filter(Boolean);
       if (ids.length) {
         await db.delete(authSessions).where(inArray(authSessions.userId, ids));
         await db.delete(users).where(inArray(users.id, ids));
       }
       if (tenantId) await db.delete(tenants).where(eq(tenants.id, tenantId));
+      if (otherTenantId) await db.delete(tenants).where(eq(tenants.id, otherTenantId));
     }
     if (absoluteFile && fs.existsSync(absoluteFile)) fs.unlinkSync(absoluteFile);
   }, 30_000);
@@ -131,6 +153,37 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       headers: { Cookie: cookie(otherSessionToken) },
     });
     expect(denied.status).toBe(403);
+  });
+
+  it("denies a valid user from a different tenant even when given the exact file key", async () => {
+    const response = await fetch(`${baseUrl}/api/media?fileKey=${encodeURIComponent(fileKey)}`, {
+      headers: { Cookie: cookie(crossTenantSessionToken) },
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("denies media access when the authenticated user's tenant is suspended", async () => {
+    const db = await getDb();
+    await db.update(tenants).set({ status: "suspended" }).where(eq(tenants.id, tenantId));
+    try {
+      const response = await fetch(`${baseUrl}/api/media?fileKey=${encodeURIComponent(fileKey)}`, {
+        headers: { Cookie: cookie(sessionToken) },
+      });
+      expect(response.status).toBe(403);
+    } finally {
+      await db.update(tenants).set({ status: "active" }).where(eq(tenants.id, tenantId));
+    }
+  });
+
+  it("rejects encoded traversal and malformed file keys before storage access", async () => {
+    const traversal = await fetch(`${baseUrl}/api/media?fileKey=${encodeURIComponent("uploads/../secrets.txt")}`, {
+      headers: { Cookie: cookie(sessionToken) },
+    });
+    expect(traversal.status).toBe(400);
+    const wrongPrefix = await fetch(`${baseUrl}/api/media?fileKey=${encodeURIComponent("private/secrets.txt")}`, {
+      headers: { Cookie: cookie(sessionToken) },
+    });
+    expect(wrongPrefix.status).toBe(400);
   });
 
   it("preserves byte-range delivery through the protected local endpoint", async () => {
