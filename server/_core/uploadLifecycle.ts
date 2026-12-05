@@ -108,3 +108,43 @@ export async function reserveAbandonedUpload(db: any, fileId: number) {
     return changed.length === 1 ? candidates[0] : null;
   });
 }
+
+/**
+ * Recover reservations left behind by a crashed inventory worker.
+ *
+ * This only returns CLEANUP_PENDING -> PENDING. It does not delete storage
+ * objects or file rows. Keep it disabled until physical deletion has a separate
+ * verified protocol; resetting to PENDING keeps downloads and new references
+ * blocked by the existing lifecycle gates.
+ */
+export async function recoverStaleUploadReservations(db: any, staleAfterMs = 15 * 60_000, limit = 100) {
+  if (!Number.isSafeInteger(staleAfterMs) || staleAfterMs < 60_000 || staleAfterMs > 24 * 60 * 60_000) {
+    throw new RangeError("Reservation recovery age must be between 1 minute and 24 hours");
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+    throw new RangeError("Reservation recovery limit must be between 1 and 500");
+  }
+  const staleBefore = new Date(Date.now() - staleAfterMs);
+  return db.transaction(async (tx: any) => {
+    const stale = await tx.select({ fileId: fileUploadLifecycle.fileId })
+      .from(fileUploadLifecycle)
+      .innerJoin(files, eq(files.id, fileUploadLifecycle.fileId))
+      .where(and(
+        eq(fileUploadLifecycle.state, "CLEANUP_PENDING"),
+        lte(fileUploadLifecycle.updatedAt, staleBefore),
+      ))
+      .orderBy(asc(fileUploadLifecycle.updatedAt), asc(fileUploadLifecycle.fileId))
+      .limit(limit)
+      .for("update", { skipLocked: true });
+    if (!stale.length) return { recovered: [] as number[] };
+    const recovered = await tx.update(fileUploadLifecycle)
+      .set({ state: "PENDING", updatedAt: sql`statement_timestamp()` })
+      .where(and(
+        inArray(fileUploadLifecycle.fileId, stale.map((row: { fileId: number }) => row.fileId)),
+        eq(fileUploadLifecycle.state, "CLEANUP_PENDING"),
+        lte(fileUploadLifecycle.updatedAt, staleBefore),
+      ))
+      .returning({ fileId: fileUploadLifecycle.fileId });
+    return { recovered: recovered.map((row: { fileId: number }) => row.fileId) };
+  });
+}

@@ -10,7 +10,7 @@ import { authSessions, files, tenants, users, fileUploadLifecycle, schedules, no
 import { LOCAL_UPLOADS_DIR } from "../storage";
 import { sdk } from "./sdk";
 import { revokeAuthSession } from "./authSessions";
-import { findAbandonedUploadCandidates, reserveAbandonedUpload } from "./uploadLifecycle";
+import { findAbandonedUploadCandidates, reserveAbandonedUpload, recoverStaleUploadReservations } from "./uploadLifecycle";
 
 const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
 const pgDescribe = enabled ? describe : describe.skip;
@@ -253,6 +253,23 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       expect(Number(Boolean(reservation)) + confirmation.length).toBe(1);
       const [winner] = await db.select().from(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, race.id));
       expect(winner.state).toBe(reservation ? "CLEANUP_PENDING" : "CONFIRMED");
+
+      // Stale reservations are recoverable; recent reservations remain leased.
+      const staleRecovery = await fixture("stale-recovery", "CLEANUP_PENDING");
+      const recentRecovery = await fixture("recent-recovery", "CLEANUP_PENDING");
+      await db.update(fileUploadLifecycle).set({
+        updatedAt: new Date(Date.now() - 30 * 60_000),
+      }).where(eq(fileUploadLifecycle.fileId, staleRecovery.id));
+      const recovered = await recoverStaleUploadReservations(db, 15 * 60_000, 100);
+      expect(recovered.recovered).toContain(staleRecovery.id);
+      expect(recovered.recovered).not.toContain(recentRecovery.id);
+      const [staleState] = await db.select().from(fileUploadLifecycle)
+        .where(eq(fileUploadLifecycle.fileId, staleRecovery.id));
+      const [recentState] = await db.select().from(fileUploadLifecycle)
+        .where(eq(fileUploadLifecycle.fileId, recentRecovery.id));
+      expect(staleState.state).toBe("PENDING");
+      expect(recentState.state).toBe("CLEANUP_PENDING");
+      await expect(recoverStaleUploadReservations(db, 30_000, 100)).rejects.toThrow(RangeError);
     } finally {
       await db.update(tenants).set({ brandLogoFileKey: null }).where(eq(tenants.id, tenantId));
       if (scheduleIds.length) await db.delete(schedules).where(inArray(schedules.id, scheduleIds));
