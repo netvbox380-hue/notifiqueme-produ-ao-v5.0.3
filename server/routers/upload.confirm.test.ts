@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadRouter } from "./upload";
+import { files, fileUploadLifecycle } from "../../drizzle/schema";
 import type { TrpcContext } from "../_core/context";
 
 const mocks = vi.hoisted(() => ({
@@ -9,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   removeRow: vi.fn(),
   find: vi.fn(),
   scope: vi.fn(),
+  lifecycle: vi.fn(),
+  transition: vi.fn(),
+  set: vi.fn(),
 }));
 
 vi.mock("../db", () => ({ getDb: mocks.getDb }));
@@ -58,10 +62,14 @@ describe("confirmPutUpload authorization and storage verification", () => {
     mocks.find.mockResolvedValue([record]);
     mocks.head.mockResolvedValue({ size: 4096, contentType: "image/png", key: record.fileKey });
     mocks.scope.mockResolvedValue(undefined);
+    mocks.lifecycle.mockResolvedValue([]);
+    mocks.transition.mockResolvedValue([{ fileId: 12 }]);
+    mocks.set.mockReturnValue({ where: () => ({ returning: mocks.transition }) });
     mocks.remove.mockResolvedValue(undefined);
     mocks.removeRow.mockResolvedValue(undefined);
     mocks.getDb.mockResolvedValue({
-      select: () => ({ from: () => ({ where: () => ({ limit: mocks.find }) }) }),
+      select: () => ({ from: (table: unknown) => ({ where: () => ({ limit: table === files ? mocks.find : mocks.lifecycle }) }) }),
+      update: (table: unknown) => { expect(table).toBe(fileUploadLifecycle); return { set: mocks.set }; },
       delete: () => ({ where: mocks.removeRow }),
     });
   });
@@ -75,6 +83,40 @@ describe("confirmPutUpload authorization and storage verification", () => {
     expect(mocks.head).toHaveBeenCalledWith(record.fileKey);
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.removeRow).not.toHaveBeenCalled();
+  });
+
+  it("persists confirmation for tracked uploads", async () => {
+    mocks.lifecycle.mockResolvedValue([{ state: "PENDING" }]);
+    await expect(caller().confirmPutUpload({ fileId: 12 })).resolves.toMatchObject({ success: true });
+    expect(mocks.set).toHaveBeenCalledWith({ state: "CONFIRMED", confirmedAt: expect.any(Date), updatedAt: expect.any(Date) });
+    expect(mocks.transition).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a concurrent confirmation without replacing the original timestamp", async () => {
+    mocks.lifecycle.mockResolvedValueOnce([{ state: "PENDING" }]).mockResolvedValueOnce([{ state: "CONFIRMED" }]);
+    mocks.transition.mockResolvedValueOnce([]);
+    await expect(caller().confirmPutUpload({ fileId: 12 })).resolves.toMatchObject({ success: true });
+  });
+
+  it("rejects an incompatible tracked upload without deleting its object or metadata", async () => {
+    mocks.lifecycle.mockResolvedValue([{ state: "PENDING" }]);
+    mocks.head.mockResolvedValueOnce({ size: 4097, contentType: "image/png" });
+    await expect(caller().confirmPutUpload({ fileId: 12 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(mocks.removeRow).not.toHaveBeenCalled();
+    expect(mocks.transition).not.toHaveBeenCalled();
+  });
+
+  it("rejects a terminal state before storage access", async () => {
+    mocks.lifecycle.mockResolvedValue([{ state: "EXPIRED" }]);
+    await expect(caller().confirmPutUpload({ fileId: 12 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mocks.head).not.toHaveBeenCalled();
+  });
+
+  it("rejects a conflicting state change during confirmation", async () => {
+    mocks.lifecycle.mockResolvedValueOnce([{ state: "PENDING" }]).mockResolvedValueOnce([{ state: "EXPIRED" }]);
+    mocks.transition.mockResolvedValueOnce([]);
+    await expect(caller().confirmPutUpload({ fileId: 12 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
 
   it("rejects another uploader before querying storage", async () => {

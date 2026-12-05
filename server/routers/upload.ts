@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
-import { files, deliveries, notifications } from "../../drizzle/schema";
+import { files, deliveries, notifications, fileUploadLifecycle } from "../../drizzle/schema";
 import { eq, and } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { storageCreatePutUrl, storageGet, storagePut, storageHead, storageDelete } from "../storage";
@@ -140,9 +140,11 @@ export const uploadRouter = router({
       const rand = Math.random().toString(36).slice(2, 10);
       const fileKey = `uploads/${tenantId}/${ctx.user.id}/${ts}-${rand}.${ext}`;
 
+      const putTtlSeconds = 900;
+      const signedAt = new Date();
       let putUrl: string;
       try {
-        ({ putUrl } = await storageCreatePutUrl(fileKey, input.mimeType));
+        ({ putUrl } = await storageCreatePutUrl(fileKey, input.mimeType, putTtlSeconds));
       } catch (e) {
         // Se estiver em modo local (sem S3), este fluxo não é suportado.
         throw new TRPCError({
@@ -160,7 +162,8 @@ export const uploadRouter = router({
         });
       }
 
-      const inserted = await db
+      const inserted = await db.transaction(async (tx) => {
+        const rows = await tx
         .insert(files)
         .values({
           tenantId,
@@ -176,6 +179,15 @@ export const uploadRouter = router({
           isPublic: input.isPublic,
         } as any)
         .returning({ id: files.id, fileKey: files.fileKey });
+        if (!rows[0]) throw new Error("Upload metadata insert returned no row");
+        await tx.insert(fileUploadLifecycle).values({
+          fileId: rows[0].id,
+          state: "PENDING",
+          createdAt: signedAt,
+          expiresAt: new Date(signedAt.getTime() + putTtlSeconds * 1000),
+        });
+        return rows;
+      });
 
       return {
         success: true,
@@ -208,6 +220,12 @@ export const uploadRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "Chave de upload fora do escopo autorizado" });
       }
 
+      const [lifecycle] = await db.select().from(fileUploadLifecycle)
+        .where(eq(fileUploadLifecycle.fileId, row.id)).limit(1);
+      if (lifecycle && !["PENDING", "CONFIRMED"].includes(lifecycle.state)) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Upload não está disponível para confirmação" });
+      }
+
       let actual: Awaited<ReturnType<typeof storageHead>>;
       try {
         actual = await storageHead(row.fileKey);
@@ -224,6 +242,10 @@ export const uploadRouter = router({
       const expectedType = String(row.mimeType || "").split(";")[0].trim().toLowerCase();
       const actualType = String(actual.contentType || "").split(";")[0].trim().toLowerCase();
       if (actual.size !== expectedSize || actualType !== expectedType) {
+        // Tracked uploads are never deleted while a PUT may still be valid.
+        if (lifecycle) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "O tamanho ou tipo do arquivo enviado não corresponde ao solicitado" });
+        }
         try {
           await storageDelete(row.fileKey);
         } catch {
@@ -234,6 +256,20 @@ export const uploadRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "O tamanho ou tipo do arquivo enviado não corresponde ao solicitado" });
       }
 
+      if (lifecycle) {
+        const now = new Date();
+        const changed = await db.update(fileUploadLifecycle)
+          .set({ state: "CONFIRMED", confirmedAt: now, updatedAt: now })
+          .where(and(eq(fileUploadLifecycle.fileId, row.id), eq(fileUploadLifecycle.state, "PENDING")))
+          .returning({ fileId: fileUploadLifecycle.fileId });
+        if (!changed.length) {
+          const [current] = await db.select().from(fileUploadLifecycle)
+            .where(eq(fileUploadLifecycle.fileId, row.id)).limit(1);
+          if (current?.state !== "CONFIRMED") {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Estado do upload alterado durante a confirmação" });
+          }
+        }
+      }
       return { success: true, fileId: row.id, fileKey: row.fileKey, fileSize: actual.size };
     }),
 
