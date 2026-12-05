@@ -232,3 +232,21 @@ export async function confirmAuthorizedUploadBatch<T extends Pick<typeof files.$
     }
   }
 }
+
+// Schedule creation/editing accepts a reusable image, unlike the one-time
+// notification attachment policy. Preserve reuse and external URLs, but
+// validate ownership before verifying any pending stored upload.
+export async function confirmScheduleUpload(db: any, imageUrl: string | undefined, tenantId: number, actorId: number, isOwner: boolean): Promise<void> {
+  if (!imageUrl?.startsWith("uploads/")) return;
+  const rows: Array<Pick<typeof files.$inferSelect, "id" | "fileKey" | "fileSize" | "mimeType" | "tenantId" | "uploadedBy">> =
+    await db.select({
+      id: files.id, fileKey: files.fileKey, fileSize: files.fileSize,
+      mimeType: files.mimeType, tenantId: files.tenantId, uploadedBy: files.uploadedBy,
+    }).from(files).where(eq(files.fileKey, imageUrl));
+  if (!rows.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Imagem do agendamento não encontrada" });
+  await confirmAuthorizedUploadBatch(db, rows, async row => {
+    if (row.tenantId !== tenantId || (!isOwner && row.uploadedBy !== actorId)) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Imagem fora do escopo do agendamento" });
+    }
+  });
+}

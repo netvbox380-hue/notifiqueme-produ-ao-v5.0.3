@@ -7,7 +7,7 @@ import { TRPCError } from "@trpc/server";
 import { assertPlanFeature } from "../_core/planFeatures";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
 import { resolveRecipientIds } from "../_core/recipientScope";
-import { assertUploadsConfirmed, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
+import { confirmScheduleUpload, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 
 /**
  * CRUD de schedules (executor do cron fica em system.runSchedules)
@@ -97,7 +97,7 @@ export const schedulesRouter = router({
         audience: "users",
       });
       if (!resolvedRecipients.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Nenhum destinatário válido no seu escopo" });
-      await assertUploadsConfirmed(db, input.imageUrl ? [input.imageUrl] : []);
+      await confirmScheduleUpload(db, input.imageUrl, tenantId, Number(ctx.user.id), ctx.user.role === "owner");
       const feedbackSnapshot = await resolveFeedbackSnapshot(db, actorId, tenantId, input.feedbackSegment);
 
       const result = await db.transaction(async tx => {
@@ -217,7 +217,7 @@ export const schedulesRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Agendamento não encontrado" });
       }
 
-      await assertUploadsConfirmed(db, input.imageUrl ? [input.imageUrl] : []);
+      await confirmScheduleUpload(db, input.imageUrl, tenantId, Number(ctx.user.id), ctx.user.role === "owner");
       const nextRunAt = input.scheduledFor;
       const actorId = Number(ctx.user.id);
       const resolvedRecipients = await resolveRecipientIds({

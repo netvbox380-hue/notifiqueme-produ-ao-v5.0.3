@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { confirmLegacyPendingUpload, confirmAuthorizedUploadBatch } from "./uploadLifecycle";
+import { confirmLegacyPendingUpload, confirmAuthorizedUploadBatch, confirmScheduleUpload } from "./uploadLifecycle";
 import { storageHead, getStorageMode } from "../storage";
 
 vi.mock("../storage", () => ({ storageHead: vi.fn(), getStorageMode: vi.fn() }));
@@ -98,6 +98,42 @@ describe("direct notification compatibility", () => {
     const authorize = vi.fn().mockResolvedValue(undefined);
     await confirmAuthorizedUploadBatch(f.db, [], authorize);
     expect(authorize).not.toHaveBeenCalled();
+    expect(f.db.select).not.toHaveBeenCalled();
+  });
+});
+
+describe("schedule upload compatibility", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getStorageMode).mockReturnValue("s3");
+    vi.mocked(storageHead).mockResolvedValue({ key: row.fileKey, size: 12, contentType: "image/png" });
+  });
+  function scheduleFixture(tenantId = 1, uploadedBy = 2, state = "PENDING") {
+    const f = fixture(state);
+    const select = vi.fn().mockImplementationOnce(() => ({
+      from: () => ({ where: async () => [{ ...row, tenantId, uploadedBy }] }),
+    })).mockImplementation(f.db.select);
+    return { db: { select, update: f.update }, update: f.update };
+  }
+  it("confirms an authorized legacy schedule image", async () => {
+    const f = scheduleFixture();
+    await expect(confirmScheduleUpload(f.db, row.fileKey, 1, 2, false)).resolves.toBeUndefined();
+    expect(f.update).toHaveBeenCalledOnce();
+  });
+  it.each([[9, 2, false], [1, 9, false], [9, 2, true]])("blocks out-of-scope images before accessing S3", async (tenantId, uploader, owner) => {
+    const f = scheduleFixture(Number(tenantId), Number(uploader));
+    await expect(confirmScheduleUpload(f.db, row.fileKey, 1, 2, Boolean(owner))).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(storageHead).not.toHaveBeenCalled();
+    expect(f.update).not.toHaveBeenCalled();
+  });
+  it("permits owner reuse within the selected tenant", async () => {
+    const f = scheduleFixture(1, 9);
+    await expect(confirmScheduleUpload(f.db, row.fileKey, 1, 2, true)).resolves.toBeUndefined();
+  });
+  it("preserves external images and schedules without images", async () => {
+    const f = scheduleFixture();
+    await confirmScheduleUpload(f.db, "https://example.com/image.png", 1, 2, false);
+    await confirmScheduleUpload(f.db, undefined, 1, 2, false);
     expect(f.db.select).not.toHaveBeenCalled();
   });
 });
