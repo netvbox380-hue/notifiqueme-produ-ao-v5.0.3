@@ -216,3 +216,19 @@ export async function confirmLegacyPendingUpload(db: any, row: Pick<typeof files
     .from(fileUploadLifecycle).where(eq(fileUploadLifecycle.fileId, row.id)).limit(1);
   return current?.state === "CONFIRMED";
 }
+
+// Authorize the complete batch before any storage request or lifecycle write.
+// Do not hold a database transaction open while waiting on S3.
+export async function confirmAuthorizedUploadBatch<T extends Pick<typeof files.$inferSelect, "id" | "fileKey" | "fileSize" | "mimeType">>(
+  db: any, rows: readonly T[], authorize: (row: T) => Promise<void>
+): Promise<void> {
+  for (const row of rows) await authorize(row);
+  for (const row of rows) {
+    if (!(await confirmLegacyPendingUpload(db, row))) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "Um ou mais anexos ainda não estão disponíveis no armazenamento",
+      });
+    }
+  }
+}

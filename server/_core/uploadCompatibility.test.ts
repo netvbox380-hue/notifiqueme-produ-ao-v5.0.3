@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { confirmLegacyPendingUpload } from "./uploadLifecycle";
+import { confirmLegacyPendingUpload, confirmAuthorizedUploadBatch } from "./uploadLifecycle";
 import { storageHead, getStorageMode } from "../storage";
 
 vi.mock("../storage", () => ({ storageHead: vi.fn(), getStorageMode: vi.fn() }));
@@ -62,5 +62,42 @@ describe("cached PWA direct upload compatibility", () => {
     vi.mocked(getStorageMode).mockReturnValue("local");
     expect(await confirmLegacyPendingUpload(f.db, row)).toBe(false);
     expect(storageHead).not.toHaveBeenCalled();
+  });
+});
+
+describe("direct notification compatibility", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getStorageMode).mockReturnValue("s3");
+    vi.mocked(storageHead).mockResolvedValue({ key: row.fileKey, size: 12, contentType: "image/png" });
+  });
+  it("authorizes the entire batch before confirming any upload", async () => {
+    const f = fixture("PENDING");
+    const authorize = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("forbidden"));
+    await expect(confirmAuthorizedUploadBatch(f.db, [row, { ...row, id: 8 }], authorize)).rejects.toThrow("forbidden");
+    expect(authorize).toHaveBeenCalledTimes(2);
+    expect(f.db.select).not.toHaveBeenCalled();
+    expect(storageHead).not.toHaveBeenCalled();
+    expect(f.update).not.toHaveBeenCalled();
+  });
+  it("confirms an authorized cached-client upload before sending", async () => {
+    const f = fixture("PENDING");
+    const authorize = vi.fn().mockResolvedValue(undefined);
+    await expect(confirmAuthorizedUploadBatch(f.db, [row], authorize)).resolves.toBeUndefined();
+    expect(authorize).toHaveBeenCalledWith(row);
+    expect(f.update).toHaveBeenCalledOnce();
+  });
+  it("blocks a missing object before notification creation", async () => {
+    const f = fixture("PENDING");
+    vi.mocked(storageHead).mockRejectedValue({ name: "NotFound" });
+    await expect(confirmAuthorizedUploadBatch(f.db, [row], async () => {})).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(f.update).not.toHaveBeenCalled();
+  });
+  it("preserves an empty attachment batch", async () => {
+    const f = fixture("PENDING");
+    const authorize = vi.fn().mockResolvedValue(undefined);
+    await confirmAuthorizedUploadBatch(f.db, [], authorize);
+    expect(authorize).not.toHaveBeenCalled();
+    expect(f.db.select).not.toHaveBeenCalled();
   });
 });

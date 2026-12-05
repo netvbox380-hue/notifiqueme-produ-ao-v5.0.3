@@ -21,7 +21,7 @@ import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { sendPushToUsers } from "../_core/push";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
-import { assertUploadsConfirmed, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
+import { confirmAuthorizedUploadBatch, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 import { resolveRecipientIds } from "../_core/recipientScope";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
 
@@ -846,20 +846,6 @@ export const notificationsRouter = router({
           throw new TRPCError({ code: "BAD_REQUEST", message: "Um ou mais anexos não foram encontrados" });
         }
 
-        await assertUploadsConfirmed(db, fmeta.map((file) => String(file.fileKey)));
-
-        for (const file of fmeta) {
-          await assertTenantInScopeOrThrow(db, ctx.user, Number(file.tenantId));
-          assertAttachmentPolicy({
-            actorRole: ctx.user?.role,
-            actorId,
-            messageTenantId: tenantId,
-            fileTenantId: Number(file.tenantId),
-            uploadedBy: Number(file.uploadedBy),
-            relatedNotificationId: file.relatedNotificationId,
-          });
-        }
-
         const totalBytes = fmeta.reduce((acc, file) => acc + Number(file.fileSize ?? 0), 0);
         const imagesCount = fmeta.filter((file) => String(file.mimeType || "").startsWith("image/")).length;
         const videosCount = fmeta.filter((file) => String(file.mimeType || "").startsWith("video/")).length;
@@ -883,6 +869,18 @@ export const notificationsRouter = router({
             message: `Anexos excedem o limite do plano (${mb}MB por mensagem).`,
           });
         }
+
+        await confirmAuthorizedUploadBatch(db, fmeta, async file => {
+          await assertTenantInScopeOrThrow(db, ctx.user, Number(file.tenantId));
+          assertAttachmentPolicy({
+            actorRole: ctx.user?.role,
+            actorId,
+            messageTenantId: tenantId,
+            fileTenantId: Number(file.tenantId),
+            uploadedBy: Number(file.uploadedBy),
+            relatedNotificationId: file.relatedNotificationId,
+          });
+        });
 
         validatedAttachmentIds = fmeta.map((file) => Number(file.id));
       }
