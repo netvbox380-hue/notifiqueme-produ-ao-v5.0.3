@@ -602,6 +602,18 @@ export const files = pgTable(
 export type File = typeof files.$inferSelect;
 export type InsertFile = typeof files.$inferInsert;
 
+// Additive tracking for new direct uploads. Absence of a row means legacy.
+export const fileUploadLifecycle = pgTable("file_upload_lifecycle", {
+  fileId: integer("file_id").primaryKey().references(() => files.id, { onDelete: "cascade" }),
+  state: varchar("state", { length: 24 }).notNull().default("PENDING"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  stateExpiryIdx: index("idx_file_upload_lifecycle_state_expiry").on(t.state, t.expiresAt),
+}));
+
 /**
  * Logs (isolados por tenant e opcionalmente por admin)
  */

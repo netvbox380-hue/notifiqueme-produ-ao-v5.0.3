@@ -121,6 +121,13 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           BEGIN
+            IF to_regclass('public.file_upload_lifecycle') IS NULL OR
+               to_regclass('public.idx_file_upload_lifecycle_state_expiry') IS NULL THEN
+              RAISE EXCEPTION 'upload lifecycle table or index missing';
+            END IF;
+            IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.file_upload_lifecycle'::regclass AND conname IN ('file_upload_lifecycle_state_check', 'file_upload_lifecycle_expiry_check', 'file_upload_lifecycle_confirmation_check')) <> 3 THEN
+              RAISE EXCEPTION 'upload lifecycle constraints missing';
+            END IF;
             IF to_regclass('public.auth_sessions') IS NULL THEN
               RAISE EXCEPTION 'auth_sessions missing';
             END IF;

@@ -52,6 +52,20 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_notifications_tenant_createdby ON notifications("tenantId", "createdBy", "createdAt");`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_schedules_tenant_createdby ON schedules("tenantId", "createdBy", id);`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_files_tenant_uploadedby ON files("tenantId", "uploadedBy", id);`);
+
+  // Inert lifecycle foundation: no backfill, no cleanup, no change to existing file routes.
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS file_upload_lifecycle (
+  file_id integer PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  state varchar(24) NOT NULL DEFAULT 'PENDING',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  confirmed_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT file_upload_lifecycle_state_check CHECK (state IN ('PENDING', 'CONFIRMED', 'REJECTED', 'EXPIRED', 'CLEANUP_PENDING', 'DELETED')),
+  CONSTRAINT file_upload_lifecycle_expiry_check CHECK (expires_at > created_at),
+  CONSTRAINT file_upload_lifecycle_confirmation_check CHECK (state <> 'CONFIRMED' OR confirmed_at IS NOT NULL)
+);`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_file_upload_lifecycle_state_expiry ON file_upload_lifecycle(state, expires_at);`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_logs_tenant_createdby ON logs("tenantId", "createdByAdminId", "createdAt");`);
 
   await db.execute(sql`

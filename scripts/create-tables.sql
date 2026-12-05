@@ -254,6 +254,20 @@ CREATE TABLE IF NOT EXISTS files (
     "isPublic" BOOLEAN
 );
 
+-- Additive upload lifecycle tracking (legacy files remain untouched).
+CREATE TABLE IF NOT EXISTS file_upload_lifecycle (
+  file_id integer PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  state varchar(24) NOT NULL DEFAULT 'PENDING',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  confirmed_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT file_upload_lifecycle_state_check CHECK (state IN ('PENDING', 'CONFIRMED', 'REJECTED', 'EXPIRED', 'CLEANUP_PENDING', 'DELETED')),
+  CONSTRAINT file_upload_lifecycle_expiry_check CHECK (expires_at > created_at),
+  CONSTRAINT file_upload_lifecycle_confirmation_check CHECK (state <> 'CONFIRMED' OR confirmed_at IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_file_upload_lifecycle_state_expiry ON file_upload_lifecycle(state, expires_at);
+
 -- ============================
 -- Tabela de Logs
 -- ============================
