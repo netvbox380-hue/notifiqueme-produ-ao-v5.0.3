@@ -219,6 +219,28 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       const logo = await fixture("logo", "PENDING");
       await db.update(tenants).set({ brandLogoFileKey: logo.key }).where(eq(tenants.id, tenantId));
 
+      const proxyReferenced = await fixture("proxy-reference", "PENDING");
+      const [proxySchedule] = await db.insert(schedules).values({
+        tenantId, createdBy: userId, title: "CI proxy reference", content: "CI only",
+        imageUrl: "/api/media?fileKey=" + encodeURIComponent(proxyReferenced.key),
+        scheduledFor: new Date(), isActive: false,
+      }).returning({ id: schedules.id });
+      scheduleIds.push(proxySchedule.id);
+      const signedReferenced = await fixture("signed-reference", "PENDING");
+      const [signedNotification] = await db.insert(notifications).values({
+        tenantId, createdBy: userId, title: "CI signed reference", content: "CI only",
+        imageUrl: "https://example.invalid/" + signedReferenced.key + "?X-Amz-Signature=test",
+      }).returning({ id: notifications.id });
+      notificationIds.push(signedNotification.id);
+      const logoUrlReferenced = await fixture("logo-url-reference", "PENDING");
+      await db.update(tenants).set({
+        brandLogoUrl: "/api/media?fileKey=" + encodeURIComponent(logoUrlReferenced.key),
+      }).where(eq(tenants.id, tenantId));
+      const aliasReferenced = await fixture("metadata-url-reference", "PENDING");
+      const aliasRow = await fixture("metadata-url-alias", null);
+      await db.update(files).set({
+        url: "/uploads/" + aliasReferenced.key.slice("uploads/".length),
+      }).where(eq(files.id, aliasRow.id));
       const candidates = await findAbandonedUploadCandidates(db, 500);
       expect(candidates.filter((r: { fileId: number }) => ids.includes(r.fileId))
         .map((r: { fileId: number }) => r.fileId)).toEqual([abandoned.id]);
@@ -232,6 +254,9 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       const lateReference = await fixture("late-reference", "PENDING");
       await db.update(tenants).set({ brandLogoFileKey: lateReference.key }).where(eq(tenants.id, tenantId));
       expect(await reserveAbandonedUpload(db, lateReference.id)).toBeNull();
+      for (const referenced of [proxyReferenced, signedReferenced, logoUrlReferenced, aliasReferenced]) {
+        expect(await reserveAbandonedUpload(db, referenced.id)).toBeNull();
+      }
 
       const results = await Promise.all(Array.from({ length: 12 }, () => reserveAbandonedUpload(db, abandoned.id)));
       expect(results.filter(Boolean)).toHaveLength(1);
@@ -280,7 +305,7 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
       expect(recentState.state).toBe("CLEANUP_PENDING");
       await expect(recoverStaleUploadReservations(db, 30_000, 100)).rejects.toThrow(RangeError);
     } finally {
-      await db.update(tenants).set({ brandLogoFileKey: null }).where(eq(tenants.id, tenantId));
+      await db.update(tenants).set({ brandLogoFileKey: null, brandLogoUrl: null }).where(eq(tenants.id, tenantId));
       if (scheduleIds.length) await db.delete(schedules).where(inArray(schedules.id, scheduleIds));
       if (notificationIds.length) await db.delete(notifications).where(inArray(notifications.id, notificationIds));
       if (ids.length) await db.delete(files).where(inArray(files.id, ids));

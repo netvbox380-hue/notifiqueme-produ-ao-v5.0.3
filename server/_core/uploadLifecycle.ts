@@ -38,6 +38,15 @@ export async function assertUploadsConfirmed(db: any, fileKeys: string[]): Promi
   }
 }
 
+// Inventory deliberately errs on the side of retention. URLs can contain the
+// key in their path, or encode slashes in a proxy query parameter. A substring
+// match is sufficient for preservation, not for granting access or deletion.
+// Unknown encodings are not evidence of absence; cleanup stays disabled.
+function mayReferenceUpload(value: any) {
+  return sql`position(lower(${files.fileKey}) in lower(coalesce(${value}, ''))) > 0
+    OR position(lower(replace(${files.fileKey}, '/', '%2F')) in lower(coalesce(${value}, ''))) > 0`;
+}
+
 // Read-only candidate discovery. A candidate is NOT authorization to delete.
 // Keep the signing grace period, legacy files, active/confirmed uploads and
 // known references intact. The caller must revalidate before any future cleanup.
@@ -62,17 +71,17 @@ function abandonedUploadQuery(db: any, limit: number, fileId?: number) {
       isNull(files.relatedNotificationId),
       eq(files.isPublic, false),
       notExists(db.select({ id: otherFile.id }).from(otherFile).where(and(
-        eq(otherFile.fileKey, files.fileKey),
+        sql`(${eq(otherFile.fileKey, files.fileKey)} OR ${mayReferenceUpload(otherFile.url)})`,
         sql`${otherFile.id} <> ${files.id}`,
       ))),
       notExists(db.select({ id: notifications.id }).from(notifications).where(
-        eq(notifications.imageUrl, files.fileKey),
+        mayReferenceUpload(notifications.imageUrl),
       )),
       notExists(db.select({ id: schedules.id }).from(schedules).where(
-        eq(schedules.imageUrl, files.fileKey),
+        mayReferenceUpload(schedules.imageUrl),
       )),
       notExists(db.select({ id: tenants.id }).from(tenants).where(
-        eq(tenants.brandLogoFileKey, files.fileKey),
+        sql`(${mayReferenceUpload(tenants.brandLogoFileKey)} OR ${mayReferenceUpload(tenants.brandLogoUrl)})`,
       )),
     ))
     .orderBy(asc(fileUploadLifecycle.expiresAt), asc(files.id))
