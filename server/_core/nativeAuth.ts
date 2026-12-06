@@ -6,16 +6,15 @@ import { isValidLoginIdOrEmail, isValidPassword, verifyPassword } from "./passwo
 import { assertRateLimit } from "./rateLimit";
 import { requestIp } from "./requestIp";
 import {
-  createDeviceChallenge, ensureSecurityKey, generateDeviceToken,
-  getUserById, readDeviceChallenge, requiresDeviceProtection,
-  trustDevice, verifyAuthorizationKey,
+  ensureSecurityKey, generateDeviceToken, requiresDeviceProtection,
 } from "./deviceSecurity";
 import { revokeAuthSession } from "./authSessions";
 import { assertAuthenticatedAccess } from "./trpc";
-import { upsertUser } from "../db";
+import { getDb, upsertUser } from "../db";
+import { createNativeDeviceChallenge, lockNativeDeviceChallenge, consumeNativeDeviceChallenge } from "./nativeDeviceChallenge";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { users, tenants, trustedDevices } from "../../drizzle/schema";
-import { createNativeRefreshSession, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction } from "./nativeRefresh";
+import { users, tenants, trustedDevices, adminSecurity, securityEvents } from "../../drizzle/schema";
+import { createNativeRefreshSession, createNativeRefreshSessionInTransaction, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction } from "./nativeRefresh";
 
 const sendUnavailable = (res: Response) => res.status(503).json({ error: "Autenticação temporariamente indisponível" });
 
@@ -46,8 +45,8 @@ function authError(res: Response, error: any) {
   return sendUnavailable(res);
 }
 
-async function refreshAuthorization(userId: number, tx: RefreshTransaction, device: unknown) {
-  const [user] = await tx.select().from(users).where(eq(users.id, userId)).for("share");
+async function refreshAuthorization(userId: number, tx: RefreshTransaction, device: unknown, requireTrusted = true) {
+  const [user] = await tx.select().from(users).where(eq(users.id, userId)).for(requireTrusted ? "share" : "update");
   if (!user) return null;
   if (user.role !== "owner" && user.role !== "reseller" && user.tenantId) {
     const [tenant] = await tx.select({ status: tenants.status,
@@ -55,7 +54,7 @@ async function refreshAuthorization(userId: number, tx: RefreshTransaction, devi
     }).from(tenants).where(eq(tenants.id, user.tenantId)).for("share");
     if (!tenant || tenant.status !== "active" || tenant.expired) return null;
   }
-  if (requiresDeviceProtection(user.role)) {
+  if (requireTrusted && requiresDeviceProtection(user.role)) {
     if (!validRefreshToken(device)) return null;
     const [trusted] = await tx.select({ id: trustedDevices.id }).from(trustedDevices)
       .where(and(eq(trustedDevices.userId, user.id), eq(trustedDevices.tokenHash, refreshHash(device)),
@@ -88,7 +87,7 @@ export function registerNativeAuthRoutes(app: Express) {
         return res.status(200).json(await issueNativeSession(user));
       }
       const keyState = await ensureSecurityKey(user.id);
-      const challengeToken = await createDeviceChallenge(user.id, keyState.created ? "setup" : "authorize");
+      const challengeToken = await createNativeDeviceChallenge(user.id);
       return res.status(200).json({
         success: false, requiresDeviceAuthorization: true,
         setupRequired: keyState.created, authorizationKey: keyState.key,
@@ -114,23 +113,38 @@ export function registerNativeAuthRoutes(app: Express) {
       if (challengeToken.length < 20 || authorizationKey.length < 8 || authorizationKey.length > 64) {
         return res.status(401).json({ error: "Autorização inválida ou expirada" });
       }
-      let challenge;
-      try { challenge = await readDeviceChallenge(challengeToken); }
-      catch { return res.status(401).json({ error: "Solicitação expirada. Faça login novamente." }); }
-      const user = await getUserById(challenge.userId);
-      if (!user || !requiresDeviceProtection(user.role)) return res.status(401).json({ error: "Solicitação inválida" });
-      await ensureTenantAccessOrThrow(user as any);
-      let authorized = false;
-      try { authorized = await verifyAuthorizationKey(user.id, authorizationKey); }
-      catch (error: any) { return res.status(429).json({ error: error.message }); }
-      if (!authorized) return res.status(401).json({ error: "Chave de autorização incorreta" });
-      const deviceToken = generateDeviceToken();
-      await trustDevice(user.id, deviceToken, {
-        name: deviceName, userAgent: String(req.headers["user-agent"] || "Notifique-me Android"),
-        ip: requestIp(req),
+      const db = await getDb();
+      const result = await db.transaction(async tx => {
+        const challenge = await lockNativeDeviceChallenge(challengeToken, tx);
+        if (!challenge) return { status: 401 as const };
+        const user = await refreshAuthorization(challenge.userId, tx, undefined, false);
+        if (!user || !requiresDeviceProtection(user.role)) return { status: 403 as const };
+        const [security] = await tx.select().from(adminSecurity).where(eq(adminSecurity.userId, user.id)).for("update");
+        if (!security?.authorizationKeyHash) return { status: 401 as const };
+        if (security.lockedUntil && security.lockedUntil > new Date()) return { status: 429 as const };
+        if (!verifyPassword(authorizationKey.trim().toUpperCase(), security.authorizationKeyHash)) {
+          const failures = (security.failedAttempts || 0) + 1;
+          await tx.update(adminSecurity).set({ failedAttempts: failures,
+            lockedUntil: failures >= 5 ? new Date(Date.now() + 30 * 60_000) : null })
+            .where(eq(adminSecurity.userId, user.id));
+          return { status: 401 as const };
+        }
+        if (!(await consumeNativeDeviceChallenge(challenge.id, tx))) return { status: 401 as const };
+        await tx.update(adminSecurity).set({ failedAttempts: 0, lockedUntil: null }).where(eq(adminSecurity.userId, user.id));
+        const deviceToken = generateDeviceToken();
+        const ip = requestIp(req);
+        const userAgent = String(req.headers["user-agent"] || "Notifique-me Android");
+        await tx.insert(trustedDevices).values({ userId: user.id, tokenHash: refreshHash(deviceToken),
+          deviceName, ipAddress: ip || null, userAgent, lastSeenAt: new Date() });
+        await tx.insert(securityEvents).values({ userId: user.id, eventType: "device_authorized",
+          ipAddress: ip || null, userAgent });
+        const issued = await createNativeRefreshSessionInTransaction(user.id, tx);
+        const access = await sdk.signNativeAccessToken(user.openId, issued.session);
+        await tx.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, user.id));
+        return { status: 200 as const, body: { success: true, ...access, refreshToken: issued.refreshToken, deviceToken } };
       });
-      const session = await issueNativeSession(user);
-      return res.status(200).json({ ...session, deviceToken });
+      if (result.status !== 200) return res.status(result.status).json({ error: "Autorização não concluída" });
+      return res.status(200).json(result.body);
     } catch (error: any) {
       if (error?.code === "TOO_MANY_REQUESTS") return res.status(429).json({ error: error.message });
       console.error("[NativeAuth] device authorization unavailable", { name: error?.name || "Error" });

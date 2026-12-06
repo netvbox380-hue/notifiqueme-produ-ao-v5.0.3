@@ -459,3 +459,11 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   "updatedAt" timestamp NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_rate_limits_resetAt ON rate_limits("resetAt");
+
+CREATE TABLE IF NOT EXISTS native_device_challenges (
+  id uuid PRIMARY KEY,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL,
+  consumed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS native_device_challenges_expiry_idx ON native_device_challenges(expires_at);

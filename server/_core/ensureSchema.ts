@@ -22,6 +22,14 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS native_refresh_tokens_session_idx ON native_refresh_tokens(session_id);`);
 
 
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS native_device_challenges (
+  id uuid PRIMARY KEY,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL,
+  consumed_at timestamptz
+);`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS native_device_challenges_expiry_idx ON native_device_challenges(expires_at);`);
+
   // Adiciona colunas sem quebrar dados
   await db.execute(sql`
     ALTER TABLE IF EXISTS users

@@ -167,6 +167,13 @@ export const authSessions = pgTable("auth_sessions", {
   expiryIdx: index("auth_sessions_expiry_idx").on(t.expiresAt),
 }));
 
+export const nativeDeviceChallenges = pgTable("native_device_challenges", {
+  id: uuid("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+}, (t) => ({ expiryIdx: index("native_device_challenges_expiry_idx").on(t.expiresAt) }));
+
 // Native refresh credentials: store only hashes; parent session controls expiration and revocation.
 export const nativeRefreshTokens = pgTable("native_refresh_tokens", {
   tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),

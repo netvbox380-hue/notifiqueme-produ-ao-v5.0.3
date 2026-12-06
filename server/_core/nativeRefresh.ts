@@ -14,8 +14,11 @@ export function validRefreshToken(token: unknown): token is string {
 /** Internal only: caller must authenticate and authorize the user first. */
 export async function createNativeRefreshSession(userId: number) {
   const db = await getDb();
-  const refreshToken = newRefreshToken();
-  return db.transaction(async tx => {
+  return db.transaction(tx => createNativeRefreshSessionInTransaction(userId, tx));
+}
+
+export async function createNativeRefreshSessionInTransaction(userId: number, tx: RefreshTransaction) {
+    const refreshToken = newRefreshToken();
     const [session] = await tx.insert(authSessions).values({
       id: randomUUID(), userId, expiresAt: new Date(Date.now() + NATIVE_SESSION_MS),
     }).returning();
@@ -23,7 +26,6 @@ export async function createNativeRefreshSession(userId: number) {
       sessionId: session.id, tokenHash: refreshHash(refreshToken),
     });
     return { session, refreshToken };
-  });
 }
 
 export type RefreshTransaction = Parameters<Parameters<Awaited<ReturnType<typeof getDb>>["transaction"]>[0]>[0];
