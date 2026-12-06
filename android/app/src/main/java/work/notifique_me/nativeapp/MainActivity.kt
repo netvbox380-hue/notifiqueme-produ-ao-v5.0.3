@@ -1,52 +1,102 @@
 package work.notifique_me.nativeapp
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import work.notifique_me.nativeapp.auth.AuthScreenState
+import work.notifique_me.nativeapp.auth.AuthViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-        setContent { NotifiqueMeFoundation() }
+        setContent { NotifiqueMeApp() }
     }
 }
 
 @Composable
-private fun NotifiqueMeFoundation() {
+private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
+    val state by model.state.collectAsStateWithLifecycle()
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFF7DD3FC),
-        background = Color(0xFF0B1220),
-        surface = Color(0xFF0B1220),
+        primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
     )) {
         Scaffold { insets ->
             Column(
-                modifier = Modifier.fillMaxSize()
-                    .padding(insets)
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
+                modifier = Modifier.fillMaxSize().padding(insets).imePadding()
+                    .verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text("Notifique-me", style = MaterialTheme.typography.headlineLarge)
-                Text("Aplicativo Android nativo", style = MaterialTheme.typography.titleMedium)
-                Text("Versão de desenvolvimento. A autenticação, as mensagens e as notificações serão integradas antes da distribuição.")
-                Text("A versão web e a instalação no iPhone continuam independentes deste aplicativo.")
+                when (val screen = state) {
+                    AuthScreenState.Loading -> { CircularProgressIndicator(); Text("Verificando sessão…") }
+                    AuthScreenState.Unconfigured -> Text("Este APK de desenvolvimento não possui servidor configurado.")
+                    is AuthScreenState.Login -> LoginForm(screen.error, model::login)
+                    is AuthScreenState.Challenge -> ChallengeForm(screen, model::authorize, model::cancelChallenge)
+                    is AuthScreenState.SignedIn -> {
+                        Text("Olá, ${screen.name}", style = MaterialTheme.typography.titleLarge)
+                        Text(when (screen.role) {
+                            "owner" -> "Área do proprietário"
+                            "reseller" -> "Área do revendedor"
+                            "admin" -> "Área administrativa"
+                            else -> "Área do usuário"
+                        })
+                        Text("Sessão autenticada. As funcionalidades deste painel serão integradas nas próximas etapas.")
+                        OutlinedButton(onClick = model::logout) { Text("Sair") }
+                    }
+                    is AuthScreenState.Blocked -> {
+                        Text(screen.message, color = MaterialTheme.colorScheme.error)
+                        Button(onClick = model::restore) { Text("Tentar novamente") }
+                        if (!screen.logoutPending) OutlinedButton(onClick = model::logout) { Text("Sair") }
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun LoginForm(error: String?, onLogin: (String, String) -> Unit) {
+    var login by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    Text("Entre na sua conta", style = MaterialTheme.typography.titleLarge)
+    OutlinedTextField(login, { login = it.take(254) }, label = { Text("Usuário ou e-mail") },
+        singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(password, { password = it.take(1024) }, label = { Text("Senha") },
+        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Button(onClick = { val secret = password; password = ""; onLogin(login, secret) },
+        enabled = login.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Entrar") }
+}
+
+@Composable
+private fun ChallengeForm(state: AuthScreenState.Challenge, authorize: (String) -> Unit, cancel: () -> Unit) {
+    var key by remember { mutableStateOf("") }
+    Text("Autorizar aparelho", style = MaterialTheme.typography.titleLarge)
+    if (state.challenge.setupRequired) {
+        Text("Guarde sua chave em local seguro. Ela não será exibida novamente pelo servidor.")
+        Text(state.challenge.initialAuthorizationKey ?: "Chave indisponível")
+    } else Text("Informe sua chave administrativa para continuar.")
+    OutlinedTextField(key, { key = it.take(64) }, label = { Text("Chave de autorização") },
+        singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Button(onClick = { val secret = key; key = ""; authorize(secret) }, enabled = key.length >= 8,
+        modifier = Modifier.fillMaxWidth()) { Text("Autorizar") }
+    OutlinedButton(onClick = cancel) { Text("Cancelar") }
 }

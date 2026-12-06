@@ -2,7 +2,8 @@
 
 Projeto isolado Kotlin / Jetpack Compose, sem WebView, TWA ou Chrome.
 Não altera a PWA, o backend, o banco, o Service Worker ou o Web Push.
-Esta etapa não oferece login, inbox ou entrega de notificações.
+A interface de login nativo está integrada; inbox e entrega de notificações ainda não estão implementados.
+Para habilitar login no APK debug, fornecer a origem HTTPS verificada do backend por -PnotifiqueMeApiOrigin=https://SEU-DOMINIO (sem caminho). Sem essa configuração o APK fica bloqueado para login. Nunca aceitar origem digitada pelo usuário. O CI padrão não usa credenciais ou servidor de produção.
 
 ## Build de desenvolvimento
 JDK 17, Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21, SDK 35.

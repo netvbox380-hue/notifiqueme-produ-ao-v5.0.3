@@ -16,6 +16,9 @@ android {
         versionCode = 1
         versionName = "0.1.0-foundation"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val apiOrigin = providers.gradleProperty("notifiqueMeApiOrigin").orElse("").get()
+        require(apiOrigin.isEmpty() || (java.net.URI(apiOrigin).let { it.scheme == "https" && it.host != null && it.userInfo == null && it.rawQuery == null && it.rawFragment == null && (it.path.isEmpty() || it.path == "/") })) { "Invalid HTTPS API origin" }
+        buildConfigField("String", "API_ORIGIN", "\"${apiOrigin.trimEnd('/' )}\"")
     }
     buildTypes {
         debug {
@@ -33,7 +36,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 // No release build is enabled during foundation development.
 androidComponents {
