@@ -11,6 +11,7 @@ import {
   trustDevice, verifyAuthorizationKey,
 } from "./deviceSecurity";
 import { revokeAuthSession } from "./authSessions";
+import { assertAuthenticatedAccess } from "./trpc";
 import { upsertUser } from "../db";
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -107,6 +108,7 @@ export function registerNativeAuthRoutes(app: Express) {
       if (!token) return res.status(401).json({ error: "Não autenticado" });
       const auth = await sdk.authenticateRequest(req);
       if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      await assertAuthenticatedAccess(auth.user as any, req as any);
       return res.status(200).json({ user: {
         id: auth.user.id, tenantId: auth.user.tenantId,
         createdByAdminId: auth.user.createdByAdminId, openId: auth.user.openId,

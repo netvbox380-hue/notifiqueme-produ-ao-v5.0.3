@@ -110,6 +110,7 @@ export async function createApp() {
     allowedHeaders: [
       "Content-Type",
       "Authorization",
+      "x-native-device",
       "x-cron-secret",
       "x-trpc-batch",
       "x-trpc-source",
