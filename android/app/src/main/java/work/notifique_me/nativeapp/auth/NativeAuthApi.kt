@@ -9,7 +9,9 @@ import java.nio.charset.StandardCharsets
 internal sealed interface NativeLoginResult {
     data class Authenticated(val session: NativeSession) : NativeLoginResult
     data class DeviceAuthorizationRequired(val challengeToken: String, val setupRequired: Boolean,
-        val initialAuthorizationKey: String?, val message: String) : NativeLoginResult
+        val initialAuthorizationKey: String?, val message: String) : NativeLoginResult {
+        override fun toString() = "DeviceAuthorizationRequired(redacted)"
+    }
 }
 internal class NativeAuthException(val httpStatus: Int, message: String) : Exception(message) {
     val isUnauthorized get() = httpStatus == 401
@@ -19,12 +21,17 @@ internal class NativeAuthException(val httpStatus: Int, message: String) : Excep
 }
 
 /** HTTPS-only native transport. Redirects are disabled to prevent credential forwarding. */
-internal class NativeAuthApi(baseUrl: String) {
+internal interface SessionRemote {
+    fun refresh(session: NativeSession): NativeSession
+    fun logout(session: NativeSession)
+}
+
+internal class NativeAuthApi(baseUrl: String) : SessionRemote {
     private val origin: String
     init {
         val parsed = URL(baseUrl.trimEnd('/') + "/")
         require(parsed.protocol.equals("https", true) && parsed.userInfo == null &&
-            parsed.query == null && parsed.ref == null && parsed.host.isNotBlank())
+            parsed.query == null && parsed.ref == null && parsed.host.isNotBlank() && parsed.path == "/")
         origin = parsed.toString().removeSuffix("/")
     }
 
@@ -36,7 +43,7 @@ internal class NativeAuthApi(baseUrl: String) {
             val challenge = json.optString("challengeToken")
             require(challenge.isNotBlank())
             return NativeLoginResult.DeviceAuthorizationRequired(challenge, json.optBoolean("setupRequired"),
-                json.optString("authorizationKey").takeIf { it.isNotBlank() }, json.optString("message"))
+                json.optString("authorizationKey").takeIf { !json.isNull("authorizationKey") && it.isNotBlank() }, json.optString("message"))
         }
         return NativeLoginResult.Authenticated(json.toSession())
     }
@@ -45,20 +52,20 @@ internal class NativeAuthApi(baseUrl: String) {
         val json = request("POST", "/api/native/auth/authorize-device", JSONObject()
             .put("challengeToken", challengeToken).put("authorizationKey", authorizationKey)
             .put("deviceName", deviceName.take(160)))
-        return json.toSession()
+        return json.toSession().also { require(it.deviceToken != null) }
     }
 
-    fun refresh(session: NativeSession): NativeSession = request("POST", "/api/native/auth/refresh",
+    override fun refresh(session: NativeSession): NativeSession = request("POST", "/api/native/auth/refresh",
         JSONObject().put("refreshToken", session.refreshToken), session.deviceToken).toSession(session.deviceToken)
 
     fun me(session: NativeSession): JSONObject =
         request("GET", "/api/native/auth/me", null, session.deviceToken, session.accessToken)
 
-    fun logout(session: NativeSession) {
+    override fun logout(session: NativeSession) {
         request("POST", "/api/native/auth/logout", JSONObject().put("refreshToken", session.refreshToken), session.deviceToken)
     }
 
-    private fun JSONObject.toSession(device: String? = optString("deviceToken").takeIf { it.isNotBlank() }): NativeSession {
+    private fun JSONObject.toSession(device: String? = optString("deviceToken").takeIf { !isNull("deviceToken") && it.isNotBlank() }): NativeSession {
         val lifetime = getLong("expiresIn")
         require(lifetime in 1..900)
         return NativeSession(getString("accessToken"), getString("refreshToken"), device,
@@ -85,7 +92,14 @@ internal class NativeAuthApi(baseUrl: String) {
             }
         }
         try {
-            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+            if (body != null) {
+                val payload = body.toString().toByteArray(StandardCharsets.UTF_8)
+                try {
+                    // Streaming disables automatic POST replay on authentication/redirect failures.
+                    connection.setFixedLengthStreamingMode(payload.size)
+                    connection.outputStream.use { it.write(payload) }
+                } finally { payload.fill(0) }
+            }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val bytes = stream?.use { input ->
@@ -113,23 +127,3 @@ internal class NativeAuthApi(baseUrl: String) {
     }
 }
 
-/** Synchronizes refresh and stores the rotated pair before returning it. Call from IO dispatcher. */
-internal class NativeSessionManager(private val api: NativeAuthApi, private val store: SessionStore) {
-    @Synchronized fun current(): NativeSession? = store.read()
-    @Synchronized fun save(session: NativeSession) = store.write(session)
-
-    @Synchronized fun refreshIfNeeded(force: Boolean = false): NativeSession {
-        val current = store.read() ?: throw NativeAuthException(401, "Sessão ausente")
-        if (!force && current.accessExpiresAtMs - System.currentTimeMillis() > 60_000L) return current
-        return try { api.refresh(current).also(store::write) }
-        catch (error: NativeAuthException) {
-            if (error.isUnauthorized || error.isForbidden) store.clear()
-            throw error
-        }
-    }
-
-    @Synchronized fun logout() {
-        val current = store.read() ?: return
-        try { api.logout(current) } finally { store.clear() }
-    }
-}
