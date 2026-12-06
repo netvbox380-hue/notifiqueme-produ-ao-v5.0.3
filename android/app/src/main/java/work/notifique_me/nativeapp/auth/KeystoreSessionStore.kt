@@ -73,7 +73,7 @@ internal class KeystoreSessionStore(context: Context) : SessionStore {
         if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
         check(!ks.containsAlias(ALIAS)) { "Session key deletion failed" }
         file.delete()
-        check(!file.exists()) { "Session file deletion failed" }
+        check(!sessionFile.exists()) { "Session file deletion failed" }
     }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
