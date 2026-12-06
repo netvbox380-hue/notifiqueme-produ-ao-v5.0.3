@@ -138,8 +138,8 @@ export function registerNativeAuthRoutes(app: Express) {
           deviceName, ipAddress: ip || null, userAgent, lastSeenAt: new Date() });
         await tx.insert(securityEvents).values({ userId: user.id, eventType: "device_authorized",
           ipAddress: ip || null, userAgent });
-        const issued = await createNativeRefreshSessionInTransaction(user.id, tx);
-        const access = await sdk.signNativeAccessToken(user.openId, issued.session);
+        const issued = await createNativeRefreshSessionInTransaction(user.id, tx, refreshHash(deviceToken));
+        const access = await sdk.signNativeAccessToken(user.openId, issued.session, refreshHash(deviceToken));
         await tx.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, user.id));
         return { status: 200 as const, body: { success: true, ...access, refreshToken: issued.refreshToken, deviceToken } };
       });
@@ -157,8 +157,11 @@ export function registerNativeAuthRoutes(app: Express) {
       await assertRateLimit({ req, key: "native.auth.refresh", limit: 60, windowMs: 60000 });
       let openId = "";
       let denied = false;
-      const rotated = await rotateNativeRefreshToken(req.body?.refreshToken, async (id, tx) => {
-        const user = await refreshAuthorization(id, tx, req.headers["x-native-device"]);
+      const rotated = await rotateNativeRefreshToken(req.body?.refreshToken, async (id, tx, boundHash) => {
+        const presented = req.headers["x-native-device"];
+        if (boundHash && (!validRefreshToken(presented) || refreshHash(presented) !== boundHash)) { denied = true; return false; }
+        const user = await refreshAuthorization(id, tx, presented);
+        if (user && requiresDeviceProtection(user.role) && !boundHash) { denied = true; return false; }
         if (!user) { denied = true; return false; }
         openId = user.openId;
         return true;
@@ -166,7 +169,7 @@ export function registerNativeAuthRoutes(app: Express) {
       if (!rotated) return res.status(denied ? 403 : 401).json({ error: "Renovação não autorizada" });
       try {
         return res.status(200).json({ success: true,
-          ...await sdk.signNativeAccessToken(openId, rotated.session), refreshToken: rotated.refreshToken });
+          ...await sdk.signNativeAccessToken(openId, rotated.session, rotated.deviceHash), refreshToken: rotated.refreshToken });
       } catch (error) {
         await revokeAuthSession(rotated.session.id, rotated.session.userId);
         throw error;

@@ -30,6 +30,8 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
 );`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS native_device_challenges_expiry_idx ON native_device_challenges(expires_at);`);
 
+  await db.execute(sql`ALTER TABLE native_refresh_tokens ADD COLUMN IF NOT EXISTS device_hash varchar(64);`);
+
   // Adiciona colunas sem quebrar dados
   await db.execute(sql`
     ALTER TABLE IF EXISTS users

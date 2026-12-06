@@ -180,6 +180,7 @@ export const nativeRefreshTokens = pgTable("native_refresh_tokens", {
   sessionId: uuid("session_id").notNull().references(() => authSessions.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  deviceHash: varchar("device_hash", { length: 64 }),
 }, (t) => ({
   sessionIdx: index("native_refresh_tokens_session_idx").on(t.sessionId),
 }));

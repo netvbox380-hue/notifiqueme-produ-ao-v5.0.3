@@ -467,3 +467,5 @@ CREATE TABLE IF NOT EXISTS native_device_challenges (
   consumed_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS native_device_challenges_expiry_idx ON native_device_challenges(expires_at);
+
+ALTER TABLE native_refresh_tokens ADD COLUMN IF NOT EXISTS device_hash varchar(64);

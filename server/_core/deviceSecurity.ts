@@ -49,8 +49,8 @@ export async function ensureSecurityKey(userId:number) {
   const current=await db.select().from(adminSecurity).where(eq(adminSecurity.userId,userId)).limit(1);
   if(current[0]?.authorizationKeyHash) return {created:false,key:null};
   const key=generateAuthorizationKey();
-  await db.insert(adminSecurity).values({userId,authorizationKeyHash:hashPassword(key)}).onConflictDoUpdate({target:adminSecurity.userId,set:{authorizationKeyHash:hashPassword(key),keyCreatedAt:new Date(),failedAttempts:0,lockedUntil:null}});
-  return {created:true,key};
+  const inserted = await db.insert(adminSecurity).values({userId,authorizationKeyHash:hashPassword(key)}).onConflictDoNothing({target:adminSecurity.userId}).returning({userId:adminSecurity.userId});
+  return inserted.length ? {created:true,key} : {created:false,key:null};
 }
 export async function verifyAuthorizationKey(userId:number,key:string) {
   const db=await getDb();

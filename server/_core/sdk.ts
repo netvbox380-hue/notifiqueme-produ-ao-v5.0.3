@@ -4,8 +4,9 @@ import { SignJWT, jwtVerify } from "jose";
 import { ENV } from "./env";
 import { getUserByOpenId } from "../db";
 import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
+import { requiresDeviceProtection, isTrustedDevice } from "./deviceSecurity";
 
-import { NATIVE_ACCESS_SECONDS } from "./nativeRefresh";
+import { NATIVE_ACCESS_SECONDS, validRefreshToken, refreshHash } from "./nativeRefresh";
 
 const WEB_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -113,11 +114,11 @@ async function createNativeSessionToken(openId: string, opts?: CreateTokenOption
 }
 
 /** Sign only an already-persisted native refresh session; never extend its expiry. */
-async function signNativeAccessToken(openId: string, session: { id: string; expiresAt: Date }) {
+async function signNativeAccessToken(openId: string, session: { id: string; expiresAt: Date }, deviceHash: string | null = null) {
   const now = Math.floor(Date.now() / 1000);
   const exp = Math.min(now + NATIVE_ACCESS_SECONDS, Math.floor(session.expiresAt.getTime() / 1000));
   if (!openId || !Number.isSafeInteger(exp) || exp <= now) throw new Error("Native session expired");
-  const accessToken = await new SignJWT({ kind: "native-access-v2" })
+  const accessToken = await new SignJWT({ kind: "native-access-v2", ...(deviceHash ? { deviceHash } : {}) })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(openId).setJti(session.id).setIssuedAt(now).setExpirationTime(exp)
     .sign(getJwtSecretKey());
@@ -143,6 +144,11 @@ async function authenticateRequest(req: Request) {
   if (!user) return null;
   const session = await findActiveAuthSession(payload.jti!, user.id);
   if (!session) return null;
+  if (payload.kind === "native-access-v2" && (payload.deviceHash || requiresDeviceProtection(user.role))) {
+    const device = req.headers["x-native-device"];
+    if (typeof payload.deviceHash !== "string" || !validRefreshToken(device) ||
+        refreshHash(device) !== payload.deviceHash || !(await isTrustedDevice(user.id, device))) return null;
+  }
   return { openId, user, sessionId: session.id };
 }
 

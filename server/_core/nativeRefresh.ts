@@ -17,13 +17,13 @@ export async function createNativeRefreshSession(userId: number) {
   return db.transaction(tx => createNativeRefreshSessionInTransaction(userId, tx));
 }
 
-export async function createNativeRefreshSessionInTransaction(userId: number, tx: RefreshTransaction) {
+export async function createNativeRefreshSessionInTransaction(userId: number, tx: RefreshTransaction, deviceHash: string | null = null) {
     const refreshToken = newRefreshToken();
     const [session] = await tx.insert(authSessions).values({
       id: randomUUID(), userId, expiresAt: new Date(Date.now() + NATIVE_SESSION_MS),
     }).returning();
     await tx.insert(nativeRefreshTokens).values({
-      sessionId: session.id, tokenHash: refreshHash(refreshToken),
+      sessionId: session.id, tokenHash: refreshHash(refreshToken), deviceHash,
     });
     return { session, refreshToken };
 }
@@ -36,7 +36,7 @@ export type RefreshTransaction = Parameters<Parameters<Awaited<ReturnType<typeof
  */
 export async function rotateNativeRefreshToken(
   token: unknown,
-  authorize: (userId: number, tx: RefreshTransaction) => Promise<boolean>,
+  authorize: (userId: number, tx: RefreshTransaction, deviceHash: string | null) => Promise<boolean>,
 ) {
   if (!validRefreshToken(token)) return null;
   const hash = refreshHash(token);
@@ -63,12 +63,12 @@ export async function rotateNativeRefreshToken(
         .from(authSessions).where(eq(authSessions.id, session.id));
       return row?.active === true;
     };
-    if (!(await active()) || !(await authorize(session.userId, tx)) || !(await active())) return null;
+    if (!(await active()) || !(await authorize(session.userId, tx, credential.deviceHash)) || !(await active())) return null;
     const refreshToken = newRefreshToken();
     await tx.update(nativeRefreshTokens).set({ consumedAt: sql`clock_timestamp()` })
       .where(eq(nativeRefreshTokens.tokenHash, hash));
-    await tx.insert(nativeRefreshTokens).values({ sessionId: session.id, tokenHash: refreshHash(refreshToken) });
-    return { session, refreshToken };
+    await tx.insert(nativeRefreshTokens).values({ sessionId: session.id, tokenHash: refreshHash(refreshToken), deviceHash: credential.deviceHash });
+    return { session, refreshToken, deviceHash: credential.deviceHash };
   });
 }
 
