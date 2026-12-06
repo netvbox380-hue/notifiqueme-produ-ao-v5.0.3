@@ -1,6 +1,11 @@
 package work.notifique_me.nativeapp
 
 import android.os.Bundle
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -23,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.AuthViewModel
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,12 +44,39 @@ class MainActivity : ComponentActivity() {
 private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
     val state by model.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, model) {
+    val context = LocalContext.current
+    DisposableEffect(lifecycleOwner, model, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) model.restore()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+
+        // Retry a persisted logout tombstone only after Android confirms validated internet.
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val validated = AtomicBoolean(false)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                validated.set(false)
+            }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (hasInternet && validated.compareAndSet(false, true) &&
+                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    model.restore()
+                } else if (!hasInternet) {
+                    validated.set(false)
+                }
+            }
+            override fun onLost(network: Network) {
+                validated.set(false)
+            }
+        }
+        connectivity.registerDefaultNetworkCallback(callback)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching { connectivity.unregisterNetworkCallback(callback) }
+        }
     }
     AuthContent(state, model::login, model::authorize, model::cancelChallenge, model::restore, model::logout)
 }
