@@ -118,6 +118,14 @@ pgDescribe("Native authentication HTTP on PostgreSQL", () => {
     expect((await call("me", undefined, rotated.body.accessToken, issued.deviceToken)).status).toBe(401);
     expect((await call("refresh", { refreshToken: rotated.body.refreshToken }, undefined, issued.deviceToken)).status).toBe(403);
     expect((await call("me", undefined, another.body.accessToken, another.body.deviceToken)).status).toBe(200);
+    await db.update(users).set({ role: "user" }).where(eq(users.id, accounts[1].id));
+    try {
+      expect((await call("refresh", { refreshToken: rotated.body.refreshToken }, undefined, issued.deviceToken)).status).toBe(403);
+      expect((await call("me", undefined, rotated.body.accessToken, issued.deviceToken)).status).toBe(401);
+      expect((await call("refresh", { refreshToken: another.body.refreshToken }, undefined, another.body.deviceToken)).status).toBe(200);
+    } finally {
+      await db.update(users).set({ role: "admin" }).where(eq(users.id, accounts[1].id));
+    }
   }, 30000);
 
   it("preserves the first administrative key under concurrent initialization", async () => {

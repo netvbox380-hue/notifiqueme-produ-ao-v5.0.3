@@ -10,11 +10,11 @@ import {
 } from "./deviceSecurity";
 import { revokeAuthSession } from "./authSessions";
 import { assertAuthenticatedAccess } from "./trpc";
-import { getDb, upsertUser } from "../db";
+import { getDb } from "../db";
 import { createNativeDeviceChallenge, lockNativeDeviceChallenge, consumeNativeDeviceChallenge } from "./nativeDeviceChallenge";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { users, tenants, trustedDevices, adminSecurity, securityEvents } from "../../drizzle/schema";
-import { createNativeRefreshSession, createNativeRefreshSessionInTransaction, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction } from "./nativeRefresh";
+import { createNativeRefreshSessionInTransaction, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction } from "./nativeRefresh";
 
 const sendUnavailable = (res: Response) => res.status(503).json({ error: "Autenticação temporariamente indisponível" });
 
@@ -23,19 +23,19 @@ function bearer(req: Request) {
   return /^Bearer ([A-Za-z0-9._~-]+)$/.exec(value)?.[1] || null;
 }
 
-async function issueNativeSession(user: any) {
-  await ensureTenantAccessOrThrow(user);
-  await upsertUser({
-    openId: user.openId, name: user.name, email: user.email,
-    loginMethod: user.loginMethod || "local", lastSignedIn: new Date(),
-  } as any);
-  const issued = await createNativeRefreshSession(user.id);
-  try {
-    return { success: true, ...await sdk.signNativeAccessToken(user.openId, issued.session), refreshToken: issued.refreshToken };
-  } catch (error) {
-    await revokeAuthSession(issued.session.id, user.id);
-    throw error;
-  }
+async function issueNativeSession(user: typeof users.$inferSelect) {
+  const db = await getDb();
+  return db.transaction(async tx => {
+    const current = await refreshAuthorization(user.id, tx, undefined, false);
+    if (!current || current.openId !== user.openId || current.passwordHash !== user.passwordHash ||
+        requiresDeviceProtection(current.role)) {
+      throw Object.assign(new Error("Login mudou durante a autenticação"), { code: "UNAUTHORIZED" });
+    }
+    const issued = await createNativeRefreshSessionInTransaction(current.id, tx);
+    const access = await sdk.signNativeAccessToken(current.openId, issued.session);
+    await tx.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, current.id));
+    return { success: true, ...access, refreshToken: issued.refreshToken };
+  });
 }
 
 function authError(res: Response, error: any) {
@@ -98,7 +98,7 @@ export function registerNativeAuthRoutes(app: Express) {
       });
     } catch (error: any) {
       if (error?.code === "TOO_MANY_REQUESTS") return res.status(429).json({ error: error.message });
-      if (error?.code === "FORBIDDEN" || error?.code === "UNAUTHORIZED") return res.status(403).json({ error: error.message });
+      if (error?.code === "FORBIDDEN" || error?.code === "UNAUTHORIZED") return authError(res, error);
       console.error("[NativeAuth] login unavailable", { name: error?.name || "Error" });
       return sendUnavailable(res);
     }
