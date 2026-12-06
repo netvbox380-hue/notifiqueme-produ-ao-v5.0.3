@@ -34,8 +34,8 @@ pgDescribe("Native authentication HTTP on PostgreSQL", () => {
     const db = await getDb();
     const [tenant] = await db.insert(tenants).values({ name: "CI native HTTP", slug: randomUUID() }).returning();
     tenantId = tenant.id;
-    for (const role of ["user", "admin", "admin"] as const) {
-      const [user] = await db.insert(users).values({ openId: "ci-" + randomUUID(), tenantId, role, passwordHash: hashPassword(password) }).returning();
+    for (const role of ["user", "admin", "admin", "owner", "reseller", "user"] as const) {
+      const [user] = await db.insert(users).values({ openId: "ci-" + randomUUID(), tenantId: role === "owner" || role === "reseller" ? null : tenantId, role, passwordHash: hashPassword(password) }).returning();
       accounts.push(user);
     }
     const app = await createApp();
@@ -130,5 +130,59 @@ pgDescribe("Native authentication HTTP on PostgreSQL", () => {
     expect(challenge.body.setupRequired).toBe(false);
     await db.update(nativeDeviceChallenges).set({ expiresAt: new Date(Date.now() - 60000) }).where(eq(nativeDeviceChallenges.id, challenge.body.challengeToken));
     expect((await call("authorize-device", { challengeToken: challenge.body.challengeToken, authorizationKey: results.find(x => x.created)!.key })).status).toBe(401);
+  }, 30000);
+
+  it("requires device authorization for owner and reseller", async () => {
+    for (const index of [3, 4]) {
+      const challenge = await login(index);
+      expect(challenge.status).toBe(200);
+      expect(challenge.body.requiresDeviceAuthorization).toBe(true);
+      expect(challenge.body.accessToken).toBeUndefined();
+      const issued = await call("authorize-device", { challengeToken: challenge.body.challengeToken, authorizationKey: challenge.body.authorizationKey });
+      expect(issued.status).toBe(200);
+      expect((await call("me", undefined, issued.body.accessToken)).status).toBe(401);
+      const me = await call("me", undefined, issued.body.accessToken, issued.body.deviceToken);
+      expect(me.status).toBe(200);
+      expect(me.body.user.role).toBe(index === 3 ? "owner" : "reseller");
+    }
+  }, 30000);
+
+  it("does not promote an unbound session into administrative access", async () => {
+    const issued = await login(5);
+    expect(issued.status).toBe(200);
+    const db = await getDb();
+    await db.update(users).set({ role: "admin" }).where(eq(users.id, accounts[5].id));
+    try {
+      expect((await call("me", undefined, issued.body.accessToken)).status).toBe(401);
+      expect((await call("refresh", { refreshToken: issued.body.refreshToken })).status).toBe(403);
+    } finally {
+      await db.update(users).set({ role: "user" }).where(eq(users.id, accounts[5].id));
+    }
+  });
+
+  it("serializes logout against concurrent refresh", async () => {
+    const issued = await login(0);
+    expect(issued.status).toBe(200);
+    const [renew, logout] = await Promise.all([
+      call("refresh", { refreshToken: issued.body.refreshToken }),
+      call("logout", { refreshToken: issued.body.refreshToken }),
+    ]);
+    expect(logout.status).toBe(200);
+    expect([200, 401]).toContain(renew.status);
+    expect((await call("me", undefined, issued.body.accessToken)).status).toBe(401);
+    if (renew.status === 200) {
+      expect((await call("me", undefined, renew.body.accessToken)).status).toBe(401);
+      expect((await call("refresh", { refreshToken: renew.body.refreshToken })).status).toBe(401);
+    }
+  });
+
+  it("rate limits repeated invalid login attempts", async () => {
+    const loginId = "ci-invalid-" + randomUUID();
+    for (let i = 0; i < 8; i++) {
+      expect((await call("login", { loginId, password })).status).toBe(401);
+    }
+    const limited = await call("login", { loginId, password });
+    expect(limited.status).toBe(429);
+    expect(limited.cache).toContain("no-store");
   }, 30000);
 });

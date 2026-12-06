@@ -45,7 +45,7 @@ function authError(res: Response, error: any) {
   return sendUnavailable(res);
 }
 
-async function refreshAuthorization(userId: number, tx: RefreshTransaction, device: unknown, requireTrusted = true) {
+async function refreshAuthorization(userId: number, tx: RefreshTransaction, device: unknown, requireTrusted = true, boundDevice = false) {
   const [user] = await tx.select().from(users).where(eq(users.id, userId)).for(requireTrusted ? "share" : "update");
   if (!user) return null;
   if (user.role !== "owner" && user.role !== "reseller" && user.tenantId) {
@@ -54,7 +54,7 @@ async function refreshAuthorization(userId: number, tx: RefreshTransaction, devi
     }).from(tenants).where(eq(tenants.id, user.tenantId)).for("share");
     if (!tenant || tenant.status !== "active" || tenant.expired) return null;
   }
-  if (requireTrusted && requiresDeviceProtection(user.role)) {
+  if (requireTrusted && (requiresDeviceProtection(user.role) || boundDevice)) {
     if (!validRefreshToken(device)) return null;
     const [trusted] = await tx.select({ id: trustedDevices.id }).from(trustedDevices)
       .where(and(eq(trustedDevices.userId, user.id), eq(trustedDevices.tokenHash, refreshHash(device)),
@@ -160,7 +160,7 @@ export function registerNativeAuthRoutes(app: Express) {
       const rotated = await rotateNativeRefreshToken(req.body?.refreshToken, async (id, tx, boundHash) => {
         const presented = req.headers["x-native-device"];
         if (boundHash && (!validRefreshToken(presented) || refreshHash(presented) !== boundHash)) { denied = true; return false; }
-        const user = await refreshAuthorization(id, tx, presented);
+        const user = await refreshAuthorization(id, tx, presented, true, Boolean(boundHash));
         if (user && requiresDeviceProtection(user.role) && !boundHash) { denied = true; return false; }
         if (!user) { denied = true; return false; }
         openId = user.openId;
