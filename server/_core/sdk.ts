@@ -5,6 +5,8 @@ import { ENV } from "./env";
 import { getUserByOpenId } from "../db";
 import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
 
+import { NATIVE_ACCESS_SECONDS } from "./nativeRefresh";
+
 const WEB_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
 type CreateTokenOptions = {
@@ -52,7 +54,7 @@ function parseCookieHeader(cookieHeader: string | undefined) {
   return map;
 }
 
-async function verifySessionToken(token: string, expectedKind: "web-session-v1" | "native-session-v1" = "web-session-v1") {
+async function verifySessionToken(token: string, expectedKind: "web-session-v1" | "native-session-v1" | "native-access-v2" = "web-session-v1") {
   const key = getJwtSecretKey();
 
   const { payload } = await jwtVerify(token, key, {
@@ -64,7 +66,7 @@ async function verifySessionToken(token: string, expectedKind: "web-session-v1" 
   if (!openId || typeof payload.iat !== "number" || typeof payload.exp !== "number" ||
       !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp) ||
       payload.iat > Math.floor(Date.now() / 1000) || payload.exp <= payload.iat ||
-      payload.exp - payload.iat > WEB_SESSION_MS / 1000) throw new Error("Invalid session claims");
+      payload.exp - payload.iat > (expectedKind === "native-access-v2" ? NATIVE_ACCESS_SECONDS : WEB_SESSION_MS / 1000)) throw new Error("Invalid session claims");
   if (typeof payload.jti !== "string" || payload.kind !== expectedKind) throw new Error("Invalid session type");
 
   return {
@@ -110,6 +112,18 @@ async function createNativeSessionToken(openId: string, opts?: CreateTokenOption
     .sign(key);
 }
 
+/** Sign only an already-persisted native refresh session; never extend its expiry. */
+async function signNativeAccessToken(openId: string, session: { id: string; expiresAt: Date }) {
+  const now = Math.floor(Date.now() / 1000);
+  const exp = Math.min(now + NATIVE_ACCESS_SECONDS, Math.floor(session.expiresAt.getTime() / 1000));
+  if (!openId || !Number.isSafeInteger(exp) || exp <= now) throw new Error("Native session expired");
+  const accessToken = await new SignJWT({ kind: "native-access-v2" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(openId).setJti(session.id).setIssuedAt(now).setExpirationTime(exp)
+    .sign(getJwtSecretKey());
+  return { accessToken, expiresIn: exp - now, tokenType: "Bearer" as const };
+}
+
 /** Web cookies and native bearer tokens are intentionally different token classes. */
 async function authenticateRequest(req: Request) {
   const authorization = req.headers.authorization || "";
@@ -118,7 +132,12 @@ async function authenticateRequest(req: Request) {
   const token = bearer || parseCookieHeader(req.headers.cookie)[COOKIE_NAME];
   if (!token) return null;
   let verified: Awaited<ReturnType<typeof verifySessionToken>>;
-  try { verified = await verifySessionToken(token, isNative ? "native-session-v1" : "web-session-v1"); } catch { return null; }
+  try {
+    if (isNative) {
+      try { verified = await verifySessionToken(token, "native-access-v2"); }
+      catch { verified = await verifySessionToken(token, "native-session-v1"); }
+    } else verified = await verifySessionToken(token, "web-session-v1");
+  } catch { return null; }
   const { openId, payload } = verified;
   const user = await getUserByOpenId(openId);
   if (!user) return null;
@@ -136,6 +155,7 @@ export const sdk = {
   COOKIE_NAME,
   createSessionToken,
   createNativeSessionToken,
+  signNativeAccessToken,
   verifySessionToken,
   authenticateRequest,
   revokeRequestSession,

@@ -62,3 +62,28 @@ describe("persistent web sessions", () => {
     expect(await sdk.authenticateRequest(request(token))).toBeNull();
   });
 });
+
+describe("short native access credentials", () => {
+  it("signs a persisted session without creating a second session", async () => {
+    const result = await sdk.signNativeAccessToken(user.openId, { id, expiresAt: new Date(Date.now() + 86400000) });
+    expect(result.expiresIn).toBe(900);
+    const { payload } = await sdk.verifySessionToken(result.accessToken, "native-access-v2");
+    expect(payload.jti).toBe(id);
+    expect(payload.exp! - payload.iat!).toBe(900);
+    expect(createAuthSession).not.toHaveBeenCalled();
+    expect(await sdk.authenticateRequest({ headers: { authorization: `Bearer ${result.accessToken}` } } as Request)).not.toBeNull();
+    expect(await sdk.authenticateRequest(request(result.accessToken))).toBeNull();
+  });
+  it("caps access expiry at the parent session deadline", async () => {
+    const result = await sdk.signNativeAccessToken(user.openId, row);
+    expect(result.expiresIn).toBeGreaterThan(0);
+    expect(result.expiresIn).toBeLessThanOrEqual(60);
+    await expect(sdk.signNativeAccessToken(user.openId, { id, expiresAt: new Date(0) })).rejects.toThrow();
+  });
+  it("rejects a signed v2 token exceeding 15 minutes", async () => {
+    const token = await new SignJWT({ kind: "native-access-v2" }).setProtectedHeader({ alg: "HS256" })
+      .setSubject(user.openId).setJti(id).setIssuedAt().setExpirationTime("16m")
+      .sign(new TextEncoder().encode("test-only-session-secret"));
+    expect(await sdk.authenticateRequest({ headers: { authorization: `Bearer ${token}` } } as Request)).toBeNull();
+  });
+});
