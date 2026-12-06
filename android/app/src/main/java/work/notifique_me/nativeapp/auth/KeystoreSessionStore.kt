@@ -43,7 +43,7 @@ internal class KeystoreSessionStore(context: Context) : SessionStore {
     override fun write(session: NativeSession) = synchronized(LOCK) {
         val ks = keyStore()
         val existing = ks.getKey(ALIAS, null) as? SecretKey
-        if (existing == null && file.exists()) throw IllegalStateException("Session key unavailable")
+        if (existing == null && sessionFile.exists()) throw IllegalStateException("Session key unavailable")
         val key = existing ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256)
