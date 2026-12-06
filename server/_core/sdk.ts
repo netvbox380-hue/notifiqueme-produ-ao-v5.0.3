@@ -129,15 +129,14 @@ async function signNativeAccessToken(openId: string, session: { id: string; expi
 async function authenticateRequest(req: Request) {
   const authorization = req.headers.authorization || "";
   const bearer = /^Bearer ([A-Za-z0-9._~-]+)$/.exec(authorization)?.[1];
+  // An explicitly supplied invalid Authorization header must not fall back to a web cookie.
+  if (authorization && !bearer) return null;
   const isNative = Boolean(bearer);
   const token = bearer || parseCookieHeader(req.headers.cookie)[COOKIE_NAME];
   if (!token) return null;
   let verified: Awaited<ReturnType<typeof verifySessionToken>>;
   try {
-    if (isNative) {
-      try { verified = await verifySessionToken(token, "native-access-v2"); }
-      catch { verified = await verifySessionToken(token, "native-session-v1"); }
-    } else verified = await verifySessionToken(token, "web-session-v1");
+    verified = await verifySessionToken(token, isNative ? "native-access-v2" : "web-session-v1");
   } catch { return null; }
   const { openId, payload } = verified;
   const user = await getUserByOpenId(openId);

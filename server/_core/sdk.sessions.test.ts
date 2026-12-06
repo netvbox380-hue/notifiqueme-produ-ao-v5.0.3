@@ -87,3 +87,19 @@ describe("short native access credentials", () => {
     expect(await sdk.authenticateRequest({ headers: { authorization: `Bearer ${token}` } } as Request)).toBeNull();
   });
 });
+
+describe("native V1 retirement", () => {
+  it("rejects a correctly signed legacy native bearer before database admission", async () => {
+    const token = await new SignJWT({ kind: "native-session-v1" }).setProtectedHeader({ alg: "HS256" })
+      .setSubject(user.openId).setJti(id).setIssuedAt().setExpirationTime("30d")
+      .sign(new TextEncoder().encode("test-only-session-secret"));
+    expect(await sdk.authenticateRequest({ headers: { authorization: `Bearer ${token}` } } as Request)).toBeNull();
+    expect(getUserByOpenId).not.toHaveBeenCalled();
+    expect(findActiveAuthSession).not.toHaveBeenCalled();
+  });
+  it("does not fall back to a valid web cookie when authorization is malformed", async () => {
+    const web = await sdk.createSessionToken(user.openId);
+    expect(await sdk.authenticateRequest({ headers: { authorization: "Bearer invalid token", cookie: `app_session_id=${web}` } } as Request)).toBeNull();
+    expect(await sdk.authenticateRequest(request(web))).not.toBeNull();
+  });
+});
