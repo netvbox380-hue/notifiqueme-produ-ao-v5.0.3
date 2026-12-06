@@ -1,0 +1,76 @@
+package work.notifique_me.nativeapp
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import work.notifique_me.nativeapp.auth.AuthScreenState
+import work.notifique_me.nativeapp.auth.NativeLoginResult
+
+class AuthContentTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun loginRequiresBothFieldsAndClearsPasswordAfterSubmission() {
+        var received: Pair<String, String>? = null
+        compose.setContent { AuthContent(AuthScreenState.Login(), { id, password -> received = id to password },
+            {}, {}, {}, {}) }
+        compose.onNodeWithText("Entrar").assertIsNotEnabled()
+        compose.onNodeWithTag("login-id").performTextInput("ci-user")
+        compose.onNodeWithText("Entrar").assertIsNotEnabled()
+        compose.onNodeWithTag("login-password").performTextInput("test-password")
+        compose.onNodeWithText("Entrar").assertIsEnabled().performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("ci-user" to "test-password", received) }
+        compose.onNodeWithText("Entrar").assertIsNotEnabled()
+    }
+
+    @Test fun rendersAllFourServerRolesAndLogout() {
+        val state = mutableStateOf<AuthScreenState>(AuthScreenState.SignedIn("CI", "user"))
+        var logout = false
+        compose.setContent { AuthContent(state.value, { _, _ -> }, {}, {}, {}, { logout = true }) }
+        for ((role, label) in listOf("user" to "Área do usuário", "admin" to "Área administrativa",
+            "reseller" to "Área do revendedor", "owner" to "Área do proprietário")) {
+            compose.runOnIdle { state.value = AuthScreenState.SignedIn("CI", role) }
+            compose.onNodeWithText(label).assertIsDisplayed()
+        }
+        compose.onNodeWithText("Sair").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(logout) }
+    }
+
+    @Test fun administrativeChallengeRequiresExplicitKeyAndSupportsCancel() {
+        val state = AuthScreenState.Challenge(NativeLoginResult.DeviceAuthorizationRequired(
+            "ci-challenge", true, "ABCD-EFGH-IJKL-MNOP", ""))
+        var authorized: String? = null
+        var cancelled = false
+        compose.setContent { AuthContent(state, { _, _ -> }, { authorized = it }, { cancelled = true }, {}, {}) }
+        compose.onNodeWithText("ABCD-EFGH-IJKL-MNOP").assertExists()
+        compose.onNodeWithText("Autorizar").assertIsNotEnabled()
+        compose.onNodeWithTag("device-key").performTextInput("ABCD-EFGH-IJKL-MNOP")
+        compose.onNodeWithText("Autorizar").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("ABCD-EFGH-IJKL-MNOP", authorized) }
+        compose.onNodeWithText("Autorizar").assertIsNotEnabled()
+        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(cancelled) }
+    }
+
+    @Test fun pendingLogoutHidesLoginAndOffersRetryOnly() {
+        val state = mutableStateOf<AuthScreenState>(AuthScreenState.Blocked("Saída pendente", true))
+        var retry = false
+        compose.setContent { AuthContent(state.value, { _, _ -> }, {}, {}, { retry = true }, {}) }
+        compose.onNodeWithText("Saída pendente").assertIsDisplayed()
+        compose.onNodeWithText("Entrar").assertDoesNotExist()
+        compose.onNodeWithText("Sair").assertDoesNotExist()
+        compose.onNodeWithText("Tentar novamente").performClick()
+        compose.runOnIdle { assertTrue(retry); state.value = AuthScreenState.Blocked("Acesso não autorizado", false) }
+        compose.onNodeWithText("Acesso não autorizado").assertIsDisplayed()
+        compose.onNodeWithText("Sair").assertExists()
+        compose.onNodeWithText("Entrar").assertDoesNotExist()
+    }
+
+    @Test fun unconfiguredBuildCannotSubmitCredentials() {
+        compose.setContent { AuthContent(AuthScreenState.Unconfigured, { _, _ -> }, {}, {}, {}, {}) }
+        compose.onNodeWithText("Este APK de desenvolvimento não possui servidor configurado.").assertIsDisplayed()
+        compose.onNodeWithText("Entrar").assertDoesNotExist()
+    }
+}

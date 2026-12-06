@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -33,6 +34,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
     val state by model.state.collectAsStateWithLifecycle()
+    AuthContent(state, model::login, model::authorize, model::cancelChallenge, model::restore, model::logout)
+}
+
+/** Stateless screen boundary: tests exercise the same rendering and actions as production. */
+@Composable
+internal fun AuthContent(
+    state: AuthScreenState,
+    onLogin: (String, String) -> Unit,
+    onAuthorize: (String) -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onLogout: () -> Unit,
+) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
     )) {
@@ -46,8 +60,8 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
                 when (val screen = state) {
                     AuthScreenState.Loading -> { CircularProgressIndicator(); Text("Verificando sessão…") }
                     AuthScreenState.Unconfigured -> Text("Este APK de desenvolvimento não possui servidor configurado.")
-                    is AuthScreenState.Login -> LoginForm(screen.error, model::login)
-                    is AuthScreenState.Challenge -> ChallengeForm(screen, model::authorize, model::cancelChallenge)
+                    is AuthScreenState.Login -> LoginForm(screen.error, onLogin)
+                    is AuthScreenState.Challenge -> ChallengeForm(screen, onAuthorize, onCancel)
                     is AuthScreenState.SignedIn -> {
                         Text("Olá, ${screen.name}", style = MaterialTheme.typography.titleLarge)
                         Text(when (screen.role) {
@@ -57,12 +71,12 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
                             else -> "Área do usuário"
                         })
                         Text("Sessão autenticada. As funcionalidades deste painel serão integradas nas próximas etapas.")
-                        OutlinedButton(onClick = model::logout) { Text("Sair") }
+                        OutlinedButton(onClick = onLogout) { Text("Sair") }
                     }
                     is AuthScreenState.Blocked -> {
                         Text(screen.message, color = MaterialTheme.colorScheme.error)
-                        Button(onClick = model::restore) { Text("Tentar novamente") }
-                        if (!screen.logoutPending) OutlinedButton(onClick = model::logout) { Text("Sair") }
+                        Button(onClick = onRetry) { Text("Tentar novamente") }
+                        if (!screen.logoutPending) OutlinedButton(onClick = onLogout) { Text("Sair") }
                     }
                 }
             }
@@ -76,10 +90,10 @@ private fun LoginForm(error: String?, onLogin: (String, String) -> Unit) {
     var password by remember { mutableStateOf("") }
     Text("Entre na sua conta", style = MaterialTheme.typography.titleLarge)
     OutlinedTextField(login, { login = it.take(254) }, label = { Text("Usuário ou e-mail") },
-        singleLine = true, modifier = Modifier.fillMaxWidth())
+        singleLine = true, modifier = Modifier.fillMaxWidth().testTag("login-id"))
     OutlinedTextField(password, { password = it.take(1024) }, label = { Text("Senha") },
         singleLine = true, visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().testTag("login-password"))
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(onClick = { val secret = password; password = ""; onLogin(login, secret) },
         enabled = login.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Entrar") }
@@ -94,7 +108,7 @@ private fun ChallengeForm(state: AuthScreenState.Challenge, authorize: (String) 
         Text(state.challenge.initialAuthorizationKey ?: "Chave indisponível")
     } else Text("Informe sua chave administrativa para continuar.")
     OutlinedTextField(key, { key = it.take(64) }, label = { Text("Chave de autorização") },
-        singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().testTag("device-key"))
     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(onClick = { val secret = key; key = ""; authorize(secret) }, enabled = key.length >= 8,
         modifier = Modifier.fillMaxWidth()) { Text("Autorizar") }
