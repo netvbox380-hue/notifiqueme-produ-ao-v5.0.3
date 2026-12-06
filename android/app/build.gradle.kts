@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,7 +19,7 @@ android {
         versionName = "0.1.0-foundation"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val apiOrigin = providers.gradleProperty("notifiqueMeApiOrigin").orElse("").get()
-        require(apiOrigin.isEmpty() || (java.net.URI(apiOrigin).let { it.scheme == "https" && it.host != null && it.userInfo == null && it.rawQuery == null && it.rawFragment == null && (it.path.isEmpty() || it.path == "/") })) { "Invalid HTTPS API origin" }
+        require(apiOrigin.isEmpty() || (URI(apiOrigin).let { it.scheme == "https" && it.host != null && it.userInfo == null && it.rawQuery == null && it.rawFragment == null && (it.path.isEmpty() || it.path == "/") })) { "Invalid HTTPS API origin" }
         buildConfigField("String", "API_ORIGIN", "\"${apiOrigin.trimEnd('/' )}\"")
     }
     buildTypes {
