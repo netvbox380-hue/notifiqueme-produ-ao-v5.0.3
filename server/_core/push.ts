@@ -2,6 +2,7 @@ import webpush from "web-push";
 import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { ENV } from "./env";
+import { dispatchNativeHintsIfEnabled } from "./nativeFcmDispatch";
 import { getDb } from "../db";
 import { deliveries, pushSubscriptions, users } from "../../drizzle/schema";
 
@@ -229,6 +230,11 @@ export async function sendPushToUsers(
     result.failedUserIds.push(userId);
     result.errorsByUserId[userId] = getErrorMessage(rejected[0]?.reason);
   }
+
+  // Native hints are independently gated and never modify the existing web result.
+  await dispatchNativeHintsIfEnabled({
+    tenantId: params.tenantId, notificationId: params.notificationId, userIds: scopedUserIds,
+  });
 
   console.info("[PUSH DISPATCH] concluído", {
     tenantId: params.tenantId,
