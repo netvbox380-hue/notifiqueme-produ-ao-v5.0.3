@@ -21,18 +21,34 @@ internal class NativeSessionManager(
             ?: throw NativeAuthException(401, "Sessão ausente")
         val rejected = rejectedAccessToken != null && rejectedAccessToken == current.accessToken
         if (!rejected && current.accessExpiresAtMs - clock() > 60_000L) return@synchronized current
+        // A single-use refresh may have committed even if its response was lost.
+        // Persist the old credential for revocation BEFORE any network I/O.
+        val pending = pendingRevocation(current)
+        store.write(pending)
         val rotated = try { api.refresh(current) }
         catch (error: NativeAuthException) {
-            if (error.isUnauthorized) store.clear()
-            // A 403 may mean temporary tenant suspension; do not discard revocation capability.
+            when {
+                error.isUnauthorized -> store.clear()
+                // These responses are emitted before rotation, per server contract.
+                error.isForbidden || error.isRateLimited -> store.write(current)
+                // 503, malformed response, and other ambiguous failures stay non-admissible.
+            }
             throw error
         }
-        try { store.write(rotated) }
-        catch (error: Exception) {
-            // Never allow a stale, consumed refresh token to be used as an active session.
-            // Attempt revocation using the new token, then fail closed locally.
-            try { api.logout(rotated) } catch (_: Exception) { }
-            store.clear()
+        try {
+            require(!rotated.logoutPending && rotated.refreshToken != current.refreshToken &&
+                rotated.deviceToken == current.deviceToken)
+            store.write(rotated)
+        } catch (error: Exception) {
+            // A failed persistence may have written the rotated token. Re-establish
+            // the old revocation record; either token revokes the same parent session.
+            try { store.write(pending) } catch (restoreError: Exception) {
+                error.addSuppressed(restoreError)
+                // Attempt remote revocation if the vault cannot retain a safe record.
+                try { api.logout(current); store.clear() } catch (revokeError: Exception) {
+                    error.addSuppressed(revokeError)
+                }
+            }
             throw error
         }
         rotated
@@ -43,15 +59,17 @@ internal class NativeSessionManager(
      */
     fun logout() = synchronized(LOCK) {
         val current = store.read() ?: return@synchronized
-        val pending = if (current.logoutPending) current else NativeSession(
-            current.accessToken, current.refreshToken, current.deviceToken, current.accessExpiresAtMs, true,
-        ).also(store::write)
+        val pending = if (current.logoutPending) current else pendingRevocation(current).also(store::write)
         try { api.logout(pending) }
         catch (error: NativeAuthException) {
             if (!error.isUnauthorized) throw error
         }
         store.clear()
     }
+
+    private fun pendingRevocation(session: NativeSession) = NativeSession(
+        session.accessToken, session.refreshToken, session.deviceToken, session.accessExpiresAtMs, true,
+    )
 
     companion object { private val LOCK = Any() }
 }
