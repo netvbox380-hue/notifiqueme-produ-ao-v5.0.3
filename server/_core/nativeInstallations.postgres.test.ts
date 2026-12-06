@@ -1,0 +1,73 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq, inArray } from "drizzle-orm";
+import { authSessions, nativeInstallations, users, tenants } from "../../drizzle/schema";
+import { getDb } from "../db";
+import { createAuthSession, revokeAuthSession } from "./authSessions";
+import { createNativeRefreshSession } from "./nativeRefresh";
+import { registerNativeInstallation, revokeNativeInstallation } from "./nativeInstallations";
+
+const pgDescribe = process.env.NOTIFIQUEME_TEST_PG_URL ? describe : describe.skip;
+pgDescribe("Native installation persistence on PostgreSQL", () => {
+  const ids: number[] = [];
+  const tenantIds: number[] = [];
+  beforeAll(async () => {
+    if (process.env.NODE_ENV !== "test" || process.env.DATABASE_URL !== process.env.NOTIFIQUEME_TEST_PG_URL)
+      throw new Error("Isolated test database required");
+    const db = await getDb();
+    for (let i = 0; i < 2; i++) {
+      const [tenant] = await db.insert(tenants).values({ name: "CI installation", slug: randomUUID() }).returning();
+      tenantIds.push(tenant.id);
+      const [user] = await db.insert(users).values({ openId: randomUUID(), tenantId: tenant.id, role: "user" }).returning();
+      ids.push(user.id);
+    }
+  }, 30000);
+  afterAll(async () => {
+    const db = await getDb();
+    if (ids.length) {
+      await db.delete(authSessions).where(inArray(authSessions.userId, ids));
+      await db.delete(users).where(inArray(users.id, ids));
+    }
+    if (tenantIds.length) await db.delete(tenants).where(inArray(tenants.id, tenantIds));
+  }, 30000);
+
+  it("serializes eight registrations for one session into one row", async () => {
+    const { session } = await createNativeRefreshSession(ids[0]);
+    const rows = await Promise.all(Array.from({ length: 8 }, () => registerNativeInstallation(session.id, ids[0])));
+    expect(rows.every(Boolean)).toBe(true);
+    expect(new Set(rows.map(row => row?.id)).size).toBe(1);
+    const db = await getDb();
+    expect(await db.select().from(nativeInstallations).where(eq(nativeInstallations.sessionId, session.id))).toHaveLength(1);
+  }, 30000);
+
+  it("rejects another account, web sessions, expired sessions and revoked sessions", async () => {
+    const { session } = await createNativeRefreshSession(ids[0]);
+    expect(await registerNativeInstallation(session.id, ids[1])).toBeNull();
+    expect(await revokeNativeInstallation(session.id, ids[1])).toBe(false);
+    const web = await createAuthSession(ids[0], new Date(Date.now() + 600000));
+    expect(await registerNativeInstallation(web.id, ids[0])).toBeNull();
+    const expired = await createNativeRefreshSession(ids[0]);
+    const db = await getDb();
+    await db.update(authSessions).set({ expiresAt: new Date(Date.now() - 60000) }).where(eq(authSessions.id, expired.session.id));
+    expect(await registerNativeInstallation(expired.session.id, ids[0])).toBeNull();
+    await revokeAuthSession(session.id, ids[0]);
+    expect(await registerNativeInstallation(session.id, ids[0])).toBeNull();
+  });
+
+  it("does not reactivate revoked registrations and cascades session deletion", async () => {
+    const { session } = await createNativeRefreshSession(ids[0]);
+    const first = await registerNativeInstallation(session.id, ids[0]);
+    expect(first).not.toBeNull();
+    expect(await revokeNativeInstallation(session.id, ids[0])).toBe(true);
+    expect(await revokeNativeInstallation(session.id, ids[0])).toBe(true);
+    expect(await registerNativeInstallation(session.id, ids[0])).toBeNull();
+    const next = await createNativeRefreshSession(ids[0]);
+    const second = await registerNativeInstallation(next.session.id, ids[0]);
+    expect(second?.id).toBeDefined();
+    expect(second?.id).not.toBe(first?.id);
+    const db = await getDb();
+    await db.delete(authSessions).where(eq(authSessions.id, session.id));
+    expect(await db.select().from(nativeInstallations).where(eq(nativeInstallations.sessionId, session.id))).toHaveLength(0);
+    expect(await registerNativeInstallation(next.session.id, ids[0])).not.toBeNull();
+  });
+});

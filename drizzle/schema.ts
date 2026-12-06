@@ -185,6 +185,15 @@ export const nativeRefreshTokens = pgTable("native_refresh_tokens", {
   sessionIdx: index("native_refresh_tokens_session_idx").on(t.sessionId),
 }));
 
+// A native installation registration is scoped to one revocable session.
+// No provider token or delivery status is stored at this foundation stage.
+export const nativeInstallations = pgTable("native_installations", {
+  id: uuid("id").primaryKey(),
+  sessionId: uuid("session_id").notNull().unique().references(() => authSessions.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});
+
 /** Convites de indicação criados por usuários finais. */
 export const rateLimits = pgTable("rate_limits", {
   key: text("key").primaryKey(),

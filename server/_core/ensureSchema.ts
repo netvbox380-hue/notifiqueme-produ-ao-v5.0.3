@@ -32,6 +32,13 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
 
   await db.execute(sql`ALTER TABLE native_refresh_tokens ADD COLUMN IF NOT EXISTS device_hash varchar(64);`);
 
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS native_installations (
+  id uuid PRIMARY KEY,
+  session_id uuid NOT NULL UNIQUE REFERENCES auth_sessions(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revoked_at timestamptz
+);`);
+
   // Adiciona colunas sem quebrar dados
   await db.execute(sql`
     ALTER TABLE IF EXISTS users

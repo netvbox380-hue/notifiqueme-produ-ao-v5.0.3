@@ -89,7 +89,7 @@ jobs:
           JWT_SECRET: ci-only-jwt-secret-not-for-production
           COOKIE_SECRET: ci-only-cookie-secret-not-for-production
       - name: PostgreSQL rate-limit, native refresh and HTTP authentication tests
-        run: npm exec -- vitest run server/_core/rateLimit.postgres.test.ts server/_core/nativeRefresh.postgres.test.ts server/_core/nativeAuth.postgres.test.ts
+        run: npm exec -- vitest run server/_core/rateLimit.postgres.test.ts server/_core/nativeRefresh.postgres.test.ts server/_core/nativeAuth.postgres.test.ts server/_core/nativeInstallations.postgres.test.ts
         env:
           NODE_ENV: test
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
