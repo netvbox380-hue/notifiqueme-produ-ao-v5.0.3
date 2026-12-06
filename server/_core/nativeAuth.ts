@@ -9,7 +9,8 @@ import {
   ensureSecurityKey, generateDeviceToken, requiresDeviceProtection,
 } from "./deviceSecurity";
 import { revokeAuthSession } from "./authSessions";
-import { registerNativeInstallation, revokeNativeInstallation } from "./nativeInstallations";
+import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken } from "./nativeInstallations";
+import { loadFcmVaultKey, validFcmToken } from "./nativeFcmVault";
 import { assertAuthenticatedAccess } from "./trpc";
 import { getDb } from "../db";
 import { createNativeDeviceChallenge, lockNativeDeviceChallenge, consumeNativeDeviceChallenge } from "./nativeDeviceChallenge";
@@ -212,6 +213,29 @@ export function registerNativeAuthRoutes(app: Express) {
       });
       if (!registration) return res.status(403).json({ error: "Registro não autorizado" });
       return res.status(200).json({ success: true, installationId: registration.id, transportEnabled: false });
+    } catch (error) { return authError(res, error); }
+  });
+
+  app.post("/api/native/auth/installation/fcm-token", async (req: Request, res: Response) => {
+    try {
+      await assertRateLimit({ req, key: "native.installation.fcm", limit: 30, windowMs: 60000 });
+      if (!bearer(req)) return res.status(401).json({ error: "Não autenticado" });
+      const auth = await sdk.authenticateRequest(req);
+      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      if (!validFcmToken(req.body?.token)) return res.status(400).json({ error: "Token inválido" });
+      const key = loadFcmVaultKey();
+      if (!key) return sendUnavailable(res);
+      try {
+        const result = await bindNativeFcmToken(auth.sessionId, auth.user.id, req.body.token, key, async (tx, boundHash) => {
+          const device = req.headers["x-native-device"];
+          if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) return false;
+          const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash));
+          return Boolean(current && (!requiresDeviceProtection(current.role) || boundHash));
+        });
+        if (result === "conflict") return res.status(409).json({ error: "Renove a inscrição de notificações" });
+        if (result !== "bound") return res.status(403).json({ error: "Registro não autorizado" });
+        return res.status(200).json({ success: true, transportEnabled: false });
+      } finally { key.fill(0); }
     } catch (error) { return authError(res, error); }
   });
 

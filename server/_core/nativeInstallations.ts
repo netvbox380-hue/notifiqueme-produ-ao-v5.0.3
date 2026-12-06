@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { authSessions, nativeRefreshTokens, nativeInstallations } from "../../drizzle/schema";
+import { authSessions, nativeRefreshTokens, nativeInstallations, nativeFcmTokens } from "../../drizzle/schema";
 import { getDb } from "../db";
 import type { RefreshTransaction } from "./nativeRefresh";
+import { encryptFcmToken, fcmTokenHash, validFcmToken } from "./nativeFcmVault";
 
 /**
  * Internal storage foundation. The caller must first authenticate a native
@@ -35,6 +36,45 @@ export async function registerNativeInstallation(sessionId: string, userId: numb
   });
 }
 
+/** Update only the existing authenticated installation. A token already
+ * assigned to another installation cannot be taken over by merely knowing it.
+ * Account switching must revoke the previous registration and rotate the
+ * provider token on the client. No external network operation occurs here.
+ */
+export async function bindNativeFcmToken(sessionId: string, userId: number, token: unknown, key: Buffer,
+  authorize: (tx: RefreshTransaction, boundHash: string | null) => Promise<boolean>) {
+  if (!validFcmToken(token) || key.length !== 32) return "invalid" as const;
+  const db = await getDb();
+  const hash = fcmTokenHash(token);
+  return db.transaction(async tx => {
+    const [session] = await tx.select({ id: authSessions.id }).from(authSessions)
+      .where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, userId),
+        isNull(authSessions.revokedAt), sql`${authSessions.expiresAt} > clock_timestamp()`)).for("update");
+    if (!session) return "denied" as const;
+    const [credential] = await tx.select({ deviceHash: nativeRefreshTokens.deviceHash })
+      .from(nativeRefreshTokens).where(and(eq(nativeRefreshTokens.sessionId, sessionId),
+        isNull(nativeRefreshTokens.consumedAt))).limit(1);
+    if (!credential || !(await authorize(tx, credential.deviceHash))) return "denied" as const;
+    const [installation] = await tx.select({ id: nativeInstallations.id }).from(nativeInstallations)
+      .where(and(eq(nativeInstallations.sessionId, sessionId), isNull(nativeInstallations.revokedAt)));
+    if (!installation) return "denied" as const;
+    // Serialize claims for the same fingerprint across sessions without locking
+    // another account's parent session or allowing cross-account reassignment.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${"native-fcm:" + hash}, 0))`);
+    const [active] = await tx.select({ id: authSessions.id }).from(authSessions)
+      .where(and(eq(authSessions.id, sessionId), sql`${authSessions.expiresAt} > clock_timestamp()`));
+    if (!active) return "denied" as const;
+    const [claimed] = await tx.select({ installationId: nativeFcmTokens.installationId })
+      .from(nativeFcmTokens).where(eq(nativeFcmTokens.tokenHash, hash));
+    if (claimed && claimed.installationId !== installation.id) return "conflict" as const;
+    const encryptedToken = encryptFcmToken(token, installation.id, key);
+    await tx.insert(nativeFcmTokens).values({ installationId: installation.id, tokenHash: hash, encryptedToken })
+      .onConflictDoUpdate({ target: nativeFcmTokens.installationId,
+        set: { tokenHash: hash, encryptedToken, updatedAt: sql`clock_timestamp()` } });
+    return "bound" as const;
+  });
+}
+
 /** Revocation never reactivates a registration; a fresh session is required. */
 export async function revokeNativeInstallation(sessionId: string, userId: number) {
   const db = await getDb();
@@ -42,6 +82,9 @@ export async function revokeNativeInstallation(sessionId: string, userId: number
     const [session] = await tx.select({ id: authSessions.id }).from(authSessions)
       .where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, userId))).for("update");
     if (!session) return false;
+    const [installation] = await tx.select({ id: nativeInstallations.id }).from(nativeInstallations)
+      .where(eq(nativeInstallations.sessionId, sessionId));
+    if (installation) await tx.delete(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, installation.id));
     await tx.update(nativeInstallations).set({ revokedAt: sql`clock_timestamp()` })
       .where(and(eq(nativeInstallations.sessionId, sessionId), isNull(nativeInstallations.revokedAt)));
     return true;

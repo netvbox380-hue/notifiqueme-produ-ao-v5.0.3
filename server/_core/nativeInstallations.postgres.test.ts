@@ -1,11 +1,12 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
-import { authSessions, nativeInstallations, users, tenants } from "../../drizzle/schema";
+import { authSessions, nativeInstallations, nativeFcmTokens, users, tenants } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAuthSession, revokeAuthSession } from "./authSessions";
 import { createNativeRefreshSession } from "./nativeRefresh";
-import { registerNativeInstallation, revokeNativeInstallation } from "./nativeInstallations";
+import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken } from "./nativeInstallations";
+import { decryptFcmToken, fcmTokenHash } from "./nativeFcmVault";
 
 const pgDescribe = process.env.NOTIFIQUEME_TEST_PG_URL ? describe : describe.skip;
 pgDescribe("Native installation persistence on PostgreSQL", () => {
@@ -70,4 +71,34 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     expect(await db.select().from(nativeInstallations).where(eq(nativeInstallations.sessionId, session.id))).toHaveLength(0);
     expect(await registerNativeInstallation(next.session.id, ids[0])).not.toBeNull();
   });
+  it("binds encrypted tokens uniquely, rotates and removes credentials on revocation", async () => {
+    const key = randomBytes(32);
+    const token = "ci:" + randomUUID();
+    const first = await createNativeRefreshSession(ids[0]);
+    const second = await createNativeRefreshSession(ids[1]);
+    const allow = async () => true;
+    expect(await bindNativeFcmToken(first.session.id, ids[0], token, key, allow)).toBe("denied");
+    const a = (await registerNativeInstallation(first.session.id, ids[0]))!;
+    const b = (await registerNativeInstallation(second.session.id, ids[1]))!;
+    expect(await bindNativeFcmToken(first.session.id, ids[1], token, key, allow)).toBe("denied");
+    expect(await bindNativeFcmToken(first.session.id, ids[0], token, key, async () => false)).toBe("denied");
+    const results = await Promise.all([
+      bindNativeFcmToken(first.session.id, ids[0], token, key, allow),
+      bindNativeFcmToken(second.session.id, ids[1], token, key, allow),
+    ]);
+    expect(results.sort()).toEqual(["bound", "conflict"]);
+    const db = await getDb();
+    const [row] = await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.tokenHash, fcmTokenHash(token)));
+    expect(row.encryptedToken).not.toContain(token);
+    expect(decryptFcmToken(row.encryptedToken, row.installationId, key)).toBe(token);
+    const winner = row.installationId === a.id ? first.session : second.session;
+    const loser = row.installationId === a.id ? b : a;
+    const replacement = "ci:" + randomUUID();
+    expect(await bindNativeFcmToken(winner.id, winner.userId, replacement, key, allow)).toBe("bound");
+    expect(await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.tokenHash, fcmTokenHash(token)))).toHaveLength(0);
+    expect(await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, loser.id))).toHaveLength(0);
+    expect(await revokeNativeInstallation(winner.id, winner.userId)).toBe(true);
+    expect(await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.tokenHash, fcmTokenHash(replacement)))).toHaveLength(0);
+    expect(await bindNativeFcmToken(winner.id, winner.userId, replacement, key, allow)).toBe("denied");
+  }, 30000);
 });
