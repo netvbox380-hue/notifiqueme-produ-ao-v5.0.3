@@ -59,12 +59,12 @@ export async function createApp() {
   // Healthcheck simples
   app.get("/healthz", (_req, res) => res.status(200).send("ok"));
 
-  // Native Android auth uses a separate bearer token class; web cookies remain unchanged.
-  registerNativeAuthRoutes(app);
-
   // Body
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ extended: true, limit: "2mb" }));
+
+  // Native Android auth uses a separate bearer token class; web cookies remain unchanged.
+  registerNativeAuthRoutes(app);
 
   // Cookies
   app.use(cookieParser(ENV.cookieSecret || "dev-cookie-secret"));
