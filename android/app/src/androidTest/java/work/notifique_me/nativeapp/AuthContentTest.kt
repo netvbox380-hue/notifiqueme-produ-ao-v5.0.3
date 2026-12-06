@@ -78,6 +78,15 @@ class AuthContentTest {
         compose.onNodeWithText("Entrar").assertDoesNotExist()
     }
 
+    @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {
+        compose.setContent {
+            AuthContent(AuthScreenState.SignedIn("CI", "user",
+                "Instalação registrada. Entrega remota ainda desabilitada."),
+                { _, _ -> }, {}, {}, {}, {})
+        }
+        compose.onNodeWithText("Instalação registrada. Entrega remota ainda desabilitada.").assertExists()
+    }
+
     @Test fun unconfiguredBuildCannotSubmitCredentials() {
         compose.setContent { AuthContent(AuthScreenState.Unconfigured, { _, _ -> }, {}, {}, {}, {}) }
         compose.onNodeWithText("Este APK de desenvolvimento não possui servidor configurado.").assertIsDisplayed()

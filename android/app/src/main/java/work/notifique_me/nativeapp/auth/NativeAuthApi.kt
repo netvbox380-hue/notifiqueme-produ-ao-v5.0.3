@@ -61,8 +61,22 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote {
     fun me(session: NativeSession): JSONObject =
         request("GET", "/api/native/auth/me", null, session.deviceToken, session.accessToken)
 
+    fun registerInstallation(session: NativeSession): String {
+        val json = request("POST", "/api/native/auth/installation/register", JSONObject(), session.deviceToken, session.accessToken)
+        require(json.getBoolean("success") && !json.getBoolean("transportEnabled"))
+        return json.getString("installationId").also {
+            require(java.util.UUID.fromString(it).toString() == it)
+        }
+    }
+
+    fun revokeInstallation(session: NativeSession) {
+        val json = request("POST", "/api/native/auth/installation/revoke", JSONObject(), session.deviceToken, session.accessToken)
+        require(json.getBoolean("success"))
+    }
+
     override fun logout(session: NativeSession) {
-        request("POST", "/api/native/auth/logout", JSONObject().put("refreshToken", session.refreshToken), session.deviceToken)
+        val response = request("POST", "/api/native/auth/logout", JSONObject().put("refreshToken", session.refreshToken), session.deviceToken)
+        require(response.getBoolean("success"))
     }
 
     private fun JSONObject.toSession(device: String? = optString("deviceToken").takeIf { !isNull("deviceToken") && it.isNotBlank() }): NativeSession {

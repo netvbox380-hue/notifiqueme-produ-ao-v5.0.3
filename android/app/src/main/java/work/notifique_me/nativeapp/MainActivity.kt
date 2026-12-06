@@ -86,7 +86,7 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
         }
     }
     AuthContent(state, model::login, model::authorize, model::cancelChallenge, model::restore, model::logout,
-        notificationSettings = { NativeNotificationSettings() })
+        notificationSettings = { NativeNotificationSettings(model::registerInstallation, model::revokeInstallation) })
 }
 
 /** Stateless screen boundary: tests exercise the same rendering and actions as production. */
@@ -125,6 +125,7 @@ internal fun AuthContent(
                         })
                         Text("Sessão autenticada. As funcionalidades deste painel serão integradas nas próximas etapas.")
                         notificationSettings()
+                        screen.installationStatus?.let { Text(it) }
                         OutlinedButton(onClick = onLogout) { Text("Sair") }
                     }
                     is AuthScreenState.Blocked -> {

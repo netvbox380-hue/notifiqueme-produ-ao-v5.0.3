@@ -16,7 +16,7 @@ internal sealed interface AuthScreenState {
     data object Unconfigured : AuthScreenState
     data class Login(val error: String? = null) : AuthScreenState
     class Challenge(val challenge: NativeLoginResult.DeviceAuthorizationRequired, val error: String? = null) : AuthScreenState
-    data class SignedIn(val name: String, val role: String) : AuthScreenState
+    data class SignedIn(val name: String, val role: String, val installationStatus: String? = null) : AuthScreenState
     data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
 }
 
@@ -79,6 +79,40 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
 
     fun cancelChallenge() {
         if (mutableState.value is AuthScreenState.Challenge) mutableState.value = AuthScreenState.Login()
+    }
+
+    // Registration is an explicit, foreground-only action. Do not tie a
+    // permission grant to a remote subscription or assume delivery is enabled.
+    fun registerInstallation() {
+        val previous = mutableState.value as? AuthScreenState.SignedIn ?: return
+        val remote = api ?: return
+        val mgr = manager ?: return
+        perform {
+            val session = mgr.refreshIfNeeded()
+            try {
+                remote.registerInstallation(session)
+            } catch (error: NativeAuthException) {
+                if (!error.isUnauthorized) throw error
+                remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
+            }
+            previous.copy(installationStatus = "Instalação registrada. Entrega remota ainda desabilitada.")
+        }
+    }
+
+    fun revokeInstallation() {
+        val previous = mutableState.value as? AuthScreenState.SignedIn ?: return
+        val remote = api ?: return
+        val mgr = manager ?: return
+        perform {
+            val session = mgr.refreshIfNeeded()
+            try {
+                remote.revokeInstallation(session)
+            } catch (error: NativeAuthException) {
+                if (!error.isUnauthorized) throw error
+                remote.revokeInstallation(mgr.refreshIfNeeded(session.accessToken))
+            }
+            previous.copy(installationStatus = "Registro revogado. Para registrar novamente, entre em uma nova sessão.")
+        }
     }
 
     fun logout() {

@@ -65,7 +65,7 @@ internal object NativeNotificationChannels {
 }
 
 @Composable
-internal fun NativeNotificationSettings() {
+internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity ?: return
     val owner = LocalLifecycleOwner.current
@@ -102,6 +102,8 @@ internal fun NativeNotificationSettings() {
         else -> "Permissão local concedida."
     })
     Text("A entrega remota ainda não está habilitada nesta versão de desenvolvimento.")
+    Button(onClick = onRegister, enabled = status == NotificationPermissionState.GRANTED && channelEnabled) { Text("Registrar instalação") }
+    Button(onClick = onRevoke) { Text("Revogar registro") }
     if (status == NotificationPermissionState.REQUEST_REQUIRED && Build.VERSION.SDK_INT >= 33) {
         Button(onClick = {
             preferences.edit().putBoolean("requested", true).apply()
