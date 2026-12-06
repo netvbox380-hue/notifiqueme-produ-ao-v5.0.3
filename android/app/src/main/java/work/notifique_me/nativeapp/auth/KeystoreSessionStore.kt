@@ -17,10 +17,11 @@ internal interface SessionStore {
 
 /** One process-wide serialized vault. Call only from an IO dispatcher. */
 internal class KeystoreSessionStore(context: Context) : SessionStore {
-    private val file = AtomicFile(File(context.applicationContext.noBackupFilesDir, "native-session.enc"))
+    private val sessionFile = File(context.applicationContext.noBackupFilesDir, "native-session.enc")
+    private val file = AtomicFile(sessionFile)
 
     override fun read(): NativeSession? = synchronized(LOCK) {
-        if (!file.exists()) return@synchronized null
+        if (!sessionFile.exists()) return@synchronized null
         // An absent key with existing ciphertext is not a new installation.
         val key = keyStore().getKey(ALIAS, null) as? SecretKey
             ?: throw IllegalStateException("Session key unavailable")
