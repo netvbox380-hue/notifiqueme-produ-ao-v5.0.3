@@ -12,6 +12,14 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
 );`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);`);
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS native_refresh_tokens (
+  token_hash varchar(64) PRIMARY KEY,
+  session_id uuid NOT NULL REFERENCES auth_sessions(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  consumed_at timestamptz
+);
+`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS native_refresh_tokens_session_idx ON native_refresh_tokens(session_id);`);
 
 
   // Adiciona colunas sem quebrar dados

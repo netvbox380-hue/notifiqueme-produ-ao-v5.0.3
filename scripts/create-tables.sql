@@ -438,6 +438,15 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
 
+CREATE TABLE IF NOT EXISTS native_refresh_tokens (
+  token_hash varchar(64) PRIMARY KEY,
+  session_id uuid NOT NULL REFERENCES auth_sessions(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  consumed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS native_refresh_tokens_session_idx ON native_refresh_tokens(session_id);
+
+
 -- Existing enum types may predate these values.
 ALTER TYPE role ADD VALUE IF NOT EXISTS 'reseller';
 ALTER TYPE "deliveryStatus" ADD VALUE IF NOT EXISTS 'read';

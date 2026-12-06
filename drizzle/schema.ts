@@ -167,6 +167,16 @@ export const authSessions = pgTable("auth_sessions", {
   expiryIdx: index("auth_sessions_expiry_idx").on(t.expiresAt),
 }));
 
+// Native refresh credentials: store only hashes; parent session controls expiration and revocation.
+export const nativeRefreshTokens = pgTable("native_refresh_tokens", {
+  tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),
+  sessionId: uuid("session_id").notNull().references(() => authSessions.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+}, (t) => ({
+  sessionIdx: index("native_refresh_tokens_session_idx").on(t.sessionId),
+}));
+
 /** Convites de indicação criados por usuários finais. */
 export const rateLimits = pgTable("rate_limits", {
   key: text("key").primaryKey(),
