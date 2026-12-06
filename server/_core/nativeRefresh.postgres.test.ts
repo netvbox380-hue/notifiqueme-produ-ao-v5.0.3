@@ -1,0 +1,90 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq, inArray } from "drizzle-orm";
+import { authSessions, nativeRefreshTokens, users, tenants } from "../../drizzle/schema";
+import { getDb } from "../db";
+import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
+import { createNativeRefreshSession, rotateNativeRefreshToken, refreshHash } from "./nativeRefresh";
+
+const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
+const pgDescribe = enabled ? describe : describe.skip;
+
+pgDescribe("Native refresh transactions on PostgreSQL", () => {
+  const ids: number[] = [];
+  let tenantId = 0;
+  const allow = async () => true;
+  beforeAll(async () => {
+    if (process.env.DATABASE_URL !== process.env.NOTIFIQUEME_TEST_PG_URL ||
+        process.env.NODE_ENV !== "test") throw new Error("Isolated test database required");
+    const db = await getDb();
+    const [tenant] = await db.insert(tenants).values({ name: "CI refresh", slug: randomUUID() }).returning();
+    tenantId = tenant.id;
+    for (let i = 0; i < 2; i++) {
+      const [user] = await db.insert(users).values({ openId: randomUUID(), tenantId, role: "user" }).returning();
+      ids.push(user.id);
+    }
+  }, 30000);
+  afterAll(async () => {
+    if (!tenantId) return;
+    const db = await getDb();
+    if (ids.length) {
+      await db.delete(authSessions).where(inArray(authSessions.userId, ids));
+      await db.delete(users).where(inArray(users.id, ids));
+    }
+    await db.delete(tenants).where(eq(tenants.id, tenantId));
+  }, 30000);
+
+  it("creates a persistent session with only the credential hash", async () => {
+    const issued = await createNativeRefreshSession(ids[0]);
+    const db = await getDb();
+    const rows = await db.select().from(nativeRefreshTokens).where(eq(nativeRefreshTokens.sessionId, issued.session.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tokenHash).toBe(refreshHash(issued.refreshToken));
+    expect(rows[0].consumedAt).toBeNull();
+    expect(await findActiveAuthSession(issued.session.id, ids[0])).not.toBeNull();
+  });
+  it("rotates without extending the session and revokes persistently on replay", async () => {
+    const issued = await createNativeRefreshSession(ids[0]);
+    const next = await rotateNativeRefreshToken(issued.refreshToken, allow);
+    expect(next).not.toBeNull();
+    expect(next!.refreshToken).not.toBe(issued.refreshToken);
+    expect(next!.session.expiresAt.getTime()).toBe(issued.session.expiresAt.getTime());
+    const db = await getDb();
+    const rows = await db.select().from(nativeRefreshTokens).where(eq(nativeRefreshTokens.sessionId, issued.session.id));
+    expect(rows).toHaveLength(2);
+    expect(rows.find(row => row.tokenHash === refreshHash(issued.refreshToken))?.consumedAt).toBeInstanceOf(Date);
+    expect(await rotateNativeRefreshToken(issued.refreshToken, allow)).toBeNull();
+    expect(await findActiveAuthSession(issued.session.id, ids[0])).toBeNull();
+    expect(await rotateNativeRefreshToken(next!.refreshToken, allow)).toBeNull();
+  });
+  it("rejects expired and explicitly revoked sessions", async () => {
+    const expired = await createNativeRefreshSession(ids[0]);
+    const db = await getDb();
+    await db.update(authSessions).set({ expiresAt: new Date(Date.now() - 60000) }).where(eq(authSessions.id, expired.session.id));
+    expect(await rotateNativeRefreshToken(expired.refreshToken, allow)).toBeNull();
+    const revoked = await createNativeRefreshSession(ids[0]);
+    await revokeAuthSession(revoked.session.id, ids[0]);
+    expect(await rotateNativeRefreshToken(revoked.refreshToken, allow)).toBeNull();
+  });
+  it("serializes concurrent reuse and leaves no active session", async () => {
+    const issued = await createNativeRefreshSession(ids[0]);
+    const results = await Promise.all(Array.from({ length: 8 }, () => rotateNativeRefreshToken(issued.refreshToken, allow)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await findActiveAuthSession(issued.session.id, ids[0])).toBeNull();
+  }, 20000);
+  it("isolates accounts and preserves web sessions during replay", async () => {
+    const web = await createAuthSession(ids[0], new Date(Date.now() + 600000));
+    const other = await createNativeRefreshSession(ids[1]);
+    const issued = await createNativeRefreshSession(ids[0]);
+    expect(await rotateNativeRefreshToken(issued.refreshToken, async id => id === ids[1])).toBeNull();
+    expect(await rotateNativeRefreshToken(issued.refreshToken, allow)).not.toBeNull();
+    expect(await rotateNativeRefreshToken(issued.refreshToken, allow)).toBeNull();
+    expect(await findActiveAuthSession(web.id, ids[0])).not.toBeNull();
+    expect(await findActiveAuthSession(other.session.id, ids[1])).not.toBeNull();
+  });
+  it("does not consume a credential when authorization fails with an exception", async () => {
+    const issued = await createNativeRefreshSession(ids[0]);
+    await expect(rotateNativeRefreshToken(issued.refreshToken, async () => { throw new Error("test outage"); })).rejects.toThrow("test outage");
+    expect(await rotateNativeRefreshToken(issued.refreshToken, allow)).not.toBeNull();
+  });
+});
