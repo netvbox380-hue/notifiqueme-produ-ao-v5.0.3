@@ -46,6 +46,8 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
   updated_at timestamptz NOT NULL DEFAULT now()
 );`);
 
+  await db.execute(sql`ALTER TABLE native_fcm_tokens ADD COLUMN IF NOT EXISTS tenant_id integer;`);
+
   // Adiciona colunas sem quebrar dados
   await db.execute(sql`
     ALTER TABLE IF EXISTS users

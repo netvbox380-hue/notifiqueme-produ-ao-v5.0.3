@@ -199,6 +199,7 @@ export const nativeFcmTokens = pgTable("native_fcm_tokens", {
   installationId: uuid("installation_id").primaryKey().references(() => nativeInstallations.id, { onDelete: "cascade" }),
   tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
   encryptedToken: text("encrypted_token").notNull(),
+  tenantId: integer("tenant_id"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

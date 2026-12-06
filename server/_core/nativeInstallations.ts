@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { authSessions, nativeRefreshTokens, nativeInstallations, nativeFcmTokens } from "../../drizzle/schema";
+import { authSessions, nativeRefreshTokens, nativeInstallations, nativeFcmTokens, users, tenants } from "../../drizzle/schema";
 import { getDb } from "../db";
 import type { RefreshTransaction } from "./nativeRefresh";
 import { encryptFcmToken, fcmTokenHash, validFcmToken } from "./nativeFcmVault";
@@ -58,6 +58,18 @@ export async function bindNativeFcmToken(sessionId: string, userId: number, toke
     const [installation] = await tx.select({ id: nativeInstallations.id }).from(nativeInstallations)
       .where(and(eq(nativeInstallations.sessionId, sessionId), isNull(nativeInstallations.revokedAt)));
     if (!installation) return "denied" as const;
+    const [account] = await tx.select({ tenantId: users.tenantId }).from(users)
+      .where(eq(users.id, userId)).for("share");
+    if (!account?.tenantId) return "denied" as const;
+    const [tenant] = await tx.select({ id: tenants.id }).from(tenants)
+      .where(and(eq(tenants.id, account.tenantId), eq(tenants.status, "active"),
+        sql`coalesce(${tenants.subscriptionExpiresAt} > (clock_timestamp() AT TIME ZONE 'UTC'), true)`)).for("share");
+    if (!tenant) return "denied" as const;
+    const [previous] = await tx.select({ tenantId: nativeFcmTokens.tenantId })
+      .from(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, installation.id));
+    // A new session/installation is required after a tenant transfer.
+    // Legacy rows are deliberately not reassigned, even to the current tenant.
+    if (previous && previous.tenantId !== account.tenantId) return "denied" as const;
     // Serialize claims for the same fingerprint across sessions without locking
     // another account's parent session or allowing cross-account reassignment.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${"native-fcm:" + hash}, 0))`);
@@ -68,7 +80,7 @@ export async function bindNativeFcmToken(sessionId: string, userId: number, toke
       .from(nativeFcmTokens).where(eq(nativeFcmTokens.tokenHash, hash));
     if (claimed && claimed.installationId !== installation.id) return "conflict" as const;
     const encryptedToken = encryptFcmToken(token, installation.id, key);
-    await tx.insert(nativeFcmTokens).values({ installationId: installation.id, tokenHash: hash, encryptedToken })
+    await tx.insert(nativeFcmTokens).values({ installationId: installation.id, tokenHash: hash, encryptedToken, tenantId: account.tenantId })
       .onConflictDoUpdate({ target: nativeFcmTokens.installationId,
         set: { tokenHash: hash, encryptedToken, updatedAt: sql`clock_timestamp()` } });
     return "bound" as const;

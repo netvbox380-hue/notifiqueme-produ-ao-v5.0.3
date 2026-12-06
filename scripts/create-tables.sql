@@ -485,3 +485,6 @@ CREATE TABLE IF NOT EXISTS native_fcm_tokens (
   encrypted_token text NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Legacy credentials are not silently assigned to a tenant.
+ALTER TABLE native_fcm_tokens ADD COLUMN IF NOT EXISTS tenant_id integer;

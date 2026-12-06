@@ -91,6 +91,7 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     const [row] = await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.tokenHash, fcmTokenHash(token)));
     expect(row.encryptedToken).not.toContain(token);
     expect(decryptFcmToken(row.encryptedToken, row.installationId, key)).toBe(token);
+    expect(row.tenantId).toBe(row.installationId === a.id ? tenantIds[0] : tenantIds[1]);
     const winner = row.installationId === a.id ? first.session : second.session;
     const loser = row.installationId === a.id ? b : a;
     const replacement = "ci:" + randomUUID();
@@ -101,4 +102,30 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     expect(await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.tokenHash, fcmTokenHash(replacement)))).toHaveLength(0);
     expect(await bindNativeFcmToken(winner.id, winner.userId, replacement, key, allow)).toBe("denied");
   }, 30000);
+  it("pins the token to its original tenant and rejects legacy unscoped credentials", async () => {
+    const key = randomBytes(32);
+    const { session } = await createNativeRefreshSession(ids[0]);
+    const registration = (await registerNativeInstallation(session.id, ids[0]))!;
+    const token = "ci:" + randomUUID();
+    const allow = async () => true;
+    const db = await getDb();
+    expect(await bindNativeFcmToken(session.id, ids[0], token, key, allow)).toBe("bound");
+    try {
+      await db.update(users).set({ tenantId: tenantIds[1] }).where(eq(users.id, ids[0]));
+      expect(await bindNativeFcmToken(session.id, ids[0], "ci:" + randomUUID(), key, allow)).toBe("denied");
+      const [row] = await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, registration.id));
+      expect(row.tenantId).toBe(tenantIds[0]);
+      expect(row.tokenHash).toBe(fcmTokenHash(token));
+      await db.update(users).set({ tenantId: tenantIds[0] }).where(eq(users.id, ids[0]));
+      await db.update(nativeFcmTokens).set({ tenantId: null }).where(eq(nativeFcmTokens.installationId, registration.id));
+      expect(await bindNativeFcmToken(session.id, ids[0], token, key, allow)).toBe("denied");
+      await revokeNativeInstallation(session.id, ids[0]);
+      const next = await createNativeRefreshSession(ids[0]);
+      await registerNativeInstallation(next.session.id, ids[0]);
+      expect(await bindNativeFcmToken(next.session.id, ids[0], "ci:" + randomUUID(), key, allow)).toBe("bound");
+    } finally {
+      await db.update(users).set({ tenantId: tenantIds[0] }).where(eq(users.id, ids[0]));
+    }
+  }, 30000);
+
 });
