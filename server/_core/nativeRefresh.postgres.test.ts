@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { authSessions, nativeRefreshTokens, users, tenants } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
@@ -87,4 +87,40 @@ pgDescribe("Native refresh transactions on PostgreSQL", () => {
     await expect(rotateNativeRefreshToken(issued.refreshToken, async () => { throw new Error("test outage"); })).rejects.toThrow("test outage");
     expect(await rotateNativeRefreshToken(issued.refreshToken, allow)).not.toBeNull();
   });
+
+  it("revokes replay even when authorization would deny it", async () => {
+    const issued = await createNativeRefreshSession(ids[0]);
+    expect(await rotateNativeRefreshToken(issued.refreshToken, allow)).not.toBeNull();
+    expect(await rotateNativeRefreshToken(issued.refreshToken, async () => false)).toBeNull();
+    expect(await findActiveAuthSession(issued.session.id, ids[0])).toBeNull();
+  });
+
+  it("rolls back database writes when authorization fails inside the transaction", async () => {
+    const issued = await createNativeRefreshSession(ids[0]);
+    await expect(rotateNativeRefreshToken(issued.refreshToken, async (_id, tx) => {
+      await tx.update(nativeRefreshTokens).set({ consumedAt: new Date() })
+        .where(eq(nativeRefreshTokens.tokenHash, refreshHash(issued.refreshToken)));
+      await tx.execute(sql`SELECT 1 / 0`);
+      return true;
+    })).rejects.toThrow();
+    const db = await getDb();
+    const [row] = await db.select().from(nativeRefreshTokens)
+      .where(eq(nativeRefreshTokens.tokenHash, refreshHash(issued.refreshToken)));
+    expect(row.consumedAt).toBeNull();
+    expect(await rotateNativeRefreshToken(issued.refreshToken, allow)).not.toBeNull();
+  });
+
+  it("rejects expiry during transactional authorization", async () => {
+    const issued = await createNativeRefreshSession(ids[0]);
+    const db = await getDb();
+    await db.update(authSessions).set({ expiresAt: new Date(Date.now() + 1200) })
+      .where(eq(authSessions.id, issued.session.id));
+    expect(await rotateNativeRefreshToken(issued.refreshToken, async (_id, tx) => {
+      await tx.execute(sql`SELECT pg_sleep(1.4)`);
+      return true;
+    })).toBeNull();
+    const [row] = await db.select().from(nativeRefreshTokens)
+      .where(eq(nativeRefreshTokens.tokenHash, refreshHash(issued.refreshToken)));
+    expect(row.consumedAt).toBeNull();
+  }, 10000);
 });
