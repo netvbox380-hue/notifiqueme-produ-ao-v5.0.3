@@ -26,7 +26,7 @@ export async function createNativeRefreshSession(userId: number) {
   });
 }
 
-type RefreshTransaction = Parameters<Parameters<Awaited<ReturnType<typeof getDb>>["transaction"]>[0]>[0];
+export type RefreshTransaction = Parameters<Parameters<Awaited<ReturnType<typeof getDb>>["transaction"]>[0]>[0];
 
 /** Authorization must use the supplied transaction, not acquire another pooled connection.
  * The caller must lock any mutable authorization records it relies on.
@@ -67,5 +67,22 @@ export async function rotateNativeRefreshToken(
       .where(eq(nativeRefreshTokens.tokenHash, hash));
     await tx.insert(nativeRefreshTokens).values({ sessionId: session.id, tokenHash: refreshHash(refreshToken) });
     return { session, refreshToken };
+  });
+}
+
+/** Possession of a refresh credential permits revocation only, never access. */
+export async function revokeNativeRefreshSession(token: unknown) {
+  if (!validRefreshToken(token)) return false;
+  const db = await getDb();
+  return db.transaction(async tx => {
+    const [credential] = await tx.select({ sessionId: nativeRefreshTokens.sessionId })
+      .from(nativeRefreshTokens).where(eq(nativeRefreshTokens.tokenHash, refreshHash(token))).limit(1);
+    if (!credential) return false;
+    const [session] = await tx.select().from(authSessions)
+      .where(eq(authSessions.id, credential.sessionId)).for("update");
+    if (!session) return false;
+    if (!session.revokedAt) await tx.update(authSessions).set({ revokedAt: sql`clock_timestamp()` })
+      .where(eq(authSessions.id, session.id));
+    return true;
   });
 }

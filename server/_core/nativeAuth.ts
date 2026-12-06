@@ -13,8 +13,10 @@ import {
 import { revokeAuthSession } from "./authSessions";
 import { assertAuthenticatedAccess } from "./trpc";
 import { upsertUser } from "../db";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { users, tenants, trustedDevices } from "../../drizzle/schema";
+import { createNativeRefreshSession, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction } from "./nativeRefresh";
 
-const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const sendUnavailable = (res: Response) => res.status(503).json({ error: "Autenticação temporariamente indisponível" });
 
 function bearer(req: Request) {
@@ -28,13 +30,47 @@ async function issueNativeSession(user: any) {
     openId: user.openId, name: user.name, email: user.email,
     loginMethod: user.loginMethod || "local", lastSignedIn: new Date(),
   } as any);
-  const token = await sdk.createNativeSessionToken(user.openId, {
-    expiresInMs: SESSION_MS, expectedUserId: user.id,
-  });
-  return { success: true, accessToken: token, tokenType: "Bearer", expiresIn: SESSION_MS / 1000 };
+  const issued = await createNativeRefreshSession(user.id);
+  try {
+    return { success: true, ...await sdk.signNativeAccessToken(user.openId, issued.session), refreshToken: issued.refreshToken };
+  } catch (error) {
+    await revokeAuthSession(issued.session.id, user.id);
+    throw error;
+  }
+}
+
+function authError(res: Response, error: any) {
+  if (error?.code === "TOO_MANY_REQUESTS") return res.status(429).json({ error: error.message });
+  if (error?.code === "UNAUTHORIZED") return res.status(401).json({ error: "Autenticação inválida" });
+  if (error?.code === "FORBIDDEN") return res.status(403).json({ error: "Acesso não autorizado" });
+  return sendUnavailable(res);
+}
+
+async function refreshAuthorization(userId: number, tx: RefreshTransaction, device: unknown) {
+  const [user] = await tx.select().from(users).where(eq(users.id, userId)).for("share");
+  if (!user) return null;
+  if (user.role !== "owner" && user.role !== "reseller" && user.tenantId) {
+    const [tenant] = await tx.select({ status: tenants.status,
+      expired: sql<boolean>`coalesce(${tenants.subscriptionExpiresAt} < (clock_timestamp() AT TIME ZONE 'UTC'), false)`
+    }).from(tenants).where(eq(tenants.id, user.tenantId)).for("share");
+    if (!tenant || tenant.status !== "active" || tenant.expired) return null;
+  }
+  if (requiresDeviceProtection(user.role)) {
+    if (!validRefreshToken(device)) return null;
+    const [trusted] = await tx.select({ id: trustedDevices.id }).from(trustedDevices)
+      .where(and(eq(trustedDevices.userId, user.id), eq(trustedDevices.tokenHash, refreshHash(device)),
+        isNull(trustedDevices.revokedAt))).for("share");
+    if (!trusted) return null;
+  }
+  return user;
 }
 
 export function registerNativeAuthRoutes(app: Express) {
+  app.use("/api/native/auth", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, private");
+    res.setHeader("Pragma", "no-cache");
+    next();
+  });
   app.post("/api/native/auth/login", async (req: Request, res: Response) => {
     try {
       const loginId = typeof req.body?.loginId === "string" ? req.body.loginId.trim().toLowerCase() : "";
@@ -102,6 +138,28 @@ export function registerNativeAuthRoutes(app: Express) {
     }
   });
 
+  app.post("/api/native/auth/refresh", async (req: Request, res: Response) => {
+    try {
+      await assertRateLimit({ req, key: "native.auth.refresh", limit: 60, windowMs: 60000 });
+      let openId = "";
+      let denied = false;
+      const rotated = await rotateNativeRefreshToken(req.body?.refreshToken, async (id, tx) => {
+        const user = await refreshAuthorization(id, tx, req.headers["x-native-device"]);
+        if (!user) { denied = true; return false; }
+        openId = user.openId;
+        return true;
+      });
+      if (!rotated) return res.status(denied ? 403 : 401).json({ error: "Renovação não autorizada" });
+      try {
+        return res.status(200).json({ success: true,
+          ...await sdk.signNativeAccessToken(openId, rotated.session), refreshToken: rotated.refreshToken });
+      } catch (error) {
+        await revokeAuthSession(rotated.session.id, rotated.session.userId);
+        throw error;
+      }
+    } catch (error) { return authError(res, error); }
+  });
+
   app.get("/api/native/auth/me", async (req: Request, res: Response) => {
     try {
       const token = bearer(req);
@@ -116,21 +174,26 @@ export function registerNativeAuthRoutes(app: Express) {
         role: auth.user.role, announcementEnabled: auth.user.announcementEnabled,
         announcementBody: auth.user.announcementBody,
       }});
-    } catch {
-      return sendUnavailable(res);
+    } catch (error) {
+      return authError(res, error);
     }
   });
 
   app.post("/api/native/auth/logout", async (req: Request, res: Response) => {
     try {
+      await assertRateLimit({ req, key: "native.auth.logout", limit: 60, windowMs: 60000 });
+      if (req.body?.refreshToken !== undefined) {
+        if (!(await revokeNativeRefreshSession(req.body.refreshToken))) return res.status(401).json({ error: "Sessão inválida" });
+        return res.status(200).json({ success: true });
+      }
       const token = bearer(req);
       if (!token) return res.status(401).json({ error: "Não autenticado" });
       const auth = await sdk.authenticateRequest(req);
       if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
       await revokeAuthSession(auth.sessionId, auth.user.id);
       return res.status(200).json({ success: true });
-    } catch {
-      return sendUnavailable(res);
+    } catch (error) {
+      return authError(res, error);
     }
   });
 }
