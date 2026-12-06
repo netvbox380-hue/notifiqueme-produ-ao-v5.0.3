@@ -19,9 +19,10 @@ internal interface SessionStore {
 internal class KeystoreSessionStore(context: Context) : SessionStore {
     private val sessionFile = File(context.applicationContext.noBackupFilesDir, "native-session.enc")
     private val file = AtomicFile(sessionFile)
+    private fun hasPersistedFile() = sessionFile.exists() || File(sessionFile.path + ".bak").exists()
 
     override fun read(): NativeSession? = synchronized(LOCK) {
-        if (!sessionFile.exists()) return@synchronized null
+        if (!hasPersistedFile()) return@synchronized null
         // An absent key with existing ciphertext is not a new installation.
         val key = keyStore().getKey(ALIAS, null) as? SecretKey
             ?: throw IllegalStateException("Session key unavailable")
@@ -43,7 +44,7 @@ internal class KeystoreSessionStore(context: Context) : SessionStore {
     override fun write(session: NativeSession) = synchronized(LOCK) {
         val ks = keyStore()
         val existing = ks.getKey(ALIAS, null) as? SecretKey
-        if (existing == null && sessionFile.exists()) throw IllegalStateException("Session key unavailable")
+        if (existing == null && hasPersistedFile()) throw IllegalStateException("Session key unavailable")
         val key = existing ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256)
@@ -73,7 +74,7 @@ internal class KeystoreSessionStore(context: Context) : SessionStore {
         if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
         check(!ks.containsAlias(ALIAS)) { "Session key deletion failed" }
         file.delete()
-        check(!sessionFile.exists()) { "Session file deletion failed" }
+        check(!hasPersistedFile() && !File(sessionFile.path + ".new").exists()) { "Session file deletion failed" }
     }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
