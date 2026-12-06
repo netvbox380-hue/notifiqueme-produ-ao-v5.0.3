@@ -184,6 +184,37 @@ pgDescribe("Native authentication HTTP on PostgreSQL", () => {
     }
   });
 
+  it("registers only the authenticated native session and revokes its registration", async () => {
+    const issued = await login(0);
+    expect(issued.status).toBe(200);
+    const web = await sdk.createSessionToken(accounts[0].openId);
+    expect((await call("installation/register", {})).status).toBe(401);
+    expect((await call("installation/register", {}, web)).status).toBe(401);
+    const registrations = await Promise.all(Array.from({ length: 4 }, () =>
+      call("installation/register", { userId: accounts[5].id }, issued.body.accessToken)));
+    expect(registrations.every(x => x.status === 200)).toBe(true);
+    expect(new Set(registrations.map(x => x.body.installationId)).size).toBe(1);
+    expect(registrations[0].body.transportEnabled).toBe(false);
+    expect(registrations[0].cache).toContain("no-store");
+    const other = await login(5);
+    expect(other.status).toBe(200);
+    const second = await call("installation/register", {}, other.body.accessToken);
+    expect(second.status).toBe(200);
+    expect(second.body.installationId).not.toBe(registrations[0].body.installationId);
+    const db = await getDb();
+    await db.update(tenants).set({ status: "suspended" }).where(eq(tenants.id, tenantId));
+    try {
+      expect((await call("installation/register", {}, issued.body.accessToken)).status).toBe(403);
+      expect((await call("installation/revoke", {}, issued.body.accessToken)).status).toBe(200);
+    } finally {
+      await db.update(tenants).set({ status: "active" }).where(eq(tenants.id, tenantId));
+    }
+    expect((await call("installation/register", {}, issued.body.accessToken)).status).toBe(403);
+    expect((await call("installation/register", {}, other.body.accessToken)).body.installationId).toBe(second.body.installationId);
+    expect((await call("logout", { refreshToken: other.body.refreshToken })).status).toBe(200);
+    expect((await call("installation/register", {}, other.body.accessToken)).status).toBe(401);
+  }, 30000);
+
   it("rate limits repeated invalid login attempts", async () => {
     const loginId = "ci-invalid-" + randomUUID();
     for (let i = 0; i < 8; i++) {

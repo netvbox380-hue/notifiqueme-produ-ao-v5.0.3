@@ -9,6 +9,7 @@ import {
   ensureSecurityKey, generateDeviceToken, requiresDeviceProtection,
 } from "./deviceSecurity";
 import { revokeAuthSession } from "./authSessions";
+import { registerNativeInstallation, revokeNativeInstallation } from "./nativeInstallations";
 import { assertAuthenticatedAccess } from "./trpc";
 import { getDb } from "../db";
 import { createNativeDeviceChallenge, lockNativeDeviceChallenge, consumeNativeDeviceChallenge } from "./nativeDeviceChallenge";
@@ -194,6 +195,36 @@ export function registerNativeAuthRoutes(app: Express) {
     } catch (error) {
       return authError(res, error);
     }
+  });
+
+  // Session-bound metadata only; no provider subscription or delivery is activated.
+  app.post("/api/native/auth/installation/register", async (req: Request, res: Response) => {
+    try {
+      await assertRateLimit({ req, key: "native.installation.register", limit: 60, windowMs: 60000 });
+      if (!bearer(req)) return res.status(401).json({ error: "Não autenticado" });
+      const auth = await sdk.authenticateRequest(req);
+      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      const registration = await registerNativeInstallation(auth.sessionId, auth.user.id, async (tx, boundHash) => {
+        const device = req.headers["x-native-device"];
+        if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) return false;
+        const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash));
+        return Boolean(current && (!requiresDeviceProtection(current.role) || boundHash));
+      });
+      if (!registration) return res.status(403).json({ error: "Registro não autorizado" });
+      return res.status(200).json({ success: true, installationId: registration.id, transportEnabled: false });
+    } catch (error) { return authError(res, error); }
+  });
+
+  app.post("/api/native/auth/installation/revoke", async (req: Request, res: Response) => {
+    try {
+      await assertRateLimit({ req, key: "native.installation.revoke", limit: 60, windowMs: 60000 });
+      if (!bearer(req)) return res.status(401).json({ error: "Não autenticado" });
+      const auth = await sdk.authenticateRequest(req);
+      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      // Revocation is allowed even during tenant suspension; no new access is granted.
+      await revokeNativeInstallation(auth.sessionId, auth.user.id);
+      return res.status(200).json({ success: true });
+    } catch (error) { return authError(res, error); }
   });
 
   app.post("/api/native/auth/logout", async (req: Request, res: Response) => {
