@@ -1,12 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
-import { authSessions, nativeInstallations, nativeFcmTokens, users, tenants } from "../../drizzle/schema";
+import { authSessions, nativeInstallations, nativeFcmTokens, users, tenants, deliveries } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAuthSession, revokeAuthSession } from "./authSessions";
 import { createNativeRefreshSession } from "./nativeRefresh";
 import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken } from "./nativeInstallations";
 import { decryptFcmToken, fcmTokenHash } from "./nativeFcmVault";
+import { listNativeDispatchCandidates, admitNativeDispatch, pruneNativeDispatchCredential } from "./nativeFcmAdmission";
 
 const pgDescribe = process.env.NOTIFIQUEME_TEST_PG_URL ? describe : describe.skip;
 pgDescribe("Native installation persistence on PostgreSQL", () => {
@@ -125,6 +126,49 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
       expect(await bindNativeFcmToken(next.session.id, ids[0], "ci:" + randomUUID(), key, allow)).toBe("bound");
     } finally {
       await db.update(users).set({ tenantId: tenantIds[0] }).where(eq(users.id, ids[0]));
+    }
+  }, 30000);
+
+  it("admits only current unread deliveries and prunes only the exact rejected credential", async () => {
+    const db = await getDb();
+    const key = randomBytes(32);
+    const { session } = await createNativeRefreshSession(ids[0]);
+    const installation = (await registerNativeInstallation(session.id, ids[0]))!;
+    const scope = { tenantId: tenantIds[0], notificationId: 2147483000, userIds: [ids[0], ids[1]] };
+    const allow = async () => true;
+    const token = "ci:" + randomUUID();
+    expect(await bindNativeFcmToken(session.id, ids[0], token, key, allow)).toBe("bound");
+    expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
+    const [delivery] = await db.insert(deliveries).values({
+      tenantId: scope.tenantId, notificationId: scope.notificationId, userId: ids[0], isRead: false,
+    }).returning();
+    try {
+      expect(await listNativeDispatchCandidates(scope)).toContainEqual({ installationId: installation.id, userId: ids[0] });
+      const initial = (await admitNativeDispatch(scope, installation.id))!;
+      expect(initial.tokenHash).toBe(fcmTokenHash(token));
+      expect(await admitNativeDispatch({ ...scope, tenantId: tenantIds[1] }, installation.id)).toBeNull();
+      await db.update(deliveries).set({ isRead: true }).where(eq(deliveries.id, delivery.id));
+      expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
+      await db.update(deliveries).set({ isRead: false }).where(eq(deliveries.id, delivery.id));
+      await db.update(tenants).set({ status: "suspended" }).where(eq(tenants.id, scope.tenantId));
+      expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
+      await db.update(tenants).set({ status: "active" }).where(eq(tenants.id, scope.tenantId));
+      await db.update(users).set({ role: "admin" }).where(eq(users.id, ids[0]));
+      expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
+      await db.update(users).set({ role: "user", tenantId: tenantIds[1] }).where(eq(users.id, ids[0]));
+      expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
+      await db.update(users).set({ tenantId: tenantIds[0] }).where(eq(users.id, ids[0]));
+      expect(await bindNativeFcmToken(session.id, ids[0], token, key, allow)).toBe("bound");
+      expect(await pruneNativeDispatchCredential(initial)).toBe(false);
+      const current = (await admitNativeDispatch(scope, installation.id))!;
+      expect(current.encryptedToken).not.toBe(initial.encryptedToken);
+      await revokeAuthSession(session.id, ids[0]);
+      expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
+      expect(await pruneNativeDispatchCredential(current)).toBe(true);
+    } finally {
+      await db.update(users).set({ role: "user", tenantId: tenantIds[0] }).where(eq(users.id, ids[0]));
+      await db.update(tenants).set({ status: "active" }).where(eq(tenants.id, scope.tenantId));
+      await db.delete(deliveries).where(eq(deliveries.id, delivery.id));
     }
   }, 30000);
 
