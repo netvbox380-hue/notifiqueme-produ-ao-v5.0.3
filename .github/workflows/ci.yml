@@ -89,7 +89,13 @@ jobs:
           JWT_SECRET: ci-only-jwt-secret-not-for-production
           COOKIE_SECRET: ci-only-cookie-secret-not-for-production
       - name: PostgreSQL rate-limit, native refresh and HTTP authentication tests
-        run: npm exec -- vitest run server/_core/rateLimit.postgres.test.ts server/_core/nativeRefresh.postgres.test.ts server/_core/nativeAuth.postgres.test.ts server/_core/nativeInstallations.postgres.test.ts
+        # Each suite bootstraps the same database with DDL; isolate suite lifetimes.
+        # Concurrency within the tests remains unchanged (real parallel requests).
+        run: |
+          npm exec -- vitest run server/_core/rateLimit.postgres.test.ts
+          npm exec -- vitest run server/_core/nativeRefresh.postgres.test.ts
+          npm exec -- vitest run server/_core/nativeAuth.postgres.test.ts
+          npm exec -- vitest run server/_core/nativeInstallations.postgres.test.ts
         env:
           NODE_ENV: test
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
@@ -130,6 +136,9 @@ jobs:
             END IF;
             IF to_regclass('public.auth_sessions') IS NULL THEN
               RAISE EXCEPTION 'auth_sessions missing';
+            END IF;
+            IF to_regclass('public.native_installations') IS NULL THEN
+              RAISE EXCEPTION 'native_installations missing';
             END IF;
             IF to_regclass('public.rate_limits') IS NULL THEN
               RAISE EXCEPTION 'rate_limits missing';
