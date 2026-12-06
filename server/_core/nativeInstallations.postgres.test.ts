@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
-import { authSessions, nativeInstallations, nativeFcmTokens, users, tenants, deliveries } from "../../drizzle/schema";
+import { authSessions, nativeInstallations, nativeFcmTokens, users, tenants, deliveries, notifications } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAuthSession, revokeAuthSession } from "./authSessions";
 import { createNativeRefreshSession } from "./nativeRefresh";
@@ -134,15 +134,18 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     const key = randomBytes(32);
     const { session } = await createNativeRefreshSession(ids[0]);
     const installation = (await registerNativeInstallation(session.id, ids[0]))!;
-    const scope = { tenantId: tenantIds[0], notificationId: 2147483000, userIds: [ids[0], ids[1]] };
+    const [notification] = await db.insert(notifications).values({
+      tenantId: tenantIds[0], createdBy: ids[0], title: "CI admission", content: "CI admission",
+    }).returning();
+    const scope = { tenantId: tenantIds[0], notificationId: notification.id, userIds: [ids[0], ids[1]] };
     const allow = async () => true;
     const token = "ci:" + randomUUID();
-    expect(await bindNativeFcmToken(session.id, ids[0], token, key, allow)).toBe("bound");
-    expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
-    const [delivery] = await db.insert(deliveries).values({
-      tenantId: scope.tenantId, notificationId: scope.notificationId, userId: ids[0], isRead: false,
-    }).returning();
     try {
+      expect(await bindNativeFcmToken(session.id, ids[0], token, key, allow)).toBe("bound");
+      expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
+      const [delivery] = await db.insert(deliveries).values({
+        tenantId: scope.tenantId, notificationId: scope.notificationId, userId: ids[0], isRead: false,
+      }).returning();
       expect(await listNativeDispatchCandidates(scope)).toContainEqual({ installationId: installation.id, userId: ids[0] });
       const initial = (await admitNativeDispatch(scope, installation.id))!;
       expect(initial.tokenHash).toBe(fcmTokenHash(token));
@@ -168,7 +171,8 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     } finally {
       await db.update(users).set({ role: "user", tenantId: tenantIds[0] }).where(eq(users.id, ids[0]));
       await db.update(tenants).set({ status: "active" }).where(eq(tenants.id, scope.tenantId));
-      await db.delete(deliveries).where(eq(deliveries.id, delivery.id));
+      await db.delete(deliveries).where(eq(deliveries.notificationId, notification.id));
+      await db.delete(notifications).where(eq(notifications.id, notification.id));
     }
   }, 30000);
 
