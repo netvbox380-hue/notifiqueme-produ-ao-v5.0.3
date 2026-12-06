@@ -477,3 +477,11 @@ CREATE TABLE IF NOT EXISTS native_installations (
   created_at timestamptz NOT NULL DEFAULT now(),
   revoked_at timestamptz
 );
+
+-- Encrypted Android FCM routing credentials; no delivery enabled.
+CREATE TABLE IF NOT EXISTS native_fcm_tokens (
+  installation_id uuid PRIMARY KEY REFERENCES native_installations(id) ON DELETE CASCADE,
+  token_hash varchar(64) NOT NULL UNIQUE,
+  encrypted_token text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

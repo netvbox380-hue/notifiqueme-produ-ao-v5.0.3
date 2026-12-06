@@ -194,6 +194,14 @@ export const nativeInstallations = pgTable("native_installations", {
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
 });
 
+// FCM routing credentials are encrypted; the fingerprint is only for uniqueness.
+export const nativeFcmTokens = pgTable("native_fcm_tokens", {
+  installationId: uuid("installation_id").primaryKey().references(() => nativeInstallations.id, { onDelete: "cascade" }),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  encryptedToken: text("encrypted_token").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Convites de indicação criados por usuários finais. */
 export const rateLimits = pgTable("rate_limits", {
   key: text("key").primaryKey(),

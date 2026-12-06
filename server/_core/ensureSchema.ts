@@ -39,6 +39,13 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
   revoked_at timestamptz
 );`);
 
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS native_fcm_tokens (
+  installation_id uuid PRIMARY KEY REFERENCES native_installations(id) ON DELETE CASCADE,
+  token_hash varchar(64) NOT NULL UNIQUE,
+  encrypted_token text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);`);
+
   // Adiciona colunas sem quebrar dados
   await db.execute(sql`
     ALTER TABLE IF EXISTS users
