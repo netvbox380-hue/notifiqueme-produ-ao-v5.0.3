@@ -52,7 +52,7 @@ function parseCookieHeader(cookieHeader: string | undefined) {
   return map;
 }
 
-async function verifySessionToken(token: string) {
+async function verifySessionToken(token: string, expectedKind: "web-session-v1" | "native-session-v1" = "web-session-v1") {
   const key = getJwtSecretKey();
 
   const { payload } = await jwtVerify(token, key, {
@@ -65,7 +65,7 @@ async function verifySessionToken(token: string) {
       !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp) ||
       payload.iat > Math.floor(Date.now() / 1000) || payload.exp <= payload.iat ||
       payload.exp - payload.iat > WEB_SESSION_MS / 1000) throw new Error("Invalid session claims");
-  if (typeof payload.jti !== "string" || payload.kind !== "web-session-v1") throw new Error("Invalid session type");
+  if (typeof payload.jti !== "string" || payload.kind !== expectedKind) throw new Error("Invalid session type");
 
   return {
     openId,
@@ -92,11 +92,33 @@ async function createSessionToken(openId: string, opts?: CreateTokenOptions) {
 }
 
 /** All HTTP callers share the same persistent admission check. */
+async function createNativeSessionToken(openId: string, opts?: CreateTokenOptions) {
+  const key = getJwtSecretKey();
+  const expiresInMs = opts?.expiresInMs ?? WEB_SESSION_MS;
+  if (!Number.isFinite(expiresInMs) || expiresInMs < 1000 || expiresInMs > WEB_SESSION_MS) throw new Error("Invalid session lifetime");
+  const user = await getUserByOpenId(openId);
+  if (!user || (opts?.expectedUserId !== undefined && user.id !== opts.expectedUserId)) throw new Error("Session user unavailable");
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + Math.floor(expiresInMs / 1000);
+  const session = await createAuthSession(user.id, new Date(exp * 1000));
+  return new SignJWT({ kind: "native-session-v1" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(openId)
+    .setJti(session.id)
+    .setIssuedAt(now)
+    .setExpirationTime(exp)
+    .sign(key);
+}
+
+/** Web cookies and native bearer tokens are intentionally different token classes. */
 async function authenticateRequest(req: Request) {
-  const token = parseCookieHeader(req.headers.cookie)[COOKIE_NAME];
+  const authorization = req.headers.authorization || "";
+  const bearer = /^Bearer ([A-Za-z0-9._~-]+)$/.exec(authorization)?.[1];
+  const isNative = Boolean(bearer);
+  const token = bearer || parseCookieHeader(req.headers.cookie)[COOKIE_NAME];
   if (!token) return null;
   let verified: Awaited<ReturnType<typeof verifySessionToken>>;
-  try { verified = await verifySessionToken(token); } catch { return null; }
+  try { verified = await verifySessionToken(token, isNative ? "native-session-v1" : "web-session-v1"); } catch { return null; }
   const { openId, payload } = verified;
   const user = await getUserByOpenId(openId);
   if (!user) return null;
@@ -113,6 +135,7 @@ async function revokeRequestSession(req: Request) {
 export const sdk = {
   COOKIE_NAME,
   createSessionToken,
+  createNativeSessionToken,
   verifySessionToken,
   authenticateRequest,
   revokeRequestSession,

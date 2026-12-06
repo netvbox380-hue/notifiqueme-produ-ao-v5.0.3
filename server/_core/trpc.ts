@@ -36,7 +36,11 @@ export async function assertAuthenticatedAccess(
   try {
     await ensureTenantAccessOrThrow(user as any);
     if (requiresDeviceProtection(user.role)) {
-      const rawDevice = parseCookies((req as any)?.headers?.cookie)[DEVICE_COOKIE_NAME];
+      const authorization = String((req as any)?.headers?.authorization || "");
+      const isNative = /^Bearer [A-Za-z0-9._~-]+$/.test(authorization);
+      const rawDevice = isNative
+        ? String((req as any)?.headers?.["x-native-device"] || "")
+        : parseCookies((req as any)?.headers?.cookie)[DEVICE_COOKIE_NAME];
       if (!(await isTrustedDevice(user.id, rawDevice))) {
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Aparelho não autorizado ou revogado" });
       }

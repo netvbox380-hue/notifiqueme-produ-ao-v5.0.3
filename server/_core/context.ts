@@ -28,7 +28,7 @@ export async function createContext(
     (ENV.sessionCookieName || (sdk as any).COOKIE_NAME || "app_session_id").trim();
 
   // 🔎 Evita chamadas desnecessárias
-  const hasCookieHeader = Boolean(opts.req.headers.cookie);
+  const hasCookieHeader = Boolean(opts.req.headers.cookie || opts.req.headers.authorization);
 
   if (hasCookieHeader) {
     try {

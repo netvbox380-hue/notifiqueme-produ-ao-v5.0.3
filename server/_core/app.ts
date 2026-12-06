@@ -18,6 +18,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { ENV } from "./env";
 import { processAuthorizedPaymentNotification, processPaymentNotification, processSubscriptionNotification, verifyWebhookSignature } from "./mercadoPago";
+import { registerNativeAuthRoutes } from "./nativeAuth";
 
 function normalizeOrigin(origin: string) {
   return origin.replace(/\/$/, "");
@@ -57,6 +58,9 @@ export async function createApp() {
 
   // Healthcheck simples
   app.get("/healthz", (_req, res) => res.status(200).send("ok"));
+
+  // Native Android auth uses a separate bearer token class; web cookies remain unchanged.
+  registerNativeAuthRoutes(app);
 
   // Body
   app.use(express.json({ limit: "2mb" }));
