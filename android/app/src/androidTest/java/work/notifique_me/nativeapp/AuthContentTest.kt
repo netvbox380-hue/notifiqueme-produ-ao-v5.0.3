@@ -46,8 +46,18 @@ class AuthContentTest {
         compose.setContent { AuthContent(state, { _, _ -> }, { authorized = it }, { cancelled = true }, {}, {}) }
         compose.onNodeWithText("ABCD-EFGH-IJKL-MNOP").assertExists()
         compose.onNodeWithText("Autorizar").assertIsNotEnabled()
-        compose.onNodeWithTag("device-key").performTextInput("ABCD-EFGH-IJKL-MNOP")
-        compose.onNodeWithText("Autorizar").performScrollTo().performClick()
+        compose.onNodeWithTag("device-key").performScrollTo().performTextInput("ABCD-EFGH-IJKL-MNOP")
+        // Text input and IME layout may settle on different frames. Check the
+        // enabled state after input and again after scrolling before dispatch.
+        compose.waitForIdle()
+        compose.onNodeWithText("Autorizar").assertIsEnabled().performScrollTo()
+        compose.waitForIdle()
+        // Invoke the actual button semantics; this test verifies the callback
+        // contract independently of emulator keyboard/touch geometry.
+        compose.onNodeWithText("Autorizar").assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { action ->
+                assertTrue(action())
+            }
         compose.runOnIdle { assertEquals("ABCD-EFGH-IJKL-MNOP", authorized) }
         compose.onNodeWithText("Autorizar").assertIsNotEnabled()
         compose.onNodeWithText("Cancelar").performScrollTo().performClick()
