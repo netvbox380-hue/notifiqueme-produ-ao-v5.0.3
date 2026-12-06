@@ -1,11 +1,12 @@
 package work.notifique_me.nativeapp
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -47,13 +48,16 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
     val context = LocalContext.current
     DisposableEffect(lifecycleOwner, model, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) model.restore()
+            if (event == Lifecycle.Event.ON_START &&
+                (model.state.value is AuthScreenState.SignedIn || model.state.value is AuthScreenState.Blocked)) model.restore()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
 
         // Retry a persisted logout tombstone only after Android confirms validated internet.
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val validated = AtomicBoolean(false)
+        val active = AtomicBoolean(true)
+        val main = Handler(Looper.getMainLooper())
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 validated.set(false)
@@ -61,9 +65,11 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                if (hasInternet && validated.compareAndSet(false, true) &&
-                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                    model.restore()
+                if (hasInternet && validated.compareAndSet(false, true)) {
+                    main.post {
+                        if (active.get() && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                            model.state.value is AuthScreenState.Blocked) model.restore()
+                    }
                 } else if (!hasInternet) {
                     validated.set(false)
                 }
@@ -74,11 +80,13 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
         }
         connectivity.registerDefaultNetworkCallback(callback)
         onDispose {
+            active.set(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
             runCatching { connectivity.unregisterNetworkCallback(callback) }
         }
     }
-    AuthContent(state, model::login, model::authorize, model::cancelChallenge, model::restore, model::logout)
+    AuthContent(state, model::login, model::authorize, model::cancelChallenge, model::restore, model::logout,
+        notificationSettings = { NativeNotificationSettings() })
 }
 
 /** Stateless screen boundary: tests exercise the same rendering and actions as production. */
@@ -90,6 +98,7 @@ internal fun AuthContent(
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onLogout: () -> Unit,
+    notificationSettings: @Composable () -> Unit = {},
 ) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
@@ -115,6 +124,7 @@ internal fun AuthContent(
                             else -> "Área do usuário"
                         })
                         Text("Sessão autenticada. As funcionalidades deste painel serão integradas nas próximas etapas.")
+                        notificationSettings()
                         OutlinedButton(onClick = onLogout) { Text("Sair") }
                     }
                     is AuthScreenState.Blocked -> {

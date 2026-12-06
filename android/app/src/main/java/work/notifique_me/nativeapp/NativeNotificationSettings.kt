@@ -1,0 +1,94 @@
+package work.notifique_me.nativeapp
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+
+/** This channel is local infrastructure only. No remote subscription or delivery claim. */
+internal object NativeNotificationChannels {
+    const val MESSAGES = "notifique_messages_v1"
+
+    fun ensure(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(
+            MESSAGES, "Mensagens e avisos", NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Avisos do Notifique-me"
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+        })
+    }
+
+    fun channelEnabled(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        return manager.getNotificationChannel(MESSAGES)?.importance?.let {
+            it != NotificationManager.IMPORTANCE_NONE
+        } ?: false
+    }
+}
+
+@Composable
+internal fun NativeNotificationSettings() {
+    val context = LocalContext.current
+    val activity = context as? ComponentActivity ?: return
+    val owner = LocalLifecycleOwner.current
+    val preferences = remember(context) { context.getSharedPreferences("notification_permission", Context.MODE_PRIVATE) }
+    var status by remember { mutableStateOf(NotificationPermissionState.BLOCKED) }
+    var channelEnabled by remember { mutableStateOf(false) }
+
+    fun update() {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val granted = Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        status = notificationPermissionState(
+            Build.VERSION.SDK_INT, manager.areNotificationsEnabled(), granted,
+            preferences.getBoolean("requested", false),
+            Build.VERSION.SDK_INT >= 33 && activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS),
+        )
+        channelEnabled = NativeNotificationChannels.channelEnabled(context)
+    }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { update() }
+    DisposableEffect(owner, context) {
+        NativeNotificationChannels.ensure(context)
+        update()
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) update() }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
+    Text("Notificações", style = MaterialTheme.typography.titleMedium)
+    Text(when {
+        status == NotificationPermissionState.REQUEST_REQUIRED -> "Permissão ainda não concedida."
+        status == NotificationPermissionState.BLOCKED -> "Notificações bloqueadas pelo Android."
+        !channelEnabled -> "Canal de mensagens desativado."
+        else -> "Permissão local concedida."
+    })
+    Text("A entrega remota ainda não está habilitada nesta versão de desenvolvimento.")
+    if (status == NotificationPermissionState.REQUEST_REQUIRED && Build.VERSION.SDK_INT >= 33) {
+        Button(onClick = {
+            preferences.edit().putBoolean("requested", true).apply()
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }) { Text("Permitir notificações") }
+    } else if (status == NotificationPermissionState.BLOCKED || !channelEnabled) {
+        Button(onClick = {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }) { Text("Configurações de notificações") }
+    }
+}
