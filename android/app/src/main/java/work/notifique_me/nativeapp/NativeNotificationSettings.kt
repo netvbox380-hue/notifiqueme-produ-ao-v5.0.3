@@ -1,6 +1,7 @@
 package work.notifique_me.nativeapp
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -30,8 +31,29 @@ internal object NativeNotificationChannels {
             MESSAGES, "Mensagens e avisos", NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             description = "Avisos do Notifique-me"
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
         })
+    }
+
+    /** The OS owns channel lockscreen preferences. Keep every alert generic even
+     * if a user permits public lockscreen display; details require authenticated UI.
+     * This factory does not post or register for remote notifications.
+     */
+    fun buildMessageAlert(context: Context): Notification {
+        ensure(context)
+        val redacted = Notification.Builder(context, MESSAGES)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Notifique-me")
+            .setContentText("Abra o aplicativo para consultar seus avisos.")
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .build()
+        return Notification.Builder(context, MESSAGES)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Notifique-me")
+            .setContentText("Você tem um novo aviso.")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(redacted)
+            .setAutoCancel(true)
+            .build()
     }
 
     fun channelEnabled(context: Context): Boolean {
