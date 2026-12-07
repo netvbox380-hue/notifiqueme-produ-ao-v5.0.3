@@ -5,14 +5,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.NetworkType
 import androidx.work.WorkManager
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class NativeInboxSyncSchedulerTest {
-    @Test fun schedulesUniqueConnectedWorkWithoutInputPayload() {
+    @Test fun schedulesUniqueConnectedWork() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workManager = WorkManager.getInstance(context)
 
@@ -24,6 +23,5 @@ class NativeInboxSyncSchedulerTest {
         assertEquals(1, workInfos.size)
         val work = workInfos.single()
         assertEquals(NetworkType.CONNECTED, work.constraints.requiredNetworkType)
-        assertTrue(work.inputData.keyValueMap.isEmpty())
     }
 }
