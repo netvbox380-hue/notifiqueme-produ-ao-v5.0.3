@@ -51,7 +51,7 @@ internal data class NativeInboxPage(
         private fun parseDate(value: String): Date {
             // PostgreSQL/JSON timestamps are ISO-8601; normalize UTC when no zone is supplied.
             val normalized = if (value.endsWith("Z") || Regex("[+-][0-9]{2}:[0-9]{2}$").containsMatchIn(value)) value else "${value}Z"
-            return java.time.Instant.parse(normalized).let(::Date.from)
+            return Date.from(java.time.Instant.parse(normalized))
         }
     }
 }
