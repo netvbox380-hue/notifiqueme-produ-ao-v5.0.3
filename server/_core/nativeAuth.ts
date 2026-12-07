@@ -14,8 +14,8 @@ import { loadFcmVaultKey, validFcmToken } from "./nativeFcmVault";
 import { assertAuthenticatedAccess } from "./trpc";
 import { getDb } from "../db";
 import { createNativeDeviceChallenge, lockNativeDeviceChallenge, consumeNativeDeviceChallenge } from "./nativeDeviceChallenge";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { users, tenants, trustedDevices, adminSecurity, securityEvents } from "../../drizzle/schema";
+import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { users, tenants, trustedDevices, adminSecurity, securityEvents, deliveries, notifications } from "../../drizzle/schema";
 import { createNativeRefreshSessionInTransaction, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction } from "./nativeRefresh";
 
 const sendUnavailable = (res: Response) => res.status(503).json({ error: "Autenticação temporariamente indisponível" });
@@ -239,6 +239,44 @@ export function registerNativeAuthRoutes(app: Express) {
     } catch (error) { return authError(res, error); }
   });
 
+  // Authenticated inbox sync; FCM is only a wake-up hint.
+  app.get("/api/native/auth/inbox", async (req: Request, res: Response) => {
+    try {
+      await assertRateLimit({ req, key: "native.inbox.list", limit: 120, windowMs: 60000 });
+      if (!bearer(req)) return res.status(401).json({ error: "Não autenticado" });
+      const auth = await sdk.authenticateRequest(req);
+      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      await assertAuthenticatedAccess(auth.user as any, req as any);
+      if (auth.user.role !== "user" || !Number.isSafeInteger(auth.user.tenantId) || Number(auth.user.tenantId) <= 0) return res.status(403).json({ error: "Acesso não autorizado" });
+      const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
+      const beforeId = req.query.beforeDeliveryId === undefined ? null : Number(req.query.beforeDeliveryId);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (beforeId !== null && (!Number.isSafeInteger(beforeId) || beforeId <= 0))) return res.status(400).json({ error: "Parâmetros inválidos" });
+      const db = await getDb();
+      const conditions = [eq(deliveries.userId, auth.user.id), eq(deliveries.tenantId, Number(auth.user.tenantId)), eq(notifications.tenantId, Number(auth.user.tenantId))];
+      if (beforeId !== null) conditions.push(lt(deliveries.id, beforeId));
+      const [rows, counts] = await Promise.all([
+        db.select({ deliveryId: deliveries.id, notificationId: notifications.id, title: notifications.title, content: notifications.content, imageUrl: notifications.imageUrl, priority: notifications.priority, createdAt: notifications.createdAt, isRead: deliveries.isRead, readAt: deliveries.readAt }).from(deliveries).innerJoin(notifications, eq(deliveries.notificationId, notifications.id)).where(and(...conditions)).orderBy(desc(deliveries.id)).limit(limit),
+        db.select({ count: sql<number> (sql.raw("count(*)::int")) }).from(deliveries).innerJoin(notifications, eq(deliveries.notificationId, notifications.id)).where(and(eq(deliveries.userId, auth.user.id), eq(deliveries.tenantId, Number(auth.user.tenantId)), eq(notifications.tenantId, Number(auth.user.tenantId)), eq(deliveries.isRead, false))),
+      ]);
+      return res.status(200).json({ data: rows, unreadCount: Number(counts[0]?.count ?? 0), nextBeforeDeliveryId: rows.length === limit ? rows[rows.length - 1].deliveryId : null });
+    } catch (error) { return authError(res, error); }
+  });
+
+  app.post("/api/native/auth/inbox/read", async (req: Request, res: Response) => {
+    try {
+      await assertRateLimit({ req, key: "native.inbox.read", limit: 120, windowMs: 60000 });
+      if (!bearer(req)) return res.status(401).json({ error: "Não autenticado" });
+      const auth = await sdk.authenticateRequest(req);
+      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      await assertAuthenticatedAccess(auth.user as any, req as any);
+      if (auth.user.role !== "user" || !Number.isSafeInteger(auth.user.tenantId) || Number(auth.user.tenantId) <= 0) return res.status(403).json({ error: "Acesso não autorizado" });
+      const deliveryId = req.body?.deliveryId;
+      if (!Number.isSafeInteger(deliveryId) || deliveryId <= 0) return res.status(400).json({ error: "Parâmetros inválidos" });
+      const db = await getDb();
+      await db.update(deliveries).set({ isRead: true, readAt: new Date() }).where(and(eq(deliveries.id, deliveryId), eq(deliveries.userId, auth.user.id), eq(deliveries.tenantId, Number(auth.user.tenantId))));
+      return res.status(200).json({ success: true });
+    } catch (error) { return authError(res, error); }
+  });
   app.post("/api/native/auth/installation/revoke", async (req: Request, res: Response) => {
     try {
       await assertRateLimit({ req, key: "native.installation.revoke", limit: 60, windowMs: 60000 });

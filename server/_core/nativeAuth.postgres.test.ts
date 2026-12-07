@@ -77,6 +77,37 @@ pgDescribe("Native authentication HTTP on PostgreSQL", () => {
     expect(await sdk.authenticateRequest({ headers: { cookie: `${sdk.COOKIE_NAME}=${web}` } } as Request)).not.toBeNull();
   });
 
+  it("isolates native inbox by authenticated user and tenant", async () => {
+    const db = await getDb();
+    const tenantTwo = (await db.insert(tenants).values({ name: "CI native inbox isolated", slug: randomUUID() }).returning())[0];
+    const first = await login(0);
+    const second = await login(5);
+    const n1 = (await db.insert(notifications).values({ tenantId, createdBy: accounts[1].id, title: "Private inbox", content: "Only account zero" }).returning())[0];
+    const n2 = (await db.insert(notifications).values({ tenantId: tenantTwo.id, createdBy: accounts[1].id, title: "Other tenant", content: "Must not leak" }).returning())[0];
+    const d1 = (await db.insert(deliveries).values({ tenantId, notificationId: n1.id, userId: accounts[0].id }).returning())[0];
+    const d2 = (await db.insert(deliveries).values({ tenantId, notificationId: n1.id, userId: accounts[5].id }).returning())[0];
+    const d3 = (await db.insert(deliveries).values({ tenantId: tenantTwo.id, notificationId: n2.id, userId: accounts[0].id }).returning())[0];
+    try {
+      const inbox = await call("inbox?limit=10", undefined, first.body.accessToken);
+      expect(inbox.status).toBe(200);
+      expect(inbox.body.data.map((row: any) => row.deliveryId)).toContain(d1.id);
+      expect(inbox.body.data.map((row: any) => row.deliveryId)).not.toContain(d2.id);
+      expect(inbox.body.data.map((row: any) => row.deliveryId)).not.toContain(d3.id);
+      expect(inbox.body.data[0]).not.toHaveProperty("tenantId");
+      expect((await call("inbox?limit=10", undefined, second.body.accessToken)).body.data.map((row: any) => row.deliveryId)).toContain(d2.id);
+      expect((await call("inbox?limit=0", undefined, first.body.accessToken)).status).toBe(400);
+      expect((await call("inbox", undefined)).status).toBe(401);
+      await call("inbox/read", { deliveryId: d2.id }, first.body.accessToken);
+      expect((await db.select().from(deliveries).where(eq(deliveries.id, d2.id)))[0].isRead).toBe(false);
+      await call("inbox/read", { deliveryId: d1.id }, first.body.accessToken);
+      expect((await db.select().from(deliveries).where(eq(deliveries.id, d1.id)))[0].isRead).toBe(true);
+      expect((await call("inbox", undefined, first.body.accessToken)).body.unreadCount).toBe(1);
+    } finally {
+      await db.delete(deliveries).where(inArray(deliveries.id, [d1.id, d2.id, d3.id]));
+      await db.delete(notifications).where(inArray(notifications.id, [n1.id, n2.id]));
+      await db.delete(tenants).where(eq(tenants.id, tenantTwo.id));
+    }
+  }, 30000);
   it("supports refresh-only logout and denies a suspended tenant", async () => {
     const issued = await login(0);
     expect(issued.status).toBe(200);
