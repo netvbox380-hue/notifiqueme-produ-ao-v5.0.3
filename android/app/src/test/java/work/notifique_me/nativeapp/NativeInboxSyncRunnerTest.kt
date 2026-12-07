@@ -1,0 +1,128 @@
+package work.notifique_me.nativeapp
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import work.notifique_me.nativeapp.auth.NativeAuthException
+import work.notifique_me.nativeapp.auth.NativeInboxPage
+import work.notifique_me.nativeapp.auth.NativeInboxRemote
+import work.notifique_me.nativeapp.auth.NativeSession
+import work.notifique_me.nativeapp.auth.SessionRemote
+import work.notifique_me.nativeapp.auth.SessionStore
+import java.io.IOException
+
+class NativeInboxSyncRunnerTest {
+    private val installation = "123e4567-e89b-12d3-a456-426614174000"
+    private fun session(access: String = "access.old", refresh: String = "A".repeat(43),
+        expiresAt: Long = System.currentTimeMillis() + 600_000, installationId: String? = installation) =
+        NativeSession(access, refresh, null, expiresAt, installationId = installationId)
+
+    private class MemoryStore(var value: NativeSession?) : SessionStore {
+        override fun read() = value
+        override fun write(session: NativeSession) { value = session }
+        override fun clear() { value = null }
+    }
+
+    private class FakeRemote(var refreshed: NativeSession? = null, var refreshFailure: Exception? = null) :
+        SessionRemote, NativeInboxRemote {
+        var refreshCalls = 0
+        var inboxCalls = 0
+        var inboxFailure: Exception? = null
+        val inboxSessions = mutableListOf<NativeSession>()
+        override fun refresh(session: NativeSession): NativeSession {
+            refreshCalls++
+            refreshFailure?.let { throw it }
+            return refreshed ?: error("Unexpected refresh")
+        }
+        override fun logout(session: NativeSession) = Unit
+        override fun inbox(session: NativeSession): NativeInboxPage {
+            inboxCalls++
+            inboxSessions += session
+            inboxFailure?.let { failure -> inboxFailure = null; throw failure }
+            return NativeInboxPage(emptyList(), 0, null)
+        }
+    }
+
+    private fun run(store: MemoryStore, remote: FakeRemote) =
+        NativeInboxSyncRunner.run("https://api.example.test", store, remote, remote)
+
+    @Test fun missingSessionDoesNotContactApi() {
+        val remote = FakeRemote()
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, run(MemoryStore(null), remote))
+        assertEquals(0, remote.refreshCalls)
+        assertEquals(0, remote.inboxCalls)
+    }
+
+    @Test fun missingInstallationBindingDoesNotContactApi() {
+        val remote = FakeRemote()
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, run(MemoryStore(session(installationId = null)), remote))
+        assertEquals(0, remote.refreshCalls)
+        assertEquals(0, remote.inboxCalls)
+    }
+
+    @Test fun validSessionFetchesAuthenticatedInboxOnce() {
+        val current = session()
+        val remote = FakeRemote()
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, run(MemoryStore(current), remote))
+        assertEquals(1, remote.inboxCalls)
+        assertEquals(current.accessToken, remote.inboxSessions.single().accessToken)
+        assertEquals(0, remote.refreshCalls)
+    }
+
+    @Test fun expiredSessionRefreshesBeforeInboxRequest() {
+        val old = session(expiresAt = 1L)
+        val rotated = session("access.new", "B".repeat(42) + "A")
+        val remote = FakeRemote(refreshed = rotated)
+        val store = MemoryStore(old)
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, run(store, remote))
+        assertEquals(1, remote.refreshCalls)
+        assertEquals(1, remote.inboxCalls)
+        assertEquals("access.new", remote.inboxSessions.single().accessToken)
+        assertEquals("B".repeat(42) + "A", store.value!!.refreshToken)
+        assertEquals(installation, store.value!!.installationId)
+    }
+
+    @Test fun inboxUnauthorizedRotatesSessionAndRetriesOnlyOnce() {
+        val old = session()
+        val rotated = session("access.new", "B".repeat(42) + "A")
+        val remote = FakeRemote(refreshed = rotated).apply {
+            inboxFailure = NativeAuthException(401, "unauthorized")
+        }
+        val store = MemoryStore(old)
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, run(store, remote))
+        assertEquals(1, remote.refreshCalls)
+        assertEquals(2, remote.inboxCalls)
+        assertEquals(listOf("access.old", "access.new"), remote.inboxSessions.map { it.accessToken })
+        assertEquals("B".repeat(42) + "A", store.value!!.refreshToken)
+    }
+
+    @Test fun unauthorizedRefreshClearsInvalidSessionAndDoesNotRequestInbox() {
+        val remote = FakeRemote(refreshFailure = NativeAuthException(401, "unauthorized"))
+        val store = MemoryStore(session(expiresAt = 1L))
+        assertEquals(NativeInboxSyncOutcome.FAILURE, run(store, remote))
+        assertNull(store.value)
+        assertEquals(0, remote.inboxCalls)
+    }
+
+    @Test fun transientTransportAndServerErrorsRetry() {
+        val offline = FakeRemote().apply { inboxFailure = IOException("offline") }
+        assertEquals(NativeInboxSyncOutcome.RETRY, run(MemoryStore(session()), offline))
+        val unavailable = FakeRemote().apply { inboxFailure = NativeAuthException(503, "unavailable") }
+        assertEquals(NativeInboxSyncOutcome.RETRY, run(MemoryStore(session()), unavailable))
+    }
+
+    @Test fun permanentAuthorizationAndClientErrorsDoNotRetry() {
+        for (status in listOf(400, 403, 404)) {
+            val remote = FakeRemote().apply { inboxFailure = NativeAuthException(status, "rejected") }
+            assertEquals(NativeInboxSyncOutcome.FAILURE, run(MemoryStore(session()), remote))
+        }
+    }
+
+    @Test fun emptyApiOriginIsNoOpEvenWithoutSession() {
+        val remote = FakeRemote()
+        assertEquals(NativeInboxSyncOutcome.SUCCESS,
+            NativeInboxSyncRunner.run("", MemoryStore(null), remote, remote))
+        assertEquals(0, remote.inboxCalls)
+        assertEquals(0, remote.refreshCalls)
+    }
+}

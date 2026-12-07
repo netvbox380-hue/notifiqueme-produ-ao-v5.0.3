@@ -12,7 +12,12 @@ import androidx.work.WorkerParameters
 import work.notifique_me.nativeapp.auth.KeystoreSessionStore
 import work.notifique_me.nativeapp.auth.NativeAuthApi
 import work.notifique_me.nativeapp.auth.NativeAuthException
+import work.notifique_me.nativeapp.auth.NativeInboxPage
+import work.notifique_me.nativeapp.auth.NativeInboxRemote
+import work.notifique_me.nativeapp.auth.NativeSession
 import work.notifique_me.nativeapp.auth.NativeSessionManager
+import work.notifique_me.nativeapp.auth.SessionRemote
+import work.notifique_me.nativeapp.auth.SessionStore
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -70,7 +75,18 @@ internal object NativeInboxSyncRunner {
         } catch (_: Exception) {
             return NativeInboxSyncOutcome.FAILURE
         }
-        val manager = NativeSessionManager(api, KeystoreSessionStore(context.applicationContext))
+        return run(origin, KeystoreSessionStore(context.applicationContext), api, api)
+    }
+
+    /** Dependency seam keeps runner behavior testable without Android Keystore or production credentials. */
+    internal fun run(
+        origin: String,
+        store: SessionStore,
+        sessionRemote: SessionRemote,
+        inboxRemote: NativeInboxRemote,
+    ): NativeInboxSyncOutcome {
+        if (origin.isBlank()) return NativeInboxSyncOutcome.SUCCESS
+        val manager = NativeSessionManager(sessionRemote, store)
 
         val session = try {
             manager.current()
@@ -86,11 +102,11 @@ internal object NativeInboxSyncRunner {
         return try {
             val current = manager.refreshIfNeeded()
             try {
-                api.inbox(current)
+                inboxRemote.inbox(current)
             } catch (unauthorized: NativeAuthException) {
                 if (!unauthorized.isUnauthorized) throw unauthorized
                 // Retry a 401 exactly once after the manager's serialized refresh-token rotation.
-                api.inbox(manager.refreshIfNeeded(current.accessToken))
+                inboxRemote.inbox(manager.refreshIfNeeded(current.accessToken))
             }
             // The authenticated page is intentionally consumed in memory only in this stage.
             NativeInboxSyncOutcome.SUCCESS

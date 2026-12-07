@@ -21,12 +21,16 @@ internal class NativeAuthException(val httpStatus: Int, message: String) : Excep
 }
 
 /** HTTPS-only native transport. Redirects are disabled to prevent credential forwarding. */
+internal interface NativeInboxRemote {
+    fun inbox(session: NativeSession): NativeInboxPage
+}
+
 internal interface SessionRemote {
     fun refresh(session: NativeSession): NativeSession
     fun logout(session: NativeSession)
 }
 
-internal class NativeAuthApi(baseUrl: String) : SessionRemote {
+internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote {
     private val origin: String
     init {
         val parsed = URL(baseUrl.trimEnd('/') + "/")
@@ -77,6 +81,8 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote {
     }
 
     /** Fetches only the authenticated user's inbox; cursor is a server delivery ID. */
+    override fun inbox(session: NativeSession): NativeInboxPage = inbox(session, limit = 50, beforeDeliveryId = null)
+
     fun inbox(session: NativeSession, limit: Int = 50, beforeDeliveryId: Long? = null): NativeInboxPage {
         require(limit in 1..100 && (beforeDeliveryId == null || beforeDeliveryId > 0))
         val query = buildString {
