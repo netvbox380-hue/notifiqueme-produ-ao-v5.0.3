@@ -15,6 +15,23 @@ class NativeSessionManagerTest {
         override fun write(session: NativeSession) { value = session }
         override fun clear() { value = null }
     }
+    @Test fun installationBindingIsPersistedAndClearedWithoutChangingSessionCredentials() {
+        val store = MemoryStore(original)
+        val manager = NativeSessionManager(object : SessionRemote {
+            override fun refresh(session: NativeSession) = session
+            override fun logout(session: NativeSession) {}
+        }, store)
+        val id = "123e4567-e89b-12d3-a456-426614174000"
+        manager.bindInstallation(id)
+        assertEquals(id, manager.current()!!.installationId)
+        val restored = SessionCodec.decode(SessionCodec.encode(store.value!!))
+        assertEquals(id, restored.installationId)
+        assertEquals(original.refreshToken, restored.refreshToken)
+        manager.clearInstallationBinding()
+        assertNull(manager.current()!!.installationId)
+        assertEquals(original.refreshToken, manager.current()!!.refreshToken)
+    }
+
     @Test fun concurrentRefreshUsesOneRotation() {
         val store = MemoryStore(original)
         val calls = AtomicInteger()

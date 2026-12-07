@@ -2,15 +2,18 @@ package work.notifique_me.nativeapp
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import work.notifique_me.nativeapp.auth.KeystoreSessionStore
 
 /** Receiver foundation. Intentionally fail closed until authenticated enrollment
  * and local session binding are implemented. Do not log provider credentials.
  */
 class NativeMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
-        // No trusted installation is available yet. No notification is posted,
-        // even for syntactically valid messages.
-        if (!NativeInboxHint.admits(message.data, message.notification != null, null)) return
+        // FCM is only a wake-up hint. Match it against the encrypted active session.
+        val session = runCatching { KeystoreSessionStore(applicationContext).read() }.getOrNull()
+            ?.takeUnless { it.logoutPending } ?: return
+        if (!NativeInboxHint.admits(message.data, message.notification != null, session.installationId)) return
+        // No notification is posted and no message body is trusted here.
     }
 
     override fun onNewToken(token: String) {

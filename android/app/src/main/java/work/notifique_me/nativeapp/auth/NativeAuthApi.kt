@@ -56,7 +56,7 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote {
     }
 
     override fun refresh(session: NativeSession): NativeSession = request("POST", "/api/native/auth/refresh",
-        JSONObject().put("refreshToken", session.refreshToken), session.deviceToken).toSession(session.deviceToken)
+        JSONObject().put("refreshToken", session.refreshToken), session.deviceToken).toSession(session.deviceToken, session.installationId)
 
     fun me(session: NativeSession): JSONObject =
         request("GET", "/api/native/auth/me", null, session.deviceToken, session.accessToken)
@@ -79,11 +79,12 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote {
         require(response.getBoolean("success"))
     }
 
-    private fun JSONObject.toSession(device: String? = optString("deviceToken").takeIf { !isNull("deviceToken") && it.isNotBlank() }): NativeSession {
+    private fun JSONObject.toSession(device: String? = optString("deviceToken").takeIf { !isNull("deviceToken") && it.isNotBlank() },
+        installationId: String? = null): NativeSession {
         val lifetime = getLong("expiresIn")
         require(lifetime in 1..900)
         return NativeSession(getString("accessToken"), getString("refreshToken"), device,
-            System.currentTimeMillis() + lifetime * 1000)
+            System.currentTimeMillis() + lifetime * 1000, installationId = installationId)
     }
 
     private fun request(method: String, path: String, body: JSONObject? = null,

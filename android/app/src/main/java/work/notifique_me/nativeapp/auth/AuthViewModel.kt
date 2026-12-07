@@ -89,13 +89,14 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val mgr = manager ?: return
         perform {
             val session = mgr.refreshIfNeeded()
-            try {
+            val installationId = try {
                 remote.registerInstallation(session)
             } catch (error: NativeAuthException) {
                 if (!error.isUnauthorized) throw error
                 remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
-            previous.copy(installationStatus = "Instalação registrada. Entrega remota ainda desabilitada.")
+            mgr.bindInstallation(installationId)
+            previous.copy(installationStatus = "Instalação registrada com vínculo local seguro. Entrega remota ainda desabilitada.")
         }
     }
 
@@ -111,7 +112,8 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 if (!error.isUnauthorized) throw error
                 remote.revokeInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
-            previous.copy(installationStatus = "Registro revogado. Para registrar novamente, entre em uma nova sessão.")
+            mgr.clearInstallationBinding()
+            previous.copy(installationStatus = "Registro revogado e vínculo local removido.")
         }
     }
 

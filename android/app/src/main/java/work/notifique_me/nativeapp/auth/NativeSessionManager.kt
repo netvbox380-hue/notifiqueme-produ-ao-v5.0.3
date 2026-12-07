@@ -9,6 +9,18 @@ internal class NativeSessionManager(
     fun current(): NativeSession? = synchronized(LOCK) { store.read()?.takeUnless { it.logoutPending } }
     fun hasPendingLogout(): Boolean = synchronized(LOCK) { store.read()?.logoutPending == true }
 
+    fun bindInstallation(installationId: String) = synchronized(LOCK) {
+        val canonical = java.util.UUID.fromString(installationId).toString()
+        require(canonical == installationId)
+        val current = store.read()?.takeUnless { it.logoutPending } ?: throw NativeAuthException(401, "Sessão ausente")
+        store.write(current.withInstallation(canonical))
+    }
+
+    fun clearInstallationBinding() = synchronized(LOCK) {
+        val current = store.read()?.takeUnless { it.logoutPending } ?: throw NativeAuthException(401, "Sessão ausente")
+        store.write(current.withInstallation(null))
+    }
+
     fun save(session: NativeSession) = synchronized(LOCK) {
         require(!session.logoutPending)
         check(store.read() == null) { "Previous session must be closed first" }
@@ -68,7 +80,11 @@ internal class NativeSessionManager(
     }
 
     private fun pendingRevocation(session: NativeSession) = NativeSession(
-        session.accessToken, session.refreshToken, session.deviceToken, session.accessExpiresAtMs, true,
+        session.accessToken, session.refreshToken, session.deviceToken, session.accessExpiresAtMs, true, session.installationId,
+    )
+
+    private fun NativeSession.withInstallation(id: String?) = NativeSession(
+        accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, id,
     )
 
     companion object { private val LOCK = Any() }

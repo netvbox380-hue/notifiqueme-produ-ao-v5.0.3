@@ -12,12 +12,14 @@ internal class NativeSession(
     val deviceToken: String?,
     val accessExpiresAtMs: Long,
     val logoutPending: Boolean = false,
+    val installationId: String? = null,
 ) {
     init {
         require(accessToken.length in 1..8192 && accessToken.matches(Regex("[A-Za-z0-9._~-]+")))
         require(isOpaqueToken(refreshToken))
         require(deviceToken == null || isOpaqueToken(deviceToken))
         require(accessExpiresAtMs > 0)
+        require(installationId == null || runCatching { java.util.UUID.fromString(installationId).toString() == installationId }.getOrDefault(false))
     }
 
     override fun toString() = "NativeSession(redacted)"
@@ -32,13 +34,15 @@ internal object SessionCodec {
     fun encode(session: NativeSession): ByteArray {
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use {
-            it.writeByte(2)
+            it.writeByte(3)
             it.writeUTF(session.accessToken)
             it.writeUTF(session.refreshToken)
             it.writeBoolean(session.deviceToken != null)
             session.deviceToken?.let(it::writeUTF)
             it.writeLong(session.accessExpiresAtMs)
             it.writeBoolean(session.logoutPending)
+            it.writeBoolean(session.installationId != null)
+            session.installationId?.let(it::writeUTF)
         }
         return buffer.toByteArray()
     }
@@ -47,8 +51,14 @@ internal object SessionCodec {
         require(bytes.size in 1..32768)
         return DataInputStream(ByteArrayInputStream(bytes)).use {
             val version = it.readUnsignedByte()
-            require(version == 1 || version == 2)
-            val result = NativeSession(it.readUTF(), it.readUTF(), if (it.readBoolean()) it.readUTF() else null, it.readLong(), version == 2 && it.readBoolean())
+            require(version in 1..3)
+            val access = it.readUTF()
+            val refresh = it.readUTF()
+            val device = if (it.readBoolean()) it.readUTF() else null
+            val expires = it.readLong()
+            val pending = version >= 2 && it.readBoolean()
+            val installation = if (version >= 3 && it.readBoolean()) it.readUTF() else null
+            val result = NativeSession(access, refresh, device, expires, pending, installation)
             require(it.read() == -1)
             result
         }
