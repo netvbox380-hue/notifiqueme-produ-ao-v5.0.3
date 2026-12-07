@@ -1,3 +1,4 @@
+# CI-only no-op update: retrigger validation after the GitHub Actions service incident.
 name: Notifique-me Android CI
 on:
   push:
