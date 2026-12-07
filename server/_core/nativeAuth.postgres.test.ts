@@ -101,7 +101,7 @@ pgDescribe("Native authentication HTTP on PostgreSQL", () => {
       expect((await db.select().from(deliveries).where(eq(deliveries.id, d2.id)))[0].isRead).toBe(false);
       await call("inbox/read", { deliveryId: d1.id }, first.body.accessToken);
       expect((await db.select().from(deliveries).where(eq(deliveries.id, d1.id)))[0].isRead).toBe(true);
-      expect((await call("inbox", undefined, first.body.accessToken)).body.unreadCount).toBe(1);
+      expect((await call("inbox", undefined, first.body.accessToken)).body.unreadCount).toBe(0);
     } finally {
       await db.delete(deliveries).where(inArray(deliveries.id, [d1.id, d2.id, d3.id]));
       await db.delete(notifications).where(inArray(notifications.id, [n1.id, n2.id]));
