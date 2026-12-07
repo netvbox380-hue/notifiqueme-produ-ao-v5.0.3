@@ -26,3 +26,11 @@ confirmar o versionCode da Play Console, assinatura, SDK exigido e migração de
 
 Não configurar credenciais Firebase ou segredos em arquivos do repositório.
 Manter PWA iOS e Web Push/VAPID existentes.
+
+## Firebase Messaging foundation
+The pinned Firebase BoM 33.7.0 adds Messaging only. No Google Services Gradle plugin,
+Firebase project configuration, or Analytics SDK is required for the default CI build.
+Messaging auto-init and analytics collection are disabled in the manifest. This stage
+never requests a provider token and does not receive or display remote notifications.
+Explicit enrollment and an optional verified project configuration will be implemented
+before transport activation. Do not add a service-account private key to the APK.
