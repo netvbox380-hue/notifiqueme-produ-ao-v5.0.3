@@ -1,0 +1,102 @@
+package work.notifique_me.nativeapp
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import work.notifique_me.nativeapp.auth.KeystoreSessionStore
+import work.notifique_me.nativeapp.auth.NativeAuthApi
+import work.notifique_me.nativeapp.auth.NativeAuthException
+import work.notifique_me.nativeapp.auth.NativeSessionManager
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Enqueues one network-constrained reconciliation without putting credentials or content in Work Data. */
+internal object NativeInboxSyncScheduler {
+    const val UNIQUE_WORK_NAME = "native-inbox-authenticated-sync"
+
+    fun enqueue(context: Context) {
+        val request = OneTimeWorkRequestBuilder<NativeInboxSyncWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+
+        WorkManager.getInstance(context.applicationContext)
+            .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+    }
+}
+
+internal enum class NativeInboxSyncOutcome { SUCCESS, RETRY, FAILURE }
+
+/** HTTP and transport failures are classified without logging response bodies or credentials. */
+internal object NativeInboxSyncPolicy {
+    fun shouldRetry(error: Throwable): Boolean = when (error) {
+        is IOException -> true
+        is NativeAuthException -> error.httpStatus == 408 ||
+            error.httpStatus == 425 || error.httpStatus == 429 || error.httpStatus in 500..599
+        else -> false
+    }
+}
+
+internal class NativeInboxSyncWorker(
+    context: Context,
+    parameters: WorkerParameters,
+) : Worker(context, parameters) {
+    override fun doWork(): Result = when (NativeInboxSyncRunner.run(applicationContext)) {
+        NativeInboxSyncOutcome.SUCCESS -> Result.success()
+        NativeInboxSyncOutcome.RETRY -> Result.retry()
+        NativeInboxSyncOutcome.FAILURE -> Result.failure()
+    }
+}
+
+/** Reopens the encrypted vault for every run and never persists inbox response data. */
+internal object NativeInboxSyncRunner {
+    fun run(context: Context): NativeInboxSyncOutcome {
+        val origin = BuildConfig.API_ORIGIN
+        // CI/debug builds without an explicitly configured API remain usable and do not retry forever.
+        if (origin.isBlank()) return NativeInboxSyncOutcome.SUCCESS
+
+        val api = try {
+            NativeAuthApi(origin)
+        } catch (_: Exception) {
+            return NativeInboxSyncOutcome.FAILURE
+        }
+        val manager = NativeSessionManager(api, KeystoreSessionStore(context.applicationContext))
+
+        val session = try {
+            manager.current()
+        } catch (_: Exception) {
+            return NativeInboxSyncOutcome.FAILURE
+        } ?: return NativeInboxSyncOutcome.SUCCESS
+
+        // A session without the server-issued installation binding is not eligible for background sync.
+        if (session.installationId == null || manager.hasPendingLogout()) {
+            return NativeInboxSyncOutcome.SUCCESS
+        }
+
+        return try {
+            val current = manager.refreshIfNeeded()
+            try {
+                api.inbox(current)
+            } catch (unauthorized: NativeAuthException) {
+                if (!unauthorized.isUnauthorized) throw unauthorized
+                // Retry a 401 exactly once after the manager's serialized refresh-token rotation.
+                api.inbox(manager.refreshIfNeeded(current.accessToken))
+            }
+            // The authenticated page is intentionally consumed in memory only in this stage.
+            NativeInboxSyncOutcome.SUCCESS
+        } catch (error: Exception) {
+            if (NativeInboxSyncPolicy.shouldRetry(error)) NativeInboxSyncOutcome.RETRY
+            else NativeInboxSyncOutcome.FAILURE
+        }
+    }
+}

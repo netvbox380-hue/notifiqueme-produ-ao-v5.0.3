@@ -20,7 +20,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val apiOrigin = providers.gradleProperty("notifiqueMeApiOrigin").orElse("").get()
         require(apiOrigin.isEmpty() || (URI(apiOrigin).let { it.scheme == "https" && it.host != null && it.userInfo == null && it.rawQuery == null && it.rawFragment == null && (it.path.isEmpty() || it.path == "/") })) { "Invalid HTTPS API origin" }
-        buildConfigField("String", "API_ORIGIN", "\"${apiOrigin.trimEnd('/' )}\"")
+        buildConfigField("String", "API_ORIGIN", "\"${apiOrigin.trimEnd('/')}\"")
     }
     buildTypes {
         debug {
@@ -48,6 +48,7 @@ androidComponents {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
+    implementation("androidx.work:work-runtime:2.10.0")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.ui:ui")

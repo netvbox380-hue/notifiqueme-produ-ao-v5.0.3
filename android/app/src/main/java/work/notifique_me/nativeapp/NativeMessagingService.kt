@@ -5,16 +5,15 @@ import com.google.firebase.messaging.RemoteMessage
 import work.notifique_me.nativeapp.auth.KeystoreSessionStore
 import work.notifique_me.nativeapp.auth.NativeFcmTokenBinder
 
-/** Receiver foundation. Intentionally fail closed until authenticated enrollment
- * and local session binding are implemented. Do not log provider credentials.
- */
+/** FCM carries an untrusted wake-up hint only; inbox data is fetched by an authenticated Worker. */
 class NativeMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
-        // FCM is only a wake-up hint. Match it against the encrypted active session.
         val session = runCatching { KeystoreSessionStore(applicationContext).read() }.getOrNull()
             ?.takeUnless { it.logoutPending } ?: return
         if (!NativeInboxHint.admits(message.data, message.notification != null, session.installationId)) return
-        // No notification is posted and no message body is trusted here.
+
+        // No FCM content is persisted or displayed. WorkManager receives no input data.
+        runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
     }
 
     override fun onNewToken(token: String) {
@@ -24,6 +23,7 @@ class NativeMessagingService : FirebaseMessagingService() {
     }
 
     override fun onDeletedMessages() {
-        // A provider hint is not authoritative inbox data.
+        // A provider deletion callback is not an authenticated inbox hint.
+        // The next valid inbox_changed hint or foreground refresh performs reconciliation.
     }
 }
