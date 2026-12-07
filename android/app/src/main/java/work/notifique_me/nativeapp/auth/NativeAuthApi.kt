@@ -76,6 +76,25 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote {
         require(json.getBoolean("success") && !json.getBoolean("transportEnabled"))
     }
 
+    /** Fetches only the authenticated user's inbox; cursor is a server delivery ID. */
+    fun inbox(session: NativeSession, limit: Int = 50, beforeDeliveryId: Long? = null): NativeInboxPage {
+        require(limit in 1..100 && (beforeDeliveryId == null || beforeDeliveryId > 0))
+        val query = buildString {
+            append("?limit=").append(limit)
+            beforeDeliveryId?.let { append("&beforeDeliveryId=").append(it) }
+        }
+        return NativeInboxPage.parse(request("GET", "/api/native/auth/inbox$query", null,
+            session.deviceToken, session.accessToken))
+    }
+
+    /** Mark-read is scoped again by the backend to the bearer user and tenant. */
+    fun markInboxRead(session: NativeSession, deliveryId: Long) {
+        require(deliveryId > 0)
+        val result = request("POST", "/api/native/auth/inbox/read",
+            JSONObject().put("deliveryId", deliveryId), session.deviceToken, session.accessToken)
+        require(result.getBoolean("success"))
+    }
+
     fun revokeInstallation(session: NativeSession) {
         val json = request("POST", "/api/native/auth/installation/revoke", JSONObject(), session.deviceToken, session.accessToken)
         require(json.getBoolean("success"))

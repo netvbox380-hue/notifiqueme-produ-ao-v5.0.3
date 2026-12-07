@@ -1,0 +1,34 @@
+package work.notifique_me.nativeapp.auth
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class NativeInboxPageTest {
+    @Test fun parsesAuthenticatedInboxPage() {
+        val page = NativeInboxPage.parse(JSONObject("""{
+          "data":[{"deliveryId":9,"notificationId":4,"title":"Aviso","content":"Conteúdo",
+          "imageUrl":null,"priority":"high","createdAt":"2026-12-07T12:00:00.000Z",
+          "isRead":false,"readAt":null}],
+          "unreadCount":1,"nextBeforeDeliveryId":9
+        }"""))
+        assertEquals(1, page.items.size)
+        assertEquals(9L, page.items.single().deliveryId)
+        assertEquals("Conteúdo", page.items.single().content)
+        assertFalse(page.items.single().isRead)
+        assertEquals(1, page.unreadCount)
+        assertEquals(9L, page.nextBeforeDeliveryId)
+    }
+
+    @Test fun rejectsInvalidOrOversizedResponse() {
+        assertThrows(IllegalArgumentException::class.java) {
+            NativeInboxPage.parse(JSONObject("""{"data":[],"unreadCount":-1,"nextBeforeDeliveryId":null}"""))
+        }
+        assertThrows(Exception::class.java) {
+            NativeInboxPage.parse(JSONObject("""{"data":[{"deliveryId":0}],"unreadCount":0,"nextBeforeDeliveryId":null}"""))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            NativeInboxPage.parse(JSONObject("""{"data":[{"deliveryId":1,"notificationId":1,"title":"x","content":"x","priority":"critical","createdAt":"2026-12-07T12:00:00Z","isRead":false,"readAt":null}],"unreadCount":0,"nextBeforeDeliveryId":null}"""))
+        }
+    }
+}
