@@ -4,7 +4,7 @@ import type { Request } from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { getDb } from "../db";
-import { users, tenants, authSessions, trustedDevices, adminSecurity, securityEvents, nativeDeviceChallenges } from "../../drizzle/schema";
+import { users, tenants, authSessions, trustedDevices, adminSecurity, securityEvents, nativeDeviceChallenges, notifications, deliveries } from "../../drizzle/schema";
 import { createApp } from "./app";
 import { sdk } from "./sdk";
 import { hashPassword } from "./password";

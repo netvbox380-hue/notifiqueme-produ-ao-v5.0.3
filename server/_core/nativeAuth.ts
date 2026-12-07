@@ -256,7 +256,7 @@ export function registerNativeAuthRoutes(app: Express) {
       if (beforeId !== null) conditions.push(lt(deliveries.id, beforeId));
       const [rows, counts] = await Promise.all([
         db.select({ deliveryId: deliveries.id, notificationId: notifications.id, title: notifications.title, content: notifications.content, imageUrl: notifications.imageUrl, priority: notifications.priority, createdAt: notifications.createdAt, isRead: deliveries.isRead, readAt: deliveries.readAt }).from(deliveries).innerJoin(notifications, eq(deliveries.notificationId, notifications.id)).where(and(...conditions)).orderBy(desc(deliveries.id)).limit(limit),
-        db.select({ count: sql<number> (sql.raw("count(*)::int")) }).from(deliveries).innerJoin(notifications, eq(deliveries.notificationId, notifications.id)).where(and(eq(deliveries.userId, auth.user.id), eq(deliveries.tenantId, Number(auth.user.tenantId)), eq(notifications.tenantId, Number(auth.user.tenantId)), eq(deliveries.isRead, false))),
+        db.select({ count: sql<number>`count(*)::int` }).from(deliveries).innerJoin(notifications, eq(deliveries.notificationId, notifications.id)).where(and(eq(deliveries.userId, auth.user.id), eq(deliveries.tenantId, Number(auth.user.tenantId)), eq(notifications.tenantId, Number(auth.user.tenantId)), eq(deliveries.isRead, false))),
       ]);
       return res.status(200).json({ data: rows, unreadCount: Number(counts[0]?.count ?? 0), nextBeforeDeliveryId: rows.length === limit ? rows[rows.length - 1].deliveryId : null });
     } catch (error) { return authError(res, error); }
