@@ -75,7 +75,16 @@ internal object NativeInboxSyncRunner {
         } catch (_: Exception) {
             return NativeInboxSyncOutcome.FAILURE
         }
-        return run(origin, KeystoreSessionStore(context.applicationContext), api, api)
+        return run(
+            origin,
+            KeystoreSessionStore(context.applicationContext),
+            api,
+            api,
+        ) { page ->
+            // Notification failures are best-effort; they must not turn a successful authenticated
+            // reconciliation into an endless network retry.
+            runCatching { NativeInboxNotificationDispatcher.dispatch(context.applicationContext, page) }
+        }
     }
 
     /** Dependency seam keeps runner behavior testable without Android Keystore or production credentials. */
@@ -84,6 +93,7 @@ internal object NativeInboxSyncRunner {
         store: SessionStore,
         sessionRemote: SessionRemote,
         inboxRemote: NativeInboxRemote,
+        onInboxPage: (NativeInboxPage) -> Unit = {},
     ): NativeInboxSyncOutcome {
         if (origin.isBlank()) return NativeInboxSyncOutcome.SUCCESS
         val manager = NativeSessionManager(sessionRemote, store)
@@ -101,14 +111,14 @@ internal object NativeInboxSyncRunner {
 
         return try {
             val current = manager.refreshIfNeeded()
-            try {
+            val page = try {
                 inboxRemote.inbox(current)
             } catch (unauthorized: NativeAuthException) {
                 if (!unauthorized.isUnauthorized) throw unauthorized
                 // Retry a 401 exactly once after the manager's serialized refresh-token rotation.
                 inboxRemote.inbox(manager.refreshIfNeeded(current.accessToken))
             }
-            // The authenticated page is intentionally consumed in memory only in this stage.
+            onInboxPage(page)
             NativeInboxSyncOutcome.SUCCESS
         } catch (error: Exception) {
             if (NativeInboxSyncPolicy.shouldRetry(error)) NativeInboxSyncOutcome.RETRY

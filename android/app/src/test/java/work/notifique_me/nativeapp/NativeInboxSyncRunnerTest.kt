@@ -69,6 +69,23 @@ class NativeInboxSyncRunnerTest {
         assertEquals(0, remote.refreshCalls)
     }
 
+
+    @Test fun authenticatedInboxPageIsPassedToNotificationConsumerOnce() {
+        val remote = FakeRemote()
+        var consumed = 0
+        val outcome = NativeInboxSyncRunner.run(
+            "https://api.example.test",
+            MemoryStore(session()),
+            remote,
+            remote,
+        ) { page ->
+            consumed++
+            assertEquals(0, page.items.size)
+        }
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, outcome)
+        assertEquals(1, consumed)
+    }
+
     @Test fun expiredSessionRefreshesBeforeInboxRequest() {
         val old = session(expiresAt = 1L)
         val rotated = session("access.new", "B".repeat(42) + "A")

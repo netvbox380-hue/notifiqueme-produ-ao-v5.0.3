@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -34,11 +35,8 @@ internal object NativeNotificationChannels {
         })
     }
 
-    /** The OS owns channel lockscreen preferences. Keep every alert generic even
-     * if a user permits public lockscreen display; details require authenticated UI.
-     * This factory does not post or register for remote notifications.
-     */
-    fun buildMessageAlert(context: Context): Notification {
+    /** Generic text only; sensitive title/content never appears on the lock screen or notification shade. */
+    fun buildMessageAlert(context: Context, deliveryId: Long? = null): Notification {
         ensure(context)
         val redacted = Notification.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_launcher)
@@ -46,14 +44,28 @@ internal object NativeNotificationChannels {
             .setContentText("Abra o aplicativo para consultar seus avisos.")
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .build()
-        return Notification.Builder(context, MESSAGES)
+        val builder = Notification.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("Notifique-me")
             .setContentText("Você tem um novo aviso.")
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(redacted)
             .setAutoCancel(true)
-            .build()
+            .setOnlyAlertOnce(true)
+        if (deliveryId != null) {
+            require(deliveryId > 0)
+            val openApp = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("open_inbox", true)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.setContentIntent(openApp)
+        }
+        return builder.build()
     }
 
     fun channelEnabled(context: Context): Boolean {
