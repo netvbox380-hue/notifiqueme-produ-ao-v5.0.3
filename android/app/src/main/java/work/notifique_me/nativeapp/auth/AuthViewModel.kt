@@ -2,6 +2,8 @@ package work.notifique_me.nativeapp.auth
 
 import android.app.Application
 import android.os.Build
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.android.gms.tasks.Tasks
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +98,12 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
             mgr.bindInstallation(installationId)
-            previous.copy(installationStatus = "Instalação registrada com vínculo local seguro. Entrega remota ainda desabilitada.")
+            // Auto-init stays disabled until the user explicitly enrolls and the
+            // token is bound to this authenticated server-side installation.
+            val token = Tasks.await(FirebaseMessaging.getInstance().token)
+            NativeFcmTokenBinder.bind(getApplication(), token)
+            FirebaseMessaging.getInstance().isAutoInitEnabled = true
+            previous.copy(installationStatus = "Instalação e token FCM registrados. Entrega remota depende da ativação segura no servidor.")
         }
     }
 
@@ -113,13 +120,18 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 remote.revokeInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
             mgr.clearInstallationBinding()
+            FirebaseMessaging.getInstance().isAutoInitEnabled = false
             previous.copy(installationStatus = "Registro revogado e vínculo local removido.")
         }
     }
 
     fun logout() {
         val mgr = manager ?: return
-        perform { mgr.logout(); AuthScreenState.Login() }
+        perform {
+            mgr.logout()
+            FirebaseMessaging.getInstance().isAutoInitEnabled = false
+            AuthScreenState.Login()
+        }
     }
 
     private fun perform(previous: AuthScreenState.Challenge? = null, action: () -> AuthScreenState) {

@@ -69,6 +69,13 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote {
         }
     }
 
+    fun bindFcmToken(session: NativeSession, token: String) {
+        require(token.matches(Regex("[!-~]{1,4096}")))
+        val json = request("POST", "/api/native/auth/installation/fcm-token",
+            JSONObject().put("token", token), session.deviceToken, session.accessToken)
+        require(json.getBoolean("success") && !json.getBoolean("transportEnabled"))
+    }
+
     fun revokeInstallation(session: NativeSession) {
         val json = request("POST", "/api/native/auth/installation/revoke", JSONObject(), session.deviceToken, session.accessToken)
         require(json.getBoolean("success"))
