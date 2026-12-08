@@ -5,12 +5,19 @@ import work.notifique_me.nativeapp.BuildConfig
 
 /** Binds a provider token only to an existing, active, authenticated installation. */
 internal object NativeFcmTokenBinder {
+    fun hasActiveInstallation(context: Context): Boolean = runCatching {
+        KeystoreSessionStore(context.applicationContext).read()?.let {
+            !it.logoutPending && !it.installationRevoked && it.installationId != null
+        } == true
+    }.getOrDefault(false)
+
     fun bind(context: Context, token: String) {
         require(token.matches(Regex("[!-~]{1,4096}")))
         val api = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let(::NativeAuthApi) ?: return
         val manager = NativeSessionManager(api, KeystoreSessionStore(context.applicationContext))
         val session = manager.current() ?: return
-        if (session.installationId == null) return
+        // A callback queued before logout/revocation must never recreate a binding.
+        if (session.installationId == null || session.installationRevoked) return
         try {
             api.bindFcmToken(manager.refreshIfNeeded(), token)
         } catch (error: NativeAuthException) {

@@ -101,13 +101,17 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val mgr = manager ?: return
         perform {
             val session = mgr.refreshIfNeeded()
-            val installationId = try {
-                remote.registerInstallation(session)
-            } catch (error: NativeAuthException) {
-                if (!error.isUnauthorized) throw error
-                remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
+            // Reuse a registration if token binding previously failed; never create orphan
+            // installations on repeated user attempts.
+            if (session.installationId == null) {
+                val installationId = try {
+                    remote.registerInstallation(session)
+                } catch (error: NativeAuthException) {
+                    if (!error.isUnauthorized) throw error
+                    remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
+                }
+                mgr.bindInstallation(installationId)
             }
-            mgr.bindInstallation(installationId)
             // Auto-init stays disabled until the user explicitly enrolls and the
             // token is bound to this authenticated server-side installation.
             val token = Tasks.await(FirebaseMessaging.getInstance().token)
