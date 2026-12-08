@@ -13,6 +13,7 @@ internal class NativeSession(
     val accessExpiresAtMs: Long,
     val logoutPending: Boolean = false,
     val installationId: String? = null,
+    val installationRevoked: Boolean = false,
 ) {
     init {
         require(accessToken.length in 1..8192 && accessToken.matches(Regex("[A-Za-z0-9._~-]+")))
@@ -34,7 +35,7 @@ internal object SessionCodec {
     fun encode(session: NativeSession): ByteArray {
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use {
-            it.writeByte(3)
+            it.writeByte(4)
             it.writeUTF(session.accessToken)
             it.writeUTF(session.refreshToken)
             it.writeBoolean(session.deviceToken != null)
@@ -43,6 +44,7 @@ internal object SessionCodec {
             it.writeBoolean(session.logoutPending)
             it.writeBoolean(session.installationId != null)
             session.installationId?.let(it::writeUTF)
+            it.writeBoolean(session.installationRevoked)
         }
         return buffer.toByteArray()
     }
@@ -51,14 +53,15 @@ internal object SessionCodec {
         require(bytes.size in 1..32768)
         return DataInputStream(ByteArrayInputStream(bytes)).use {
             val version = it.readUnsignedByte()
-            require(version in 1..3)
+            require(version in 1..4)
             val access = it.readUTF()
             val refresh = it.readUTF()
             val device = if (it.readBoolean()) it.readUTF() else null
             val expires = it.readLong()
             val pending = version >= 2 && it.readBoolean()
             val installation = if (version >= 3 && it.readBoolean()) it.readUTF() else null
-            val result = NativeSession(access, refresh, device, expires, pending, installation)
+            val installationRevoked = version >= 4 && it.readBoolean()
+            val result = NativeSession(access, refresh, device, expires, pending, installation, installationRevoked)
             require(it.read() == -1)
             result
         }

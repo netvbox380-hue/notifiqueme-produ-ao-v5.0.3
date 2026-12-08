@@ -22,6 +22,30 @@ class SessionCipherTest {
         assertFalse(decoded.toString().contains(session.refreshToken))
     }
 
+    @Test fun codecV4PersistsRevocationAndReadsLegacyV3WithoutIt() {
+        val revoked = NativeSession(session.accessToken, session.refreshToken, session.deviceToken,
+            session.accessExpiresAtMs, installationId = null, installationRevoked = true)
+        val decoded = SessionCodec.decode(SessionCodec.encode(revoked))
+        assertTrue(decoded.installationRevoked)
+        assertNull(decoded.installationId)
+
+        val legacy = java.io.ByteArrayOutputStream().also { bytes ->
+            java.io.DataOutputStream(bytes).use { out ->
+                out.writeByte(3)
+                out.writeUTF(session.accessToken)
+                out.writeUTF(session.refreshToken)
+                out.writeBoolean(session.deviceToken != null)
+                session.deviceToken?.let(out::writeUTF)
+                out.writeLong(session.accessExpiresAtMs)
+                out.writeBoolean(false)
+                out.writeBoolean(false)
+            }
+        }.toByteArray()
+        val migrated = SessionCodec.decode(legacy)
+        assertFalse(migrated.installationRevoked)
+        assertEquals(session.refreshToken, migrated.refreshToken)
+    }
+
     @Test fun tamperingAndWrongKeyRejected() {
         val cipher = SessionCipher(key())
         val sealed = cipher.encrypt(SessionCodec.encode(session))
