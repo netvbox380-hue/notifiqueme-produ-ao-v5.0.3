@@ -21,6 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -189,13 +192,17 @@ private fun LoginForm(error: String?, onLogin: (String, String) -> Unit) {
 @Composable
 private fun ChallengeForm(state: AuthScreenState.Challenge, authorize: (String) -> Unit, cancel: () -> Unit) {
     var key by remember { mutableStateOf("") }
+    val keyboardController = LocalSoftwareKeyboardController.current
     Text("Autorizar aparelho", style = MaterialTheme.typography.titleLarge)
     if (state.challenge.setupRequired) {
         Text("Guarde sua chave em local seguro. Ela não será exibida novamente pelo servidor.")
         Text(state.challenge.initialAuthorizationKey ?: "Chave indisponível")
     } else Text("Informe sua chave administrativa para continuar.")
     OutlinedTextField(key, { key = it.take(64) }, label = { Text("Chave de autorização") },
-        singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().testTag("device-key"))
+        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }),
+        modifier = Modifier.fillMaxWidth().testTag("device-key"))
     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(onClick = { val secret = key; key = ""; authorize(secret) }, enabled = key.length >= 8,
         modifier = Modifier.fillMaxWidth()) { Text("Autorizar") }

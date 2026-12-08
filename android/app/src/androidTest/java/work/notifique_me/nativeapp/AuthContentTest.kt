@@ -47,6 +47,8 @@ class AuthContentTest {
         compose.onNodeWithText("ABCD-EFGH-IJKL-MNOP").assertExists()
         compose.onNodeWithText("Autorizar").assertIsNotEnabled()
         compose.onNodeWithTag("device-key").performScrollTo().performTextInput("ABCD-EFGH-IJKL-MNOP")
+        // The Done action dismisses the IME so the primary action is not obscured.
+        compose.onNodeWithTag("device-key").performImeAction()
         // Text input and IME layout may settle on different frames. Check the
         // enabled state after input and again after scrolling before dispatch.
         compose.waitForIdle()
