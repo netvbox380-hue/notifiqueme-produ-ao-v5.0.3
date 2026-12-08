@@ -20,7 +20,7 @@ internal sealed interface AuthScreenState {
     data class Login(val error: String? = null) : AuthScreenState
     class Challenge(val challenge: NativeLoginResult.DeviceAuthorizationRequired, val error: String? = null) : AuthScreenState
     data class SignedIn(val name: String, val role: String, val installationStatus: String? = null,
-        val installationRevoked: Boolean = false) : AuthScreenState
+        val installationRevoked: Boolean = false, val installationRegistered: Boolean = false) : AuthScreenState
     data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
 }
 
@@ -55,7 +55,8 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val role = user.getString("role")
         require(role in setOf("user", "admin", "owner", "reseller"))
         return AuthScreenState.SignedIn(user.optString("name").takeUnless { it.isBlank() || it == "null" }
-            ?: user.getString("openId"), role, installationRevoked = session.installationRevoked)
+            ?: user.getString("openId"), role, installationRevoked = session.installationRevoked,
+            installationRegistered = session.installationId != null && !session.installationRevoked)
     }
 
     fun login(loginId: String, password: String) {
@@ -117,12 +118,13 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             val token = Tasks.await(FirebaseMessaging.getInstance().token)
             NativeFcmTokenBinder.bind(getApplication(), token)
             FirebaseMessaging.getInstance().isAutoInitEnabled = true
-            previous.copy(installationStatus = "Instalação e token FCM registrados. Entrega remota depende da ativação segura no servidor.")
+            previous.copy(installationStatus = "Aparelho registrado. A entrega remota continua desativada nesta versão.", installationRegistered = true)
         }
     }
 
     fun revokeInstallation() {
         val previous = mutableState.value as? AuthScreenState.SignedIn ?: return
+        if (!previous.installationRegistered) return
         val remote = api ?: return
         val mgr = manager ?: return
         perform {
@@ -137,7 +139,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = false
             }
-            previous.copy(installationStatus = "Registro revogado. Para registrar novamente, saia da conta e entre outra vez.", installationRevoked = true)
+            previous.copy(installationStatus = "Registro revogado. Para registrar novamente, saia da conta e entre outra vez.", installationRevoked = true, installationRegistered = false)
         }
     }
 

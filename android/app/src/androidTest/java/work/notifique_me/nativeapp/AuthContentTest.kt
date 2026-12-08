@@ -80,6 +80,30 @@ class AuthContentTest {
         compose.onNodeWithText("Entrar").assertDoesNotExist()
     }
 
+    @Test fun passesPersistentInstallationRegistrationStateToNotificationSettings() {
+        var received: Pair<Boolean, Boolean>? = null
+        compose.setContent {
+            AuthContent(
+                AuthScreenState.SignedIn("CI", "user", installationRevoked = false, installationRegistered = true),
+                { _, _ -> }, {}, {}, {}, {},
+                notificationSettings = { canRegister, isRegistered -> received = canRegister to isRegistered },
+            )
+        }
+        compose.runOnIdle { assertEquals(true to true, received) }
+    }
+
+    @Test fun revokedInstallationIsNotReportedAsRegistered() {
+        var received: Pair<Boolean, Boolean>? = null
+        compose.setContent {
+            AuthContent(
+                AuthScreenState.SignedIn("CI", "user", installationRevoked = true, installationRegistered = false),
+                { _, _ -> }, {}, {}, {}, {},
+                notificationSettings = { canRegister, isRegistered -> received = canRegister to isRegistered },
+            )
+        }
+        compose.runOnIdle { assertEquals(false to false, received) }
+    }
+
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {
         compose.setContent {
             AuthContent(AuthScreenState.SignedIn("CI", "user",

@@ -77,7 +77,7 @@ internal object NativeNotificationChannels {
 }
 
 @Composable
-internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> Unit, canRegister: Boolean = true) {
+internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> Unit, canRegister: Boolean = true, isRegistered: Boolean = false) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity ?: return
     val owner = LocalLifecycleOwner.current
@@ -110,16 +110,28 @@ internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> 
 
     Text("Notificações", style = MaterialTheme.typography.titleMedium)
     Text(when {
-        !messagingAvailable -> "Serviço de notificações remotas não configurado nesta versão."
         status == NotificationPermissionState.REQUEST_REQUIRED -> "Permissão ainda não concedida."
+        status == NotificationPermissionState.BLOCKED && isRegistered ->
+            "Notificações bloqueadas pelo Android. O registro deste aparelho continua ativo."
         status == NotificationPermissionState.BLOCKED -> "Notificações bloqueadas pelo Android."
+        !channelEnabled && isRegistered ->
+            "Canal de notificações desativado. O registro deste aparelho continua ativo."
         !channelEnabled -> "Canal de mensagens desativado."
-        else -> "Permissão local concedida."
+        isRegistered -> "Permissão local concedida. Este aparelho está registrado; a entrega remota continua desativada nesta versão."
+        else -> "Permissão local concedida. Este aparelho ainda não foi registrado."
     })
-    Text(if (canRegister) "A entrega remota ainda não está habilitada nesta versão de desenvolvimento."
-        else "Este registro foi revogado. Saia da conta e entre novamente antes de registrar o aparelho.")
-    Button(onClick = onRegister, enabled = canRegister && messagingAvailable && status == NotificationPermissionState.GRANTED && channelEnabled) { Text("Registrar instalação") }
-    Button(onClick = onRevoke) { Text("Revogar registro") }
+    if (!messagingAvailable) {
+        Text("Serviço de notificações remotas não configurado nesta versão.")
+    }
+    if (!canRegister) {
+        Text("Este registro foi revogado. Saia da conta e entre novamente antes de registrar o aparelho.")
+    }
+    Button(onClick = onRegister, enabled = canRegister && messagingAvailable && status == NotificationPermissionState.GRANTED && channelEnabled) {
+        Text(if (isRegistered) "Atualizar registro" else "Registrar instalação")
+    }
+    if (isRegistered) {
+        Button(onClick = onRevoke) { Text("Revogar registro") }
+    }
     if (status == NotificationPermissionState.REQUEST_REQUIRED && Build.VERSION.SDK_INT >= 33) {
         Button(onClick = {
             preferences.edit().putBoolean("requested", true).apply()
