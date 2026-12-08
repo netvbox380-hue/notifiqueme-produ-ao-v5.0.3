@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -12,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -57,7 +61,16 @@ internal fun NativeInboxContent(
                 if (state.items.isEmpty()) {
                     Text("Você ainda não tem avisos.")
                 } else {
-                    state.items.forEach { item -> InboxItemCard(item, onMarkRead) }
+                    // Keep the inbox bounded inside the screen's outer scroll container while
+                    // composing only visible rows, even after the user loads many pages.
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).testTag("inbox-list"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(state.items, key = { it.deliveryId }) { item ->
+                            InboxItemCard(item, onMarkRead)
+                        }
+                    }
                 }
                 if (state.isRefreshing) Text("Atualizando…")
                 if (state.nextBeforeDeliveryId != null) {
@@ -72,6 +85,7 @@ internal fun NativeInboxContent(
 
 @Composable
 private fun InboxItemCard(item: NativeInboxItem, onMarkRead: (Long) -> Unit) {
+    val formattedDate = remember(item.createdAt.time) { formatInboxDate(item.createdAt.time) }
     Card(modifier = Modifier.fillMaxWidth().testTag("inbox-item-${item.deliveryId}")) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -79,7 +93,7 @@ private fun InboxItemCard(item: NativeInboxItem, onMarkRead: (Long) -> Unit) {
                 Text(if (item.isRead) "Lido" else "Novo", style = MaterialTheme.typography.labelMedium)
             }
             Text(item.content, style = MaterialTheme.typography.bodyMedium)
-            Text(formatInboxDate(item.createdAt.time), style = MaterialTheme.typography.labelSmall)
+            Text(formattedDate, style = MaterialTheme.typography.labelSmall)
             if (!item.isRead) {
                 OutlinedButton(onClick = { onMarkRead(item.deliveryId) }, modifier = Modifier.testTag("mark-read-${item.deliveryId}")) {
                     Text("Marcar como lido")

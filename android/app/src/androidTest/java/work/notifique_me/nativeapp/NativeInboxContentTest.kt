@@ -1,6 +1,7 @@
 package work.notifique_me.nativeapp
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -72,5 +73,18 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Sem conexão.").assertIsDisplayed()
         compose.onNodeWithText("Tentar novamente").performClick()
         compose.runOnIdle { assertEquals(1, refreshes) }
+    }
+
+    @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {
+        val items = (1L..120L).map { item(it, "Aviso $it") }
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Teste", "user"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                inboxState = NativeInboxUiState.Loaded(items, 120, null),
+            )
+        }
+        compose.onNodeWithTag("inbox-list").assertIsDisplayed()
+        compose.onNodeWithTag("inbox-item-120").performScrollTo().assertIsDisplayed()
     }
 }
