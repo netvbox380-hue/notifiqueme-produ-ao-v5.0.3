@@ -1,0 +1,78 @@
+package work.notifique_me.nativeapp
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import work.notifique_me.nativeapp.auth.AuthScreenState
+import work.notifique_me.nativeapp.auth.NativeInboxItem
+import work.notifique_me.nativeapp.auth.NativeInboxUiState
+import java.util.Date
+
+class NativeInboxContentTest {
+    @get:Rule val compose = createComposeRule()
+
+    private fun item(id: Long, title: String, read: Boolean = false) = NativeInboxItem(
+        deliveryId = id,
+        notificationId = id + 100,
+        title = title,
+        content = "Conteúdo privado de teste",
+        imageUrl = null,
+        priority = "normal",
+        createdAt = Date(1_797_000_000_000),
+        isRead = read,
+        readAt = null,
+    )
+
+    @Test fun showsAuthenticatedInboxAndUnreadAction() {
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Teste", "user"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                inboxState = NativeInboxUiState.Loaded(listOf(item(41, "Aviso de teste")), 1, null),
+            )
+        }
+        compose.onNodeWithText("Seus avisos").assertIsDisplayed()
+        compose.onNodeWithText("1 não lido(s)").assertIsDisplayed()
+        compose.onNodeWithText("Aviso de teste").assertIsDisplayed()
+        compose.onNodeWithText("Conteúdo privado de teste").assertIsDisplayed()
+        compose.onNodeWithText("Marcar como lido").assertIsDisplayed()
+    }
+
+    @Test fun markReadAndPaginationCallbacksAreDispatched() {
+        var marked = 0L
+        var loadedMore = false
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(listOf(item(41, "Aviso 1"), item(40, "Aviso 2", read = true)), 1, 39),
+                onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
+            )
+        }
+        compose.onNodeWithTag("mark-read-41").performScrollTo().performClick()
+        compose.onNodeWithText("Carregar mais avisos").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(41L, marked)
+            assertEquals(true, loadedMore)
+        }
+        compose.onNodeWithTag("mark-read-40").assertDoesNotExist()
+    }
+
+    @Test fun handlesEmptyAndFailedStatesWithRetry() {
+        var refreshes = 0
+        val state = mutableStateOf<NativeInboxUiState>(NativeInboxUiState.Loaded(emptyList(), 0, null))
+        compose.setContent { NativeInboxContent(state.value, { refreshes++ }, {}, {}) }
+        compose.onNodeWithText("Você ainda não tem avisos.").assertIsDisplayed()
+        compose.runOnIdle { state.value = NativeInboxUiState.Failed("Sem conexão.") }
+        compose.onNodeWithText("Sem conexão.").assertIsDisplayed()
+        compose.onNodeWithText("Tentar novamente").performClick()
+        compose.runOnIdle { assertEquals(1, refreshes) }
+    }
+}

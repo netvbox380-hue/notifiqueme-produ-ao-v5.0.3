@@ -1,0 +1,157 @@
+package work.notifique_me.nativeapp.auth
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import work.notifique_me.nativeapp.BuildConfig
+import java.io.IOException
+
+internal sealed interface NativeInboxUiState {
+    data object Hidden : NativeInboxUiState
+    data object Loading : NativeInboxUiState
+    data class Failed(val message: String) : NativeInboxUiState
+    data class Loaded(
+        val items: List<NativeInboxItem>,
+        val unreadCount: Int,
+        val nextBeforeDeliveryId: Long?,
+        val isRefreshing: Boolean = false,
+        val isLoadingMore: Boolean = false,
+        val error: String? = null,
+    ) : NativeInboxUiState
+}
+
+/** Foreground inbox access uses the same encrypted session vault as authentication and FCM sync. */
+internal class NativeInboxViewModel(application: Application) : AndroidViewModel(application) {
+    private val api = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let(::NativeAuthApi)
+    private val store = KeystoreSessionStore(application)
+    private val manager = api?.let { NativeSessionManager(it, store) }
+    private val mutableState = MutableStateFlow<NativeInboxUiState>(NativeInboxUiState.Hidden)
+    val state = mutableState.asStateFlow()
+    private var busy = false
+
+    fun clear() {
+        mutableState.value = NativeInboxUiState.Hidden
+    }
+
+    fun refresh() {
+        if (api == null || manager == null) {
+            mutableState.value = NativeInboxUiState.Failed("Servidor não configurado nesta versão.")
+            return
+        }
+        if (busy) return
+        busy = true
+        val previous = mutableState.value as? NativeInboxUiState.Loaded
+        mutableState.value = previous?.copy(isRefreshing = true, error = null) ?: NativeInboxUiState.Loading
+        viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    val session = manager.refreshIfNeeded()
+                    fetchPage(session, null)
+                }
+                mutableState.value = NativeInboxUiState.Loaded(
+                    items = page.items,
+                    unreadCount = page.unreadCount,
+                    nextBeforeDeliveryId = page.nextBeforeDeliveryId,
+                )
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val message = friendlyMessage(error)
+                mutableState.value = previous?.copy(isRefreshing = false, error = message)
+                    ?: NativeInboxUiState.Failed(message)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun loadMore() {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        val cursor = current.nextBeforeDeliveryId ?: return
+        if (busy || current.isLoadingMore) return
+        busy = true
+        mutableState.value = current.copy(isLoadingMore = true, error = null)
+        viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    val session = manager?.refreshIfNeeded() ?: throw NativeAuthException(401, "Sessão ausente")
+                    fetchPage(session, cursor)
+                }
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: current
+                val known = latest.items.mapTo(mutableSetOf()) { it.deliveryId }
+                mutableState.value = latest.copy(
+                    items = latest.items + page.items.filterNot { it.deliveryId in known },
+                    unreadCount = page.unreadCount,
+                    nextBeforeDeliveryId = page.nextBeforeDeliveryId,
+                    isLoadingMore = false,
+                    error = null,
+                )
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: current
+                mutableState.value = latest.copy(isLoadingMore = false, error = friendlyMessage(error))
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun markRead(deliveryId: Long) {
+        if (deliveryId <= 0 || busy || api == null || manager == null) return
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        if (current.items.none { it.deliveryId == deliveryId && !it.isRead }) return
+        busy = true
+        mutableState.value = current.copy(error = null)
+        viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    val session = manager.refreshIfNeeded()
+                    try {
+                        api.markInboxRead(session, deliveryId)
+                    } catch (unauthorized: NativeAuthException) {
+                        if (!unauthorized.isUnauthorized) throw unauthorized
+                        api.markInboxRead(manager.refreshIfNeeded(session.accessToken), deliveryId)
+                    }
+                    fetchPageAfterRead()
+                }
+                mutableState.value = NativeInboxUiState.Loaded(page.items, page.unreadCount, page.nextBeforeDeliveryId)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                mutableState.value = current.copy(error = friendlyMessage(error))
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun fetchPage(session: NativeSession, before: Long?): NativeInboxPage {
+        return try {
+            api!!.inbox(session, limit = 50, beforeDeliveryId = before)
+        } catch (unauthorized: NativeAuthException) {
+            if (!unauthorized.isUnauthorized) throw unauthorized
+            val rotated = manager!!.refreshIfNeeded(session.accessToken)
+            api!!.inbox(rotated, limit = 50, beforeDeliveryId = before)
+        }
+    }
+
+    private fun fetchPageAfterRead(): NativeInboxPage {
+        val session = manager!!.refreshIfNeeded()
+        return fetchPage(session, null)
+    }
+
+    private fun friendlyMessage(error: Exception): String = when (error) {
+        is NativeAuthException -> when (error.httpStatus) {
+            401 -> "Sua sessão não está mais válida. Entre novamente."
+            403 -> "A caixa de avisos não está disponível para esta conta."
+            429 -> "Muitas consultas. Aguarde um pouco e tente novamente."
+            in 500..599 -> "Serviço temporariamente indisponível. Tente novamente."
+            else -> "Não foi possível consultar seus avisos."
+        }
+        is IOException -> "Sem conexão. Verifique a internet e tente novamente."
+        else -> "Não foi possível atualizar seus avisos com segurança."
+    }
+}

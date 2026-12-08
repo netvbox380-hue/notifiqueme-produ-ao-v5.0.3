@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.AuthViewModel
+import work.notifique_me.nativeapp.auth.NativeInboxViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -42,14 +43,28 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
+private fun NotifiqueMeApp(
+    model: AuthViewModel = viewModel(),
+    inboxModel: NativeInboxViewModel = viewModel(),
+) {
     val state by model.state.collectAsStateWithLifecycle()
+    val inboxState by inboxModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
-    DisposableEffect(lifecycleOwner, model, context) {
+
+    LaunchedEffect(state) {
+        val signedIn = state as? AuthScreenState.SignedIn
+        if (signedIn?.role == "user") inboxModel.refresh() else inboxModel.clear()
+    }
+
+    DisposableEffect(lifecycleOwner, model, inboxModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START &&
-                (model.state.value is AuthScreenState.SignedIn || model.state.value is AuthScreenState.Blocked)) model.restore()
+            if (event == Lifecycle.Event.ON_START) {
+                if (model.state.value is AuthScreenState.SignedIn || model.state.value is AuthScreenState.Blocked) {
+                    model.restore()
+                }
+                if ((model.state.value as? AuthScreenState.SignedIn)?.role == "user") inboxModel.refresh()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
 
@@ -59,9 +74,7 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
         val active = AtomicBoolean(true)
         val main = Handler(Looper.getMainLooper())
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                validated.set(false)
-            }
+            override fun onAvailable(network: Network) { validated.set(false) }
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -70,13 +83,9 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
                         if (active.get() && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                             model.state.value is AuthScreenState.Blocked) model.restore()
                     }
-                } else if (!hasInternet) {
-                    validated.set(false)
-                }
+                } else if (!hasInternet) validated.set(false)
             }
-            override fun onLost(network: Network) {
-                validated.set(false)
-            }
+            override fun onLost(network: Network) { validated.set(false) }
         }
         connectivity.registerDefaultNetworkCallback(callback)
         onDispose {
@@ -85,8 +94,19 @@ private fun NotifiqueMeApp(model: AuthViewModel = viewModel()) {
             runCatching { connectivity.unregisterNetworkCallback(callback) }
         }
     }
-    AuthContent(state, model::login, model::authorize, model::cancelChallenge, model::restore, model::logout,
-        notificationSettings = { NativeNotificationSettings(model::registerInstallation, model::revokeInstallation) })
+    AuthContent(
+        state = state,
+        onLogin = model::login,
+        onAuthorize = model::authorize,
+        onCancel = model::cancelChallenge,
+        onRetry = model::restore,
+        onLogout = { inboxModel.clear(); model.logout() },
+        notificationSettings = { NativeNotificationSettings(model::registerInstallation, model::revokeInstallation) },
+        inboxState = inboxState,
+        onInboxRefresh = inboxModel::refresh,
+        onInboxMarkRead = inboxModel::markRead,
+        onInboxLoadMore = inboxModel::loadMore,
+    )
 }
 
 /** Stateless screen boundary: tests exercise the same rendering and actions as production. */
@@ -99,6 +119,10 @@ internal fun AuthContent(
     onRetry: () -> Unit,
     onLogout: () -> Unit,
     notificationSettings: @Composable () -> Unit = {},
+    inboxState: NativeInboxUiState = NativeInboxUiState.Hidden,
+    onInboxRefresh: () -> Unit = {},
+    onInboxMarkRead: (Long) -> Unit = {},
+    onInboxLoadMore: () -> Unit = {},
 ) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
@@ -123,7 +147,11 @@ internal fun AuthContent(
                             "admin" -> "Área administrativa"
                             else -> "Área do usuário"
                         })
-                        Text("Sessão autenticada. As funcionalidades deste painel serão integradas nas próximas etapas.")
+                        if (screen.role == "user") {
+                            NativeInboxContent(inboxState, onInboxRefresh, onInboxMarkRead, onInboxLoadMore)
+                        } else {
+                            Text("A caixa de avisos pessoais está disponível para contas de usuário.")
+                        }
                         notificationSettings()
                         screen.installationStatus?.let { Text(it) }
                         OutlinedButton(onClick = onLogout) { Text("Sair") }
