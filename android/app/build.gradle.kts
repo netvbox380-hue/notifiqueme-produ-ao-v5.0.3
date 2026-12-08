@@ -6,6 +6,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val firebaseConfigPresent = file("google-services.json").isFile
+
+// Firebase is deliberately optional: CI/debug without the ignored client config
+// remains installable, while configured local/CI builds generate Firebase resources.
+if (firebaseConfigPresent) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "work.notifique_me.nativeapp"
     compileSdk = 36
@@ -18,7 +26,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val apiOrigin = providers.gradleProperty("notifiqueMeApiOrigin").orElse("").get()
         require(apiOrigin.isEmpty() || (URI(apiOrigin).let { it.scheme == "https" && it.host != null && it.userInfo == null && it.rawQuery == null && it.rawFragment == null && (it.path.isEmpty() || it.path == "/") })) { "Invalid HTTPS API origin" }
-        buildConfigField("String", "API_ORIGIN", "\""+apiOrigin.trimEnd('/')+"\"")
+        buildConfigField("String", "API_ORIGIN", "\"" + apiOrigin.trimEnd('/') + "\"")
+        buildConfigField("boolean", "FIREBASE_CONFIGURED", firebaseConfigPresent.toString())
     }
     buildTypes {
         debug {

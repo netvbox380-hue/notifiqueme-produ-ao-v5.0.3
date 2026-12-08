@@ -29,6 +29,30 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Configure Firebase client (optional)
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_GOOGLE_SERVICES_JSON_BASE64:-}" ]]; then
+            echo "Firebase client config absent; validating the unconfigured debug build."
+            exit 0
+          fi
+          printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          config = json.loads(Path("app/google-services.json").read_text())
+          packages = {
+              client["client_info"]["android_client_info"]["package_name"]
+              for client in config.get("client", [])
+              if client.get("client_info", {}).get("android_client_info", {}).get("package_name")
+          }
+          required = {"work.notifique_me.twa.native.debug", "work.notifique_me.twa"}
+          missing = required - packages
+          if missing:
+              raise SystemExit("Firebase config missing Android package registrations: " + ", ".join(sorted(missing)))
+          PY
       - name: Install Android SDK packages
         shell: bash
         run: |
