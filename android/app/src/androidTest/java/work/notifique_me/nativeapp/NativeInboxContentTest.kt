@@ -54,8 +54,8 @@ class NativeInboxContentTest {
                 onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
             )
         }
-        compose.onNodeWithTag("mark-read-41").performScrollTo().performClick()
-        compose.onNodeWithText("Carregar mais avisos").performScrollTo().performClick()
+        compose.onNodeWithTag("mark-read-41").performClick()
+        compose.onNodeWithText("Carregar mais avisos").performClick()
         compose.runOnIdle {
             assertEquals(41L, marked)
             assertEquals(true, loadedMore)
