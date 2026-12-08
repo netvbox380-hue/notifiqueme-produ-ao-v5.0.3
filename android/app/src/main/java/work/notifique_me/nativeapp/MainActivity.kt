@@ -57,9 +57,11 @@ private fun NotifiqueMeApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
-    LaunchedEffect(state) {
-        val signedIn = state as? AuthScreenState.SignedIn
-        if (signedIn?.role == "user") inboxModel.refresh() else inboxModel.clear()
+    // Inbox refresh depends on account identity/role, not transient installation-status
+    // messages. This prevents unrelated auth UI updates from issuing duplicate API requests.
+    val inboxIdentity = (state as? AuthScreenState.SignedIn)?.copy(installationStatus = null)
+    LaunchedEffect(inboxIdentity) {
+        if (inboxIdentity?.role == "user") inboxModel.refresh() else inboxModel.clear()
     }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
