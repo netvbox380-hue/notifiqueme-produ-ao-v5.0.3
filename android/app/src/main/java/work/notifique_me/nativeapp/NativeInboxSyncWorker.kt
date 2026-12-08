@@ -112,23 +112,28 @@ internal object NativeInboxSyncRunner {
         }
 
         return try {
-            val current = manager.refreshIfNeeded()
-            var inboxSession = current
-            var currentPage = try {
-                inboxRemote.inbox(inboxSession, limit = 50, beforeDeliveryId = null)
-            } catch (unauthorized: NativeAuthException) {
-                if (!unauthorized.isUnauthorized) throw unauthorized
-                // Retry a 401 exactly once after the manager's serialized refresh-token rotation.
-                inboxSession = manager.refreshIfNeeded(current.accessToken)
-                inboxRemote.inbox(inboxSession, limit = 50, beforeDeliveryId = null)
+            var inboxSession = manager.refreshIfNeeded()
+
+            // Access tokens can expire or be revoked while a multi-page reconciliation is running.
+            // Recover one 401 per page through the manager's serialized single-use refresh rotation.
+            fun fetchPage(beforeDeliveryId: Long?): NativeInboxPage {
+                return try {
+                    inboxRemote.inbox(inboxSession, limit = 50, beforeDeliveryId = beforeDeliveryId)
+                } catch (unauthorized: NativeAuthException) {
+                    if (!unauthorized.isUnauthorized) throw unauthorized
+                    inboxSession = manager.refreshIfNeeded(inboxSession.accessToken)
+                    inboxRemote.inbox(inboxSession, limit = 50, beforeDeliveryId = beforeDeliveryId)
+                }
             }
+
+            var currentPage = fetchPage(null)
             var pagesProcessed = 0
             while (true) {
                 onInboxPage(currentPage)
                 pagesProcessed++
                 val cursor = currentPage.nextBeforeDeliveryId
                 if (cursor == null || pagesProcessed >= MAX_NOTIFICATION_PAGES) break
-                currentPage = inboxRemote.inbox(inboxSession, limit = 50, beforeDeliveryId = cursor)
+                currentPage = fetchPage(cursor)
             }
             NativeInboxSyncOutcome.SUCCESS
         } catch (error: Exception) {

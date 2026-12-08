@@ -28,6 +28,7 @@ class NativeInboxSyncRunnerTest {
         var refreshCalls = 0
         var inboxCalls = 0
         var inboxFailure: Exception? = null
+        val inboxFailuresByCursor = mutableMapOf<Long?, Exception>()
         val inboxSessions = mutableListOf<NativeSession>()
         val cursors = mutableListOf<Long?>()
         var pages = ArrayDeque<NativeInboxPage>()
@@ -42,6 +43,7 @@ class NativeInboxSyncRunnerTest {
             inboxCalls++
             inboxSessions += session
             cursors += beforeDeliveryId
+            inboxFailuresByCursor.remove(beforeDeliveryId)?.let { throw it }
             inboxFailure?.let { failure -> inboxFailure = null; throw failure }
             return if (pages.isNotEmpty()) pages.removeFirst() else NativeInboxPage(emptyList(), 0, null)
         }
@@ -72,7 +74,6 @@ class NativeInboxSyncRunnerTest {
         assertEquals(current.accessToken, remote.inboxSessions.single().accessToken)
         assertEquals(0, remote.refreshCalls)
     }
-
 
     @Test fun backgroundSyncPaginatesAuthenticatedPagesInCursorOrder() {
         val remote = FakeRemote().apply {
@@ -130,6 +131,25 @@ class NativeInboxSyncRunnerTest {
         assertEquals(1, remote.refreshCalls)
         assertEquals(2, remote.inboxCalls)
         assertEquals(listOf("access.old", "access.new"), remote.inboxSessions.map { it.accessToken })
+        assertEquals("B".repeat(42) + "A", store.value!!.refreshToken)
+    }
+
+    @Test fun laterPageUnauthorizedRotatesSessionAndRetriesSameCursorOnce() {
+        val old = session()
+        val rotated = session("access.new", "B".repeat(42) + "A")
+        val remote = FakeRemote(refreshed = rotated).apply {
+            pages = ArrayDeque(listOf(
+                NativeInboxPage(emptyList(), 0, 100L),
+                NativeInboxPage(emptyList(), 0, null),
+            ))
+            inboxFailuresByCursor[100L] = NativeAuthException(401, "unauthorized")
+        }
+        val store = MemoryStore(old)
+
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, run(store, remote))
+        assertEquals(1, remote.refreshCalls)
+        assertEquals(listOf(null, 100L, 100L), remote.cursors)
+        assertEquals(listOf("access.old", "access.old", "access.new"), remote.inboxSessions.map { it.accessToken })
         assertEquals("B".repeat(42) + "A", store.value!!.refreshToken)
     }
 
