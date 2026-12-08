@@ -37,8 +37,16 @@ internal class NativeSessionManager(
         // Persist the old credential for revocation BEFORE any network I/O.
         val pending = pendingRevocation(current)
         store.write(pending)
-        val rotated = try { api.refresh(current) }
-        catch (error: NativeAuthException) {
+        val rotated = try {
+            val response = api.refresh(current)
+            // Installation metadata is local, encrypted session state; never let a remote
+            // refresh response reset the revocation marker or installation binding.
+            if (response.installationId == current.installationId &&
+                response.installationRevoked == current.installationRevoked) response
+            else NativeSession(response.accessToken, response.refreshToken, response.deviceToken,
+                response.accessExpiresAtMs, response.logoutPending, current.installationId,
+                current.installationRevoked)
+        } catch (error: NativeAuthException) {
             when {
                 error.isUnauthorized -> store.clear()
                 // These responses are emitted before rotation, per server contract.
