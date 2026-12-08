@@ -105,7 +105,7 @@ private fun NotifiqueMeApp(
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
         onLogout = { inboxModel.clear(); model.logout() },
-        notificationSettings = { NativeNotificationSettings(model::registerInstallation, model::revokeInstallation) },
+        notificationSettings = { canRegister -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister) },
         inboxState = inboxState,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
@@ -122,7 +122,7 @@ internal fun AuthContent(
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onLogout: () -> Unit,
-    notificationSettings: @Composable () -> Unit = {},
+    notificationSettings: @Composable (Boolean) -> Unit = {},
     inboxState: NativeInboxUiState = NativeInboxUiState.Hidden,
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
@@ -156,7 +156,7 @@ internal fun AuthContent(
                         } else {
                             Text("A caixa de avisos pessoais está disponível para contas de usuário.")
                         }
-                        notificationSettings()
+                        notificationSettings(!screen.installationRevoked)
                         screen.installationStatus?.let { Text(it) }
                         OutlinedButton(onClick = onLogout) { Text("Sair") }
                     }

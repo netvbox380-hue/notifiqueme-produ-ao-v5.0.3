@@ -29,17 +29,21 @@ class NativeInboxSyncRunnerTest {
         var inboxCalls = 0
         var inboxFailure: Exception? = null
         val inboxSessions = mutableListOf<NativeSession>()
+        val cursors = mutableListOf<Long?>()
+        var pages = ArrayDeque<NativeInboxPage>()
         override fun refresh(session: NativeSession): NativeSession {
             refreshCalls++
             refreshFailure?.let { throw it }
             return refreshed ?: error("Unexpected refresh")
         }
         override fun logout(session: NativeSession) = Unit
-        override fun inbox(session: NativeSession): NativeInboxPage {
+        override fun inbox(session: NativeSession): NativeInboxPage = inbox(session, 50, null)
+        override fun inbox(session: NativeSession, limit: Int, beforeDeliveryId: Long?): NativeInboxPage {
             inboxCalls++
             inboxSessions += session
+            cursors += beforeDeliveryId
             inboxFailure?.let { failure -> inboxFailure = null; throw failure }
-            return NativeInboxPage(emptyList(), 0, null)
+            return if (pages.isNotEmpty()) pages.removeFirst() else NativeInboxPage(emptyList(), 0, null)
         }
     }
 
@@ -69,6 +73,22 @@ class NativeInboxSyncRunnerTest {
         assertEquals(0, remote.refreshCalls)
     }
 
+
+    @Test fun backgroundSyncPaginatesAuthenticatedPagesInCursorOrder() {
+        val remote = FakeRemote().apply {
+            pages = ArrayDeque(listOf(
+                NativeInboxPage(emptyList(), 0, 100L),
+                NativeInboxPage(emptyList(), 0, 50L),
+                NativeInboxPage(emptyList(), 0, null),
+            ))
+        }
+        var consumed = 0
+        val outcome = NativeInboxSyncRunner.run("https://api.example.test", MemoryStore(session()), remote, remote) { consumed++ }
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, outcome)
+        assertEquals(3, consumed)
+        assertEquals(listOf(null, 100L, 50L), remote.cursors)
+        assertEquals(3, remote.inboxCalls)
+    }
 
     @Test fun authenticatedInboxPageIsPassedToNotificationConsumerOnce() {
         val remote = FakeRemote()

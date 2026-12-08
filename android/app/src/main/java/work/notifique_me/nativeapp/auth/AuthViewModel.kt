@@ -19,7 +19,8 @@ internal sealed interface AuthScreenState {
     data object Unconfigured : AuthScreenState
     data class Login(val error: String? = null) : AuthScreenState
     class Challenge(val challenge: NativeLoginResult.DeviceAuthorizationRequired, val error: String? = null) : AuthScreenState
-    data class SignedIn(val name: String, val role: String, val installationStatus: String? = null) : AuthScreenState
+    data class SignedIn(val name: String, val role: String, val installationStatus: String? = null,
+        val installationRevoked: Boolean = false) : AuthScreenState
     data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
 }
 
@@ -88,6 +89,10 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     // permission grant to a remote subscription or assume delivery is enabled.
     fun registerInstallation() {
         val previous = mutableState.value as? AuthScreenState.SignedIn ?: return
+        if (previous.installationRevoked) {
+            mutableState.value = previous.copy(installationStatus = "Para registrar este aparelho novamente, saia da conta e entre outra vez.")
+            return
+        }
         if (!NativeMessagingAvailability.hasDefaultApp(getApplication())) {
             mutableState.value = previous.copy(installationStatus = "Serviço de notificações remotas não configurado nesta versão.")
             return
@@ -128,7 +133,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = false
             }
-            previous.copy(installationStatus = "Registro revogado e vínculo local removido.")
+            previous.copy(installationStatus = "Registro revogado. Para registrar novamente, saia da conta e entre outra vez.", installationRevoked = true)
         }
     }
 

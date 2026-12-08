@@ -65,6 +65,8 @@ internal class NativeInboxSyncWorker(
 
 /** Reopens the encrypted vault for every run and never persists inbox response data. */
 internal object NativeInboxSyncRunner {
+    private const val MAX_NOTIFICATION_PAGES = 10 // 500 deliveries, within the 512-ID dedupe ledger.
+
     fun run(context: Context): NativeInboxSyncOutcome {
         val origin = BuildConfig.API_ORIGIN
         // CI/debug builds without an explicitly configured API remain usable and do not retry forever.
@@ -111,14 +113,23 @@ internal object NativeInboxSyncRunner {
 
         return try {
             val current = manager.refreshIfNeeded()
-            val page = try {
-                inboxRemote.inbox(current)
+            var inboxSession = current
+            var currentPage = try {
+                inboxRemote.inbox(inboxSession, limit = 50, beforeDeliveryId = null)
             } catch (unauthorized: NativeAuthException) {
                 if (!unauthorized.isUnauthorized) throw unauthorized
                 // Retry a 401 exactly once after the manager's serialized refresh-token rotation.
-                inboxRemote.inbox(manager.refreshIfNeeded(current.accessToken))
+                inboxSession = manager.refreshIfNeeded(current.accessToken)
+                inboxRemote.inbox(inboxSession, limit = 50, beforeDeliveryId = null)
             }
-            onInboxPage(page)
+            var pagesProcessed = 0
+            while (true) {
+                onInboxPage(currentPage)
+                pagesProcessed++
+                val cursor = currentPage.nextBeforeDeliveryId
+                if (cursor == null || pagesProcessed >= MAX_NOTIFICATION_PAGES) break
+                currentPage = inboxRemote.inbox(inboxSession, limit = 50, beforeDeliveryId = cursor)
+            }
             NativeInboxSyncOutcome.SUCCESS
         } catch (error: Exception) {
             if (NativeInboxSyncPolicy.shouldRetry(error)) NativeInboxSyncOutcome.RETRY

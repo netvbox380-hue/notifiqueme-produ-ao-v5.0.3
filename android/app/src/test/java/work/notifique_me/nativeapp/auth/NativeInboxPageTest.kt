@@ -20,6 +20,16 @@ class NativeInboxPageTest {
         assertEquals(9L, page.nextBeforeDeliveryId)
     }
 
+    @Test fun acceptsMaximumSupportedNotificationContentLargerThanAuthResponseBudget() {
+        val content = "x".repeat(90_000)
+        val json = JSONObject().put("data", org.json.JSONArray().put(JSONObject()
+            .put("deliveryId", 1).put("notificationId", 1).put("title", "Aviso")
+            .put("content", content).put("priority", "normal")
+            .put("createdAt", "2026-12-08T12:00:00Z").put("isRead", false).put("readAt", JSONObject.NULL)))
+            .put("unreadCount", 1).put("nextBeforeDeliveryId", JSONObject.NULL)
+        assertEquals(90_000, NativeInboxPage.parse(json).items.single().content.length)
+    }
+
     @Test fun rejectsInvalidOrOversizedResponse() {
         assertThrows(IllegalArgumentException::class.java) {
             NativeInboxPage.parse(JSONObject("""{"data":[],"unreadCount":-1,"nextBeforeDeliveryId":null}"""))

@@ -23,6 +23,8 @@ internal class NativeAuthException(val httpStatus: Int, message: String) : Excep
 /** HTTPS-only native transport. Redirects are disabled to prevent credential forwarding. */
 internal interface NativeInboxRemote {
     fun inbox(session: NativeSession): NativeInboxPage
+    fun inbox(session: NativeSession, limit: Int = 50, beforeDeliveryId: Long? = null): NativeInboxPage =
+        if (beforeDeliveryId == null) inbox(session) else throw UnsupportedOperationException("Cursor pagination is not supported")
 }
 
 internal interface SessionRemote {
@@ -31,6 +33,11 @@ internal interface SessionRemote {
 }
 
 internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote {
+    private companion object {
+        const val MAX_AUTH_RESPONSE_BYTES = 64 * 1024
+        // 50 rows x 100,000 UTF-16 chars, including worst-case JSON escaping.
+        const val MAX_INBOX_RESPONSE_BYTES = 32 * 1024 * 1024
+    }
     private val origin: String
     init {
         val parsed = URL(baseUrl.trimEnd('/') + "/")
@@ -83,14 +90,14 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
     /** Fetches only the authenticated user's inbox; cursor is a server delivery ID. */
     override fun inbox(session: NativeSession): NativeInboxPage = inbox(session, limit = 50, beforeDeliveryId = null)
 
-    fun inbox(session: NativeSession, limit: Int = 50, beforeDeliveryId: Long? = null): NativeInboxPage {
+    override fun inbox(session: NativeSession, limit: Int, beforeDeliveryId: Long?): NativeInboxPage {
         require(limit in 1..100 && (beforeDeliveryId == null || beforeDeliveryId > 0))
         val query = buildString {
             append("?limit=").append(limit)
             beforeDeliveryId?.let { append("&beforeDeliveryId=").append(it) }
         }
         return NativeInboxPage.parse(request("GET", "/api/native/auth/inbox$query", null,
-            session.deviceToken, session.accessToken))
+            session.deviceToken, session.accessToken, MAX_INBOX_RESPONSE_BYTES))
     }
 
     /** Mark-read is scoped again by the backend to the bearer user and tenant. */
@@ -120,7 +127,7 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
     }
 
     private fun request(method: String, path: String, body: JSONObject? = null,
-        device: String? = null, access: String? = null): JSONObject {
+        device: String? = null, access: String? = null, maxResponseBytes: Int = MAX_AUTH_RESPONSE_BYTES): JSONObject {
         require(path.startsWith("/api/native/auth/") && !path.contains(".."))
         val connection = (URL(origin + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -155,7 +162,7 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    if (output.size() + count > 64 * 1024) throw NativeAuthException(502, "Resposta inválida")
+                    if (output.size() + count > maxResponseBytes) throw NativeAuthException(502, "Resposta inválida")
                     output.write(buffer, 0, count)
                 }
                 output.toByteArray()
