@@ -13,6 +13,7 @@ internal class NativeSessionManager(
         val canonical = java.util.UUID.fromString(installationId).toString()
         require(canonical == installationId)
         val current = store.read()?.takeUnless { it.logoutPending } ?: throw NativeAuthException(401, "Sessão ausente")
+        check(!current.installationRevoked) { "Revoked installation requires a fresh authenticated session" }
         store.write(current.withInstallation(canonical, revoked = false))
     }
 

@@ -55,7 +55,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val role = user.getString("role")
         require(role in setOf("user", "admin", "owner", "reseller"))
         return AuthScreenState.SignedIn(user.optString("name").takeUnless { it.isBlank() || it == "null" }
-            ?: user.getString("openId"), role)
+            ?: user.getString("openId"), role, installationRevoked = session.installationRevoked)
     }
 
     fun login(loginId: String, password: String) {
@@ -129,7 +129,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 if (!error.isUnauthorized) throw error
                 remote.revokeInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
-            mgr.clearInstallationBinding()
+            mgr.markInstallationRevoked()
             if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = false
             }

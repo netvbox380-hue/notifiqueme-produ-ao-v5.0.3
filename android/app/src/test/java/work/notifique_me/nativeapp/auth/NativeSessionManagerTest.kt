@@ -32,6 +32,27 @@ class NativeSessionManagerTest {
         assertEquals(original.refreshToken, manager.current()!!.refreshToken)
     }
 
+
+    @Test fun installationRevocationSurvivesVaultRestartAndBlocksRebinding() {
+        val store = MemoryStore(original)
+        val api = object : SessionRemote {
+            override fun refresh(session: NativeSession) = session
+            override fun logout(session: NativeSession) {}
+        }
+        val manager = NativeSessionManager(api, store)
+        val id = "123e4567-e89b-12d3-a456-426614174000"
+        manager.bindInstallation(id)
+        manager.markInstallationRevoked()
+
+        assertNull(manager.current()!!.installationId)
+        assertTrue(manager.current()!!.installationRevoked)
+        val persisted = SessionCodec.decode(SessionCodec.encode(store.value!!))
+        assertTrue(persisted.installationRevoked)
+        val afterRestart = NativeSessionManager(api, MemoryStore(persisted))
+        assertTrue(afterRestart.current()!!.installationRevoked)
+        assertThrows(IllegalStateException::class.java) { afterRestart.bindInstallation(id) }
+    }
+
     @Test fun concurrentRefreshUsesOneRotation() {
         val store = MemoryStore(original)
         val calls = AtomicInteger()
