@@ -91,7 +91,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         if (busy || current.isLoadingMore) return
         busy = true
         mutableState.value = current.copy(isLoadingMore = true, error = null)
-        viewModelScope.launch {
+        val requestGeneration = ++generation
+        requestJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
                     val session = manager?.refreshIfNeeded() ?: throw NativeAuthException(401, "Sessão ausente")
@@ -115,7 +116,10 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     mutableState.value = latest.copy(isLoadingMore = false, error = friendlyMessage(error))
                 }
             } finally {
-                busy = false
+                if (requestGeneration == generation) {
+                    busy = false
+                    requestJob = null
+                }
             }
         }
     }
@@ -126,7 +130,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         if (current.items.none { it.deliveryId == deliveryId && !it.isRead }) return
         busy = true
         mutableState.value = current.copy(error = null)
-        viewModelScope.launch {
+        val requestGeneration = ++generation
+        requestJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
                     val session = manager.refreshIfNeeded()
@@ -147,7 +152,10 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     mutableState.value = current.copy(error = friendlyMessage(error))
                 }
             } finally {
-                busy = false
+                if (requestGeneration == generation) {
+                    busy = false
+                    requestJob = null
+                }
             }
         }
     }
