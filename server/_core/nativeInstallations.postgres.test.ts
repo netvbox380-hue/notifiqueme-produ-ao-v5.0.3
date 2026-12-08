@@ -215,7 +215,8 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
       expect(current.encryptedToken).not.toBe(initial.encryptedToken);
       await revokeAuthSession(session.id, ids[0]);
       expect(await admitNativeDispatch(scope, installation.id)).toBeNull();
-      expect(await pruneNativeDispatchCredential(current)).toBe(true);
+      // Session revocation already removed the credential atomically; a delayed prune is a no-op.
+      expect(await pruneNativeDispatchCredential(current)).toBe(false);
     } finally {
       await db.update(users).set({ role: "user", tenantId: tenantIds[0] }).where(eq(users.id, ids[0]));
       await db.update(tenants).set({ status: "active" }).where(eq(tenants.id, scope.tenantId));
