@@ -2,7 +2,6 @@ import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { jobQueue, notifications, pushSubscriptions, deliveries, schedules, users, userGroups, groups, files } from "../../drizzle/schema";
 import { sendPushToUsers } from "./push";
-import { dispatchNativeHintsIfEnabled } from "./nativeFcmDispatch";
 import { syncScheduleAdminAlert } from "./adminAlerts";
 import { resolveRecipientIds, validateExplicitRecipientIds } from "./recipientScope";
 import { assertUploadsConfirmed } from "./uploadLifecycle";
@@ -20,31 +19,6 @@ function now() {
 
 function safeJsonParse<T>(s: string): T {
   return JSON.parse(s) as T;
-}
-
-type QueuedPushDependencies = {
-  sendWebPush: typeof sendPushToUsers;
-  sendNativeHints: typeof dispatchNativeHintsIfEnabled;
-};
-
-/** Keep scheduled delivery channels independent; FCM is a generic wake-up hint only. */
-export async function dispatchQueuedNotificationPushes(
-  input: Parameters<typeof sendPushToUsers>[0],
-  dependencies: QueuedPushDependencies = {
-    sendWebPush: sendPushToUsers,
-    sendNativeHints: dispatchNativeHintsIfEnabled,
-  },
-) {
-  const nativeScope = {
-    tenantId: input.tenantId,
-    notificationId: input.notificationId,
-    userIds: input.userIds,
-  };
-  const [pushResult] = await Promise.all([
-    dependencies.sendWebPush(input),
-    dependencies.sendNativeHints(nativeScope).catch(() => undefined),
-  ]);
-  return pushResult;
 }
 
 /**
@@ -263,7 +237,7 @@ async function handleJob(type: JobType, payloadStr: string) {
     let pushResult;
 
     try {
-      pushResult = await dispatchQueuedNotificationPushes({
+      pushResult = await sendPushToUsers({
         tenantId: n.tenantId,
         userIds,
         title: n.title,
