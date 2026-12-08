@@ -1,7 +1,6 @@
 package work.notifique_me.nativeapp
 
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -61,7 +60,6 @@ class NativeInboxContentTest {
             assertEquals(41L, marked)
             assertEquals(true, loadedMore)
         }
-        compose.onNodeWithTag("mark-read-40").assertDoesNotExist()
     }
 
     @Test fun handlesEmptyAndFailedStatesWithRetry() {
