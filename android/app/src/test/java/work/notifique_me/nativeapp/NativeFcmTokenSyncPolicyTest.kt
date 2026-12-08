@@ -1,6 +1,5 @@
 package work.notifique_me.nativeapp
 
-import com.google.firebase.FirebaseException
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,9 +8,9 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 
 class NativeFcmTokenSyncPolicyTest {
-    @Test fun retriesTransientProviderAndNetworkFailures() {
+    @Test fun retriesTransientNetworkAndServerFailures() {
         assertTrue(NativeFcmTokenSyncPolicy.shouldRetry(IOException("offline")))
-        assertTrue(NativeFcmTokenSyncPolicy.shouldRetry(ExecutionException(FirebaseException("provider unavailable"))))
+        assertTrue(NativeFcmTokenSyncPolicy.shouldRetry(ExecutionException(IOException("provider request failed"))))
         assertTrue(NativeFcmTokenSyncPolicy.shouldRetry(NativeAuthException(408, "timeout")))
         assertTrue(NativeFcmTokenSyncPolicy.shouldRetry(NativeAuthException(425, "too early")))
         assertTrue(NativeFcmTokenSyncPolicy.shouldRetry(NativeAuthException(429, "rate limited")))
