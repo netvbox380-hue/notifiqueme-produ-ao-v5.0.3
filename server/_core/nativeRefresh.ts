@@ -56,6 +56,8 @@ export async function rotateNativeRefreshToken(
     if (credential.consumedAt) {
       await tx.update(authSessions).set({ revokedAt: sql`clock_timestamp()` })
         .where(eq(authSessions.id, session.id));
+      // Refresh-token replay revokes the session; release its FCM claim atomically too.
+      await revokeNativeInstallationInTransaction(session.id, tx);
       return null;
     }
     // Check wall-clock expiry after lock acquisition, and again after authorization.

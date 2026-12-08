@@ -4,7 +4,7 @@ import { eq, inArray } from "drizzle-orm";
 import { authSessions, nativeInstallations, nativeFcmTokens, users, tenants, deliveries, notifications } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAuthSession, revokeAuthSession } from "./authSessions";
-import { createNativeRefreshSession, revokeNativeRefreshSession } from "./nativeRefresh";
+import { createNativeRefreshSession, revokeNativeRefreshSession, rotateNativeRefreshToken } from "./nativeRefresh";
 import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken } from "./nativeInstallations";
 import { decryptFcmToken, fcmTokenHash } from "./nativeFcmVault";
 import { listNativeDispatchCandidates, admitNativeDispatch, pruneNativeDispatchCredential } from "./nativeFcmAdmission";
@@ -131,6 +131,24 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     expect(secondRevoked.revokedAt).toBeInstanceOf(Date);
     expect(await db.select().from(nativeFcmTokens)
       .where(eq(nativeFcmTokens.installationId, secondInstallation.id))).toHaveLength(0);
+  }, 30000);
+
+
+  it("releases the FCM token claim when refresh-token replay revokes a native session", async () => {
+    const db = await getDb();
+    const key = randomBytes(32);
+    const token = "ci:" + randomUUID();
+    const issued = await createNativeRefreshSession(ids[0]);
+    const installation = (await registerNativeInstallation(issued.session.id, ids[0]))!;
+    expect(await bindNativeFcmToken(issued.session.id, ids[0], token, key, async () => true)).toBe("bound");
+    const rotated = await rotateNativeRefreshToken(issued.refreshToken, async () => true);
+    expect(rotated).not.toBeNull();
+    expect(await rotateNativeRefreshToken(issued.refreshToken, async () => true)).toBeNull();
+    const [revoked] = await db.select().from(nativeInstallations)
+      .where(eq(nativeInstallations.id, installation.id));
+    expect(revoked.revokedAt).toBeInstanceOf(Date);
+    expect(await db.select().from(nativeFcmTokens)
+      .where(eq(nativeFcmTokens.installationId, installation.id))).toHaveLength(0);
   }, 30000);
 
   it("pins the token to its original tenant and rejects legacy unscoped credentials", async () => {
