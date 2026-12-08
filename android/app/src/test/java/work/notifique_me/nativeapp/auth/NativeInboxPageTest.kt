@@ -8,7 +8,7 @@ class NativeInboxPageTest {
     @Test fun parsesAuthenticatedInboxPage() {
         val page = NativeInboxPage.parse(JSONObject("""{
           "data":[{"deliveryId":9,"notificationId":4,"title":"Aviso","content":"Conteúdo",
-          "imageUrl":null,"priority":"high","createdAt":"2026-12-07T12:00:00.000Z",
+          "imageUrl":null,"priority":"important","createdAt":"2026-12-07T12:00:00.000Z",
           "isRead":false,"readAt":null}],
           "unreadCount":1,"nextBeforeDeliveryId":9
         }"""))

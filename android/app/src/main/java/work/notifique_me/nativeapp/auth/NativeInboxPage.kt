@@ -36,7 +36,7 @@ internal data class NativeInboxPage(
                 val readAt = if (row.isNull("readAt")) null else parseDate(row.getString("readAt"))
                 require(deliveryId > 0 && notificationId > 0)
                 require(title.length <= 255 && content.length <= 100_000)
-                require(priority in setOf("low", "normal", "high", "urgent"))
+                require(priority in setOf("normal", "important", "urgent"))
                 NativeInboxItem(deliveryId, notificationId, title, content,
                     row.optString("imageUrl").takeUnless { row.isNull("imageUrl") || it == "null" || it.isBlank() },
                     priority, createdAt, row.getBoolean("isRead"), readAt)
