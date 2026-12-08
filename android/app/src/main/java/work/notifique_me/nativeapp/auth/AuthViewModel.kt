@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
+import work.notifique_me.nativeapp.NativeMessagingAvailability
 
 internal sealed interface AuthScreenState {
     data object Loading : AuthScreenState
@@ -87,6 +88,10 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     // permission grant to a remote subscription or assume delivery is enabled.
     fun registerInstallation() {
         val previous = mutableState.value as? AuthScreenState.SignedIn ?: return
+        if (!NativeMessagingAvailability.hasDefaultApp(getApplication())) {
+            mutableState.value = previous.copy(installationStatus = "Serviço de notificações remotas não configurado nesta versão.")
+            return
+        }
         val remote = api ?: return
         val mgr = manager ?: return
         perform {
@@ -120,7 +125,9 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 remote.revokeInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
             mgr.clearInstallationBinding()
-            FirebaseMessaging.getInstance().isAutoInitEnabled = false
+            if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
+                FirebaseMessaging.getInstance().isAutoInitEnabled = false
+            }
             previous.copy(installationStatus = "Registro revogado e vínculo local removido.")
         }
     }
@@ -129,7 +136,9 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val mgr = manager ?: return
         perform {
             mgr.logout()
-            FirebaseMessaging.getInstance().isAutoInitEnabled = false
+            if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
+                FirebaseMessaging.getInstance().isAutoInitEnabled = false
+            }
             AuthScreenState.Login()
         }
     }

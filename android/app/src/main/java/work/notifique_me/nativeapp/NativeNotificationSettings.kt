@@ -84,6 +84,7 @@ internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> 
     val preferences = remember(context) { context.getSharedPreferences("notification_permission", Context.MODE_PRIVATE) }
     var status by remember { mutableStateOf(NotificationPermissionState.BLOCKED) }
     var channelEnabled by remember { mutableStateOf(false) }
+    var messagingAvailable by remember { mutableStateOf(false) }
 
     fun update() {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -95,6 +96,7 @@ internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> 
             Build.VERSION.SDK_INT >= 33 && activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS),
         )
         channelEnabled = NativeNotificationChannels.channelEnabled(context)
+        messagingAvailable = NativeMessagingAvailability.hasDefaultApp(context)
     }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { update() }
@@ -108,13 +110,14 @@ internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> 
 
     Text("Notificações", style = MaterialTheme.typography.titleMedium)
     Text(when {
+        !messagingAvailable -> "Serviço de notificações remotas não configurado nesta versão."
         status == NotificationPermissionState.REQUEST_REQUIRED -> "Permissão ainda não concedida."
         status == NotificationPermissionState.BLOCKED -> "Notificações bloqueadas pelo Android."
         !channelEnabled -> "Canal de mensagens desativado."
         else -> "Permissão local concedida."
     })
     Text("A entrega remota ainda não está habilitada nesta versão de desenvolvimento.")
-    Button(onClick = onRegister, enabled = status == NotificationPermissionState.GRANTED && channelEnabled) { Text("Registrar instalação") }
+    Button(onClick = onRegister, enabled = messagingAvailable && status == NotificationPermissionState.GRANTED && channelEnabled) { Text("Registrar instalação") }
     Button(onClick = onRevoke) { Text("Revogar registro") }
     if (status == NotificationPermissionState.REQUEST_REQUIRED && Build.VERSION.SDK_INT >= 33) {
         Button(onClick = {
