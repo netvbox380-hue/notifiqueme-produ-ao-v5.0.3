@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -34,8 +35,14 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private val mutableState = MutableStateFlow<NativeInboxUiState>(NativeInboxUiState.Hidden)
     val state = mutableState.asStateFlow()
     private var busy = false
+    private var generation = 0
+    private var requestJob: Job? = null
 
     fun clear() {
+        generation++
+        requestJob?.cancel()
+        requestJob = null
+        busy = false
         mutableState.value = NativeInboxUiState.Hidden
     }
 
@@ -48,7 +55,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         busy = true
         val previous = mutableState.value as? NativeInboxUiState.Loaded
         mutableState.value = previous?.copy(isRefreshing = true, error = null) ?: NativeInboxUiState.Loading
-        viewModelScope.launch {
+        val requestGeneration = ++generation
+        requestJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
                     val session = manager.refreshIfNeeded()
@@ -69,7 +77,10 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         ?: NativeInboxUiState.Failed(message)
                 }
             } finally {
-                busy = false
+                if (requestGeneration == generation) {
+                    busy = false
+                    requestJob = null
+                }
             }
         }
     }
