@@ -20,6 +20,7 @@ import { storageGet } from "../storage";
 import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { sendPushToUsers } from "../_core/push";
+import { dispatchNativeHintsIfEnabled } from "../_core/nativeFcmDispatch";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
 import { confirmAuthorizedUploadBatch, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 import { resolveRecipientIds } from "../_core/recipientScope";
@@ -966,13 +967,20 @@ export const notificationsRouter = router({
 
       // Push é externo ao banco e só roda depois do commit. A inbox já está
       // persistida mesmo quando o dispositivo não possui subscription.
-      const pushResult = await sendPushToUsers({
-        tenantId,
-        userIds,
-        title: "Nova mensagem",
-        content: input.title,
-        notificationId,
-      });
+      // Native FCM carries only an authenticated-inbox wake-up hint. It is
+      // dispatched after the database transaction commits and is independent
+      // of Web Push delivery/accounting. The server-side feature flag is off
+      // by default; provider failures are contained by the dispatcher.
+      const [pushResult] = await Promise.all([
+        sendPushToUsers({
+          tenantId,
+          userIds,
+          title: "Nova mensagem",
+          content: input.title,
+          notificationId,
+        }),
+        dispatchNativeHintsIfEnabled({ tenantId, notificationId, userIds }),
+      ]);
 
       // Atualiza somente o estado do canal push. Falha nessa auditoria não
       // desfaz a mensagem já confirmada e disponível na inbox.
