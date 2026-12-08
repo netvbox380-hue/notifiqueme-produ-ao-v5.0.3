@@ -71,7 +71,12 @@ jobs:
           retention-days: 14
   android-keystore:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [26, 36]
+    name: android-instrumentation-api-${{ matrix.api-level }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -89,7 +94,7 @@ jobs:
       - name: Run Android 16 Keystore and Compose instrumentation
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 36
+          api-level: ${{ matrix.api-level }}
           arch: x86_64
           target: google_apis
           disable-animations: true
@@ -98,7 +103,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-16-instrumentation
+          name: android-${{ matrix.api-level }}-instrumentation
           path: |
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/androidTest-results/connected/

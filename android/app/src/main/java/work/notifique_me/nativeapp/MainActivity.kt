@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -135,11 +136,12 @@ internal fun AuthContent(
         primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
     )) {
         Scaffold { insets ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(insets).imePadding()
-                    .verticalScroll(rememberScrollState()).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
+            Box(modifier = Modifier.fillMaxSize().padding(insets).imePadding()) {
+                Column(
+                    modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxWidth()
+                        .verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                 Text("Notifique-me", style = MaterialTheme.typography.headlineLarge)
                 when (val screen = state) {
                     AuthScreenState.Loading -> { CircularProgressIndicator(); Text("Verificando sessão…") }
