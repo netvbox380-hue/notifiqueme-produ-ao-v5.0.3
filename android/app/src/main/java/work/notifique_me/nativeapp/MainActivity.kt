@@ -31,6 +31,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.AuthViewModel
 import work.notifique_me.nativeapp.auth.NativeInboxViewModel
+import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -55,6 +56,9 @@ private fun NotifiqueMeApp(
     LaunchedEffect(state) {
         val signedIn = state as? AuthScreenState.SignedIn
         if (signedIn?.role == "user") inboxModel.refresh() else inboxModel.clear()
+    }
+    LaunchedEffect(inboxState) {
+        if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
     DisposableEffect(lifecycleOwner, model, inboxModel, context) {

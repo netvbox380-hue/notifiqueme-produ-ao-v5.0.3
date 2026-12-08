@@ -14,6 +14,7 @@ import java.io.IOException
 internal sealed interface NativeInboxUiState {
     data object Hidden : NativeInboxUiState
     data object Loading : NativeInboxUiState
+    data object SessionExpired : NativeInboxUiState
     data class Failed(val message: String) : NativeInboxUiState
     data class Loaded(
         val items: List<NativeInboxItem>,
@@ -60,9 +61,13 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                val message = friendlyMessage(error)
-                mutableState.value = previous?.copy(isRefreshing = false, error = message)
-                    ?: NativeInboxUiState.Failed(message)
+                if (error is NativeAuthException && error.httpStatus in setOf(401, 403)) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    val message = friendlyMessage(error)
+                    mutableState.value = previous?.copy(isRefreshing = false, error = message)
+                        ?: NativeInboxUiState.Failed(message)
+                }
             } finally {
                 busy = false
             }
@@ -92,8 +97,12 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: current
-                mutableState.value = latest.copy(isLoadingMore = false, error = friendlyMessage(error))
+                if (error is NativeAuthException && error.httpStatus in setOf(401, 403)) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    val latest = mutableState.value as? NativeInboxUiState.Loaded ?: current
+                    mutableState.value = latest.copy(isLoadingMore = false, error = friendlyMessage(error))
+                }
             } finally {
                 busy = false
             }
@@ -121,7 +130,11 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 mutableState.value = NativeInboxUiState.Loaded(page.items, page.unreadCount, page.nextBeforeDeliveryId)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                mutableState.value = current.copy(error = friendlyMessage(error))
+                if (error is NativeAuthException && error.httpStatus in setOf(401, 403)) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    mutableState.value = current.copy(error = friendlyMessage(error))
+                }
             } finally {
                 busy = false
             }

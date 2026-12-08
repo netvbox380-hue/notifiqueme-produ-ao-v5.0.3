@@ -3,7 +3,6 @@ package work.notifique_me.nativeapp
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -41,7 +40,7 @@ class NativeInboxContentTest {
             )
         }
         compose.onNodeWithText("Seus avisos").assertIsDisplayed()
-        compose.onNodeWithText("1 não lido(s)").assertIsDisplayed()
+        compose.onNodeWithText("1 aviso não lido").assertIsDisplayed()
         compose.onNodeWithText("Aviso de teste").assertIsDisplayed()
         compose.onNodeWithText("Conteúdo privado de teste").assertIsDisplayed()
         compose.onNodeWithText("Marcar como lido").assertIsDisplayed()

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,7 +33,8 @@ internal fun NativeInboxContent(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Seus avisos", style = MaterialTheme.typography.titleLarge)
                 if (state is NativeInboxUiState.Loaded) {
-                    Text("${state.unreadCount} não lido(s)", style = MaterialTheme.typography.bodySmall)
+                    val unreadLabel = if (state.unreadCount == 1) "1 aviso não lido" else "${state.unreadCount} avisos não lidos"
+                    Text(unreadLabel, style = MaterialTheme.typography.bodySmall)
                 }
             }
             OutlinedButton(onClick = onRefresh, enabled = state !is NativeInboxUiState.Loading &&
@@ -46,6 +48,7 @@ internal fun NativeInboxContent(
                 CircularProgressIndicator(modifier = Modifier.testTag("inbox-loading"))
                 Text("Carregando avisos…")
             }
+            NativeInboxUiState.SessionExpired -> Text("Validando novamente sua sessão…")
             is NativeInboxUiState.Failed -> {
                 Text(state.message, color = MaterialTheme.colorScheme.error)
                 Button(onClick = onRefresh) { Text("Tentar novamente") }
