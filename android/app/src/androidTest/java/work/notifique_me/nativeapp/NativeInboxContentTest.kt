@@ -6,7 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -83,6 +83,7 @@ class NativeInboxContentTest {
             )
         }
         compose.onNodeWithTag("inbox-list").assertIsDisplayed()
-        compose.onNodeWithTag("inbox-item-120").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(119)
+        compose.onNodeWithTag("inbox-item-120").assertIsDisplayed()
     }
 }
