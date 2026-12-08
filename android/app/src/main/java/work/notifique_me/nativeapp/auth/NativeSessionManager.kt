@@ -18,7 +18,12 @@ internal class NativeSessionManager(
 
     fun clearInstallationBinding() = synchronized(LOCK) {
         val current = store.read()?.takeUnless { it.logoutPending } ?: throw NativeAuthException(401, "Sessão ausente")
-        store.write(current.withInstallation(null))
+        store.write(current.withInstallation(null, current.installationRevoked))
+    }
+
+    fun markInstallationRevoked() = synchronized(LOCK) {
+        val current = store.read()?.takeUnless { it.logoutPending } ?: throw NativeAuthException(401, "Sessão ausente")
+        store.write(current.withInstallation(null, revoked = true))
     }
 
     fun save(session: NativeSession) = synchronized(LOCK) {
@@ -88,11 +93,12 @@ internal class NativeSessionManager(
     }
 
     private fun pendingRevocation(session: NativeSession) = NativeSession(
-        session.accessToken, session.refreshToken, session.deviceToken, session.accessExpiresAtMs, true, session.installationId,
+        session.accessToken, session.refreshToken, session.deviceToken, session.accessExpiresAtMs, true,
+        session.installationId, session.installationRevoked,
     )
 
-    private fun NativeSession.withInstallation(id: String?) = NativeSession(
-        accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, id,
+    private fun NativeSession.withInstallation(id: String?, revoked: Boolean) = NativeSession(
+        accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, id, revoked,
     )
 
     companion object { private val LOCK = Any() }
