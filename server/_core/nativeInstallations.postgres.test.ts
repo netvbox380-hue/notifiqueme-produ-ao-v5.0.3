@@ -225,4 +225,40 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     }
   }, 30000);
 
+
+  it("serializes token binding against concurrent installation revocation and logout", async () => {
+    const db = await getDb();
+    const key = randomBytes(32);
+
+    // Either binding commits first and revocation removes its token, or
+    // revocation commits first and binding is denied. No credential may survive.
+    const explicit = await createNativeRefreshSession(ids[0]);
+    const explicitInstallation = (await registerNativeInstallation(explicit.session.id, ids[0]))!;
+    const explicitRace = await Promise.all([
+      bindNativeFcmToken(explicit.session.id, ids[0], "ci:" + randomUUID(), key, async () => true),
+      revokeNativeInstallation(explicit.session.id, ids[0]),
+    ]);
+    expect(explicitRace[1]).toBe(true);
+    expect(["bound", "denied"]).toContain(explicitRace[0]);
+    const [explicitRow] = await db.select().from(nativeInstallations)
+      .where(eq(nativeInstallations.id, explicitInstallation.id));
+    expect(explicitRow.revokedAt).toBeInstanceOf(Date);
+    expect(await db.select().from(nativeFcmTokens)
+      .where(eq(nativeFcmTokens.installationId, explicitInstallation.id))).toHaveLength(0);
+
+    const logout = await createNativeRefreshSession(ids[0]);
+    const logoutInstallation = (await registerNativeInstallation(logout.session.id, ids[0]))!;
+    const logoutRace = await Promise.all([
+      bindNativeFcmToken(logout.session.id, ids[0], "ci:" + randomUUID(), key, async () => true),
+      revokeAuthSession(logout.session.id, ids[0]),
+    ]);
+    expect(logoutRace[1]).toBe(true);
+    expect(["bound", "denied"]).toContain(logoutRace[0]);
+    const [logoutRow] = await db.select().from(nativeInstallations)
+      .where(eq(nativeInstallations.id, logoutInstallation.id));
+    expect(logoutRow.revokedAt).toBeInstanceOf(Date);
+    expect(await db.select().from(nativeFcmTokens)
+      .where(eq(nativeFcmTokens.installationId, logoutInstallation.id))).toHaveLength(0);
+  }, 30000);
+
 });
