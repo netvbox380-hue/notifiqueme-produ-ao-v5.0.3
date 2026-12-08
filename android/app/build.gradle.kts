@@ -8,19 +8,17 @@ plugins {
 
 android {
     namespace = "work.notifique_me.nativeapp"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
-        // Production applicationId is retained for the future Play migration.
-        // Only debug is buildable until the production version/signing audit.
         applicationId = "work.notifique_me.twa"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0-foundation"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val apiOrigin = providers.gradleProperty("notifiqueMeApiOrigin").orElse("").get()
         require(apiOrigin.isEmpty() || (URI(apiOrigin).let { it.scheme == "https" && it.host != null && it.userInfo == null && it.rawQuery == null && it.rawFragment == null && (it.path.isEmpty() || it.path == "/") })) { "Invalid HTTPS API origin" }
-        buildConfigField("String", "API_ORIGIN", "\"${apiOrigin.trimEnd('/')}\"")
+        buildConfigField("String", "API_ORIGIN", "\""+apiOrigin.trimEnd('/')+"\"")
     }
     buildTypes {
         debug {
@@ -40,7 +38,6 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
 }
-// No release build is enabled during foundation development.
 androidComponents {
     beforeVariants(selector().withBuildType("release")) { it.enable = false }
 }
@@ -57,7 +54,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     testImplementation("junit:junit:4.13.2")
-    // Use a real JSON implementation in local JVM tests instead of Android SDK stub methods.
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
