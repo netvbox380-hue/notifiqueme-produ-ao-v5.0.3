@@ -88,17 +88,23 @@ export async function bindNativeFcmToken(sessionId: string, userId: number, toke
 }
 
 /** Revocation never reactivates a registration; a fresh session is required. */
+export async function revokeNativeInstallationInTransaction(sessionId: string, tx: RefreshTransaction) {
+  const [installation] = await tx.select({ id: nativeInstallations.id }).from(nativeInstallations)
+    .where(eq(nativeInstallations.sessionId, sessionId)).for("update");
+  if (!installation) return false;
+  await tx.delete(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, installation.id));
+  await tx.update(nativeInstallations).set({ revokedAt: sql`coalesce(${nativeInstallations.revokedAt}, clock_timestamp())` })
+    .where(eq(nativeInstallations.id, installation.id));
+  return true;
+}
+
 export async function revokeNativeInstallation(sessionId: string, userId: number) {
   const db = await getDb();
   return db.transaction(async tx => {
     const [session] = await tx.select({ id: authSessions.id }).from(authSessions)
       .where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, userId))).for("update");
     if (!session) return false;
-    const [installation] = await tx.select({ id: nativeInstallations.id }).from(nativeInstallations)
-      .where(eq(nativeInstallations.sessionId, sessionId));
-    if (installation) await tx.delete(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, installation.id));
-    await tx.update(nativeInstallations).set({ revokedAt: sql`clock_timestamp()` })
-      .where(and(eq(nativeInstallations.sessionId, sessionId), isNull(nativeInstallations.revokedAt)));
+    await revokeNativeInstallationInTransaction(sessionId, tx);
     return true;
   });
 }

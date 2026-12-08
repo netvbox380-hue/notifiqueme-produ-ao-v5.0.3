@@ -4,7 +4,7 @@ import { eq, inArray } from "drizzle-orm";
 import { authSessions, nativeInstallations, nativeFcmTokens, users, tenants, deliveries, notifications } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAuthSession, revokeAuthSession } from "./authSessions";
-import { createNativeRefreshSession } from "./nativeRefresh";
+import { createNativeRefreshSession, revokeNativeRefreshSession } from "./nativeRefresh";
 import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken } from "./nativeInstallations";
 import { decryptFcmToken, fcmTokenHash } from "./nativeFcmVault";
 import { listNativeDispatchCandidates, admitNativeDispatch, pruneNativeDispatchCredential } from "./nativeFcmAdmission";
@@ -103,6 +103,36 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     expect(await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.tokenHash, fcmTokenHash(replacement)))).toHaveLength(0);
     expect(await bindNativeFcmToken(winner.id, winner.userId, replacement, key, allow)).toBe("denied");
   }, 30000);
+
+  it("releases the FCM token claim atomically on native logout and general session revocation", async () => {
+    const db = await getDb();
+    const key = randomBytes(32);
+    const firstToken = "ci:" + randomUUID();
+    const first = await createNativeRefreshSession(ids[0]);
+    const firstInstallation = (await registerNativeInstallation(first.session.id, ids[0]))!;
+    expect(await bindNativeFcmToken(first.session.id, ids[0], firstToken, key, async () => true)).toBe("bound");
+
+    expect(await revokeNativeRefreshSession(first.refreshToken)).toBe(true);
+    const [revokedInstallation] = await db.select().from(nativeInstallations)
+      .where(eq(nativeInstallations.id, firstInstallation.id));
+    expect(revokedInstallation.revokedAt).toBeInstanceOf(Date);
+    expect(await db.select().from(nativeFcmTokens)
+      .where(eq(nativeFcmTokens.tokenHash, fcmTokenHash(firstToken)))).toHaveLength(0);
+
+    const secondToken = "ci:" + randomUUID();
+    const second = await createNativeRefreshSession(ids[0]);
+    const secondInstallation = (await registerNativeInstallation(second.session.id, ids[0]))!;
+    expect(await bindNativeFcmToken(second.session.id, ids[0], firstToken, key, async () => true)).toBe("bound");
+    expect(await bindNativeFcmToken(second.session.id, ids[0], secondToken, key, async () => true)).toBe("bound");
+
+    expect(await revokeAuthSession(second.session.id, ids[0])).toBe(true);
+    const [secondRevoked] = await db.select().from(nativeInstallations)
+      .where(eq(nativeInstallations.id, secondInstallation.id));
+    expect(secondRevoked.revokedAt).toBeInstanceOf(Date);
+    expect(await db.select().from(nativeFcmTokens)
+      .where(eq(nativeFcmTokens.installationId, secondInstallation.id))).toHaveLength(0);
+  }, 30000);
+
   it("pins the token to its original tenant and rejects legacy unscoped credentials", async () => {
     const key = randomBytes(32);
     const { session } = await createNativeRefreshSession(ids[0]);

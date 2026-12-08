@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { authSessions } from "../../drizzle/schema";
+import { revokeNativeInstallationInTransaction } from "./nativeInstallations";
 import { getDb } from "../db";
 
 const validUserId = (id: number) => Number.isInteger(id) && id > 0 && id <= 2147483647;
@@ -36,10 +37,16 @@ export async function findActiveAuthSession(id: string, userId: number) {
 export async function revokeAuthSession(id: string, userId: number) {
   if (!validSessionId(id) || !validUserId(userId)) return false;
   const db = await getDb();
-  const rows = await db.update(authSessions)
-    .set({ revokedAt: sql`now()` })
-    .where(and(eq(authSessions.id, id), eq(authSessions.userId, userId),
-      isNull(authSessions.revokedAt)))
-    .returning({ id: authSessions.id });
-  return rows.length === 1;
+  return db.transaction(async tx => {
+    const [session] = await tx.select({ id: authSessions.id, revokedAt: authSessions.revokedAt })
+      .from(authSessions).where(and(eq(authSessions.id, id), eq(authSessions.userId, userId))).for("update");
+    if (!session) return false;
+    if (!session.revokedAt) {
+      await tx.update(authSessions).set({ revokedAt: sql`now()` })
+        .where(and(eq(authSessions.id, id), eq(authSessions.userId, userId), isNull(authSessions.revokedAt)));
+    }
+    // Keep every revocation path consistent, including administrative/session-wide revocation.
+    await revokeNativeInstallationInTransaction(id, tx);
+    return !session.revokedAt;
+  });
 }

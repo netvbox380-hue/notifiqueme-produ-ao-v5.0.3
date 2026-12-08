@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { authSessions, nativeRefreshTokens } from "../../drizzle/schema";
+import { revokeNativeInstallationInTransaction } from "./nativeInstallations";
 import { getDb } from "../db";
 
 export const NATIVE_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -85,6 +86,10 @@ export async function revokeNativeRefreshSession(token: unknown) {
     if (!session) return false;
     if (!session.revokedAt) await tx.update(authSessions).set({ revokedAt: sql`clock_timestamp()` })
       .where(eq(authSessions.id, session.id));
+    // Release the provider-token claim in the same transaction as logout.
+    // Otherwise the next login gets a new installation but the unchanged FCM
+    // token remains owned by the old installation and cannot be rebound.
+    await revokeNativeInstallationInTransaction(session.id, tx);
     return true;
   });
 }
