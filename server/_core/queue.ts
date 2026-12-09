@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lte, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { jobQueue, notifications, pushSubscriptions, deliveries, schedules, users, userGroups, groups, files } from "../../drizzle/schema";
 import { sendPushToUsers } from "./push";
