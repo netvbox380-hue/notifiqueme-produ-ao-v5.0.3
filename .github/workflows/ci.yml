@@ -97,6 +97,7 @@ jobs:
           npm exec -- vitest run server/_core/nativeAuth.postgres.test.ts
           npm exec -- vitest run server/_core/nativeInstallations.postgres.test.ts
           npm exec -- vitest run server/_core/queue.postgres.test.ts
+          npm exec -- vitest run server/_core/queue.schedule-failure.postgres.test.ts
           npm exec -- vitest run server/_core/scheduleClaims.postgres.test.ts
         env:
           NODE_ENV: test
