@@ -26,36 +26,51 @@ function safeJsonParse<T>(s: string): T {
  * exhausted. A transient provider/database error must not publish a false
  * failure while the queue is still going to retry the same notification.
  */
-export async function recordTerminalScheduleDispatchFailure(
-  db: any,
+type ScheduleFailureAlert = {
+  scheduleId: number;
+  creatorId: number;
+  tenantId: number;
+  scheduleTitle: string;
+  status: "failed";
+  message: string;
+  targetCount: number;
+  successCount: number;
+  failureCount: number;
+  notificationId: number;
+  scheduledFor: Date | null;
+  executedAt: Date;
+};
+
+/** Update durable schedule state inside the same transaction as terminalizing its queue job. */
+async function markTerminalScheduleDispatchFailure(
+  executor: any,
   payloadStr: string,
   message: string,
-) {
+): Promise<ScheduleFailureAlert | null> {
   let payload: DispatchNotificationPayload;
   try {
     payload = safeJsonParse<DispatchNotificationPayload>(payloadStr);
   } catch {
-    return false;
+    return null;
   }
 
   const notificationId = Number(payload?.notificationId);
-  if (!Number.isSafeInteger(notificationId) || notificationId <= 0) return false;
+  if (!Number.isSafeInteger(notificationId) || notificationId <= 0) return null;
 
-  const [notification] = await db
+  const [notification] = await executor
     .select({
       id: notifications.id,
       scheduleId: notifications.scheduleId,
       tenantId: notifications.tenantId,
-      createdBy: notifications.createdBy,
       title: notifications.title,
     })
     .from(notifications)
     .where(eq(notifications.id, notificationId))
     .limit(1);
 
-  if (!notification?.scheduleId) return false;
+  if (!notification?.scheduleId) return null;
 
-  const [schedule] = await db
+  const [schedule] = await executor
     .select({
       id: schedules.id,
       tenantId: schedules.tenantId,
@@ -75,16 +90,14 @@ export async function recordTerminalScheduleDispatchFailure(
     ))
     .limit(1);
 
-  // A later recurrence or a completed retry may already have superseded this
-  // job. Never let an old worker overwrite the newer run's state.
   if (
     !schedule ||
     Number(schedule.lastNotificationId) !== notificationId ||
     schedule.lastRunStatus !== "processing"
-  ) return false;
+  ) return null;
 
   const failedAt = now();
-  const updated = await db
+  const updated = await executor
     .update(schedules)
     .set({
       lastRunAt: failedAt,
@@ -99,10 +112,9 @@ export async function recordTerminalScheduleDispatchFailure(
     ))
     .returning({ id: schedules.id });
 
-  if (!updated[0]) return false;
+  if (!updated[0]) return null;
 
-  await createScheduleAdminAlert({
-    db,
+  return {
     scheduleId: Number(schedule.id),
     creatorId: Number(schedule.createdBy),
     tenantId: Number(schedule.tenantId),
@@ -115,8 +127,20 @@ export async function recordTerminalScheduleDispatchFailure(
     notificationId,
     scheduledFor: schedule.scheduledFor,
     executedAt: failedAt,
-  });
+  };
+}
 
+/** Public integration-test seam; production calls the transactional helper above. */
+export async function recordTerminalScheduleDispatchFailure(
+  db: any,
+  payloadStr: string,
+  message: string,
+) {
+  const alert = await db.transaction((tx: any) =>
+    markTerminalScheduleDispatchFailure(tx, payloadStr, message),
+  );
+  if (!alert) return false;
+  await createScheduleAdminAlert({ db, ...alert });
   return true;
 }
 
@@ -184,33 +208,42 @@ export async function processJobs(opts?: { limit?: number }) {
 
     // A worker may have terminated after claiming a job. Expire exhausted
     // leases explicitly instead of leaving them permanently in "processing".
-    const exhaustedJobs = await db
-      .update(jobQueue)
-      .set({
-        status: "failed",
-        lockedAt: null,
-        lastError: "Worker interrompido; limite de tentativas de recuperação atingido",
-        updatedAt: claimedAt,
-      })
-      .where(
-        and(
-          eq(jobQueue.status, "processing"),
-          or(isNull(jobQueue.lockedAt), lte(jobQueue.lockedAt, cutoff)),
-          sql`${jobQueue.attempts} >= ${maxAttempts}`,
-        ),
-      )
-      .returning({ type: jobQueue.type, payload: jobQueue.payload });
+    const exhausted = await db.transaction(async (tx: any) => {
+      const rows = await tx
+        .update(jobQueue)
+        .set({
+          status: "failed",
+          lockedAt: null,
+          lastError: "Worker interrompido; limite de tentativas de recuperação atingido",
+          updatedAt: claimedAt,
+        })
+        .where(
+          and(
+            eq(jobQueue.status, "processing"),
+            or(isNull(jobQueue.lockedAt), lte(jobQueue.lockedAt, cutoff)),
+            sql`${jobQueue.attempts} >= ${maxAttempts}`,
+          ),
+        )
+        .returning({ type: jobQueue.type, payload: jobQueue.payload });
 
-    for (const exhausted of exhaustedJobs) {
-      if (exhausted.type !== "dispatch_notification") continue;
-      try {
-        await recordTerminalScheduleDispatchFailure(
-          db,
-          exhausted.payload,
+      const alerts: ScheduleFailureAlert[] = [];
+      for (const row of rows) {
+        if (row.type !== "dispatch_notification") continue;
+        const alert = await markTerminalScheduleDispatchFailure(
+          tx,
+          row.payload,
           "Worker interrompido; limite de tentativas de recuperação atingido. A mensagem pode já estar disponível na caixa de entrada e o push pode ter sido aceito antes da interrupção.",
         );
+        if (alert) alerts.push(alert);
+      }
+      return alerts;
+    });
+
+    for (const alert of exhausted) {
+      try {
+        await createScheduleAdminAlert({ db, ...alert });
       } catch (error) {
-        console.error("[QUEUE] não foi possível registrar falha terminal do agendamento", error);
+        console.error("[QUEUE] não foi possível criar alerta de falha terminal do agendamento", error);
       }
     }
 
@@ -287,31 +320,37 @@ export async function processJobs(opts?: { limit?: number }) {
       const nextRunAt = new Date(Date.now() + backoffMs);
       const terminal = claimAttempts >= maxAttempts;
 
-      const updated = await db
-        .update(jobQueue)
-        .set({
-          status: terminal ? "failed" : "queued",
-          lastError: msg.slice(0, 5000),
-          lockedAt: null,
-          runAt: terminal ? job.runAt : nextRunAt,
-          updatedAt: now(),
-        })
-        .where(
-          and(
-            eq(jobQueue.id, job.id),
-            eq(jobQueue.status, "processing"),
-            eq(jobQueue.lockedAt, claimedAt),
-          ),
-        )
-        .returning({ id: jobQueue.id });
+      let terminalAlert: ScheduleFailureAlert | null = null;
+      await db.transaction(async (tx: any) => {
+        const updated = await tx
+          .update(jobQueue)
+          .set({
+            status: terminal ? "failed" : "queued",
+            lastError: msg.slice(0, 5000),
+            lockedAt: null,
+            runAt: terminal ? job.runAt : nextRunAt,
+            updatedAt: now(),
+          })
+          .where(
+            and(
+              eq(jobQueue.id, job.id),
+              eq(jobQueue.status, "processing"),
+              eq(jobQueue.lockedAt, claimedAt),
+            ),
+          )
+          .returning({ id: jobQueue.id });
 
-      // Only the worker that still owns the lease may finalize the schedule.
-      // Intermediate failures remain processing while the queue retries.
-      if (terminal && updated[0] && job.type === "dispatch_notification") {
+        // Queue terminal state and schedule failure commit or roll back together.
+        if (terminal && updated[0] && job.type === "dispatch_notification") {
+          terminalAlert = await markTerminalScheduleDispatchFailure(tx, job.payload, msg);
+        }
+      });
+
+      if (terminalAlert) {
         try {
-          await recordTerminalScheduleDispatchFailure(db, job.payload, msg);
+          await createScheduleAdminAlert({ db, ...terminalAlert });
         } catch (failureError) {
-          console.error("[QUEUE] não foi possível registrar falha terminal do agendamento", failureError);
+          console.error("[QUEUE] não foi possível criar alerta de falha terminal do agendamento", failureError);
         }
       }
 
