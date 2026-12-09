@@ -88,10 +88,17 @@ internal class NativeInboxPeriodicSyncWorker(
     context: Context,
     parameters: WorkerParameters,
 ) : Worker(context, parameters) {
-    override fun doWork(): Result = when (NativeInboxSyncCoordinator.run { NativeInboxSyncRunner.run(applicationContext) }) {
-        NativeInboxSyncOutcome.SUCCESS -> Result.success()
-        NativeInboxSyncOutcome.RETRY -> Result.retry()
-        NativeInboxSyncOutcome.FAILURE -> Result.failure()
+    override fun doWork(): Result {
+        // The visible Inbox owns foreground refresh; periodic recovery must not advance
+        // the notification watermark until the app has left the foreground.
+        if (NativeInboxSyncExecutionPolicy.shouldDefer(NativeInboxProcessLifecycle.isForeground())) {
+            return Result.retry()
+        }
+        return when (NativeInboxSyncCoordinator.run { NativeInboxSyncRunner.run(applicationContext) }) {
+            NativeInboxSyncOutcome.SUCCESS -> Result.success()
+            NativeInboxSyncOutcome.RETRY -> Result.retry()
+            NativeInboxSyncOutcome.FAILURE -> Result.failure()
+        }
     }
 }
 
