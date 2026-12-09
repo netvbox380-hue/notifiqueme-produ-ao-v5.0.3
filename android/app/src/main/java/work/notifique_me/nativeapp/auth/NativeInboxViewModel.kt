@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
+import work.notifique_me.nativeapp.NativeInboxSyncCoordinator
 import java.io.IOException
 
 internal sealed interface NativeInboxUiState {
@@ -27,7 +28,7 @@ internal sealed interface NativeInboxUiState {
     ) : NativeInboxUiState
 }
 
-/** Foreground inbox access uses the same encrypted session vault as authentication and FCM sync. */
+/** Foreground Inbox and background reconciliation share one process-wide session/network lock. */
 internal class NativeInboxViewModel(application: Application) : AndroidViewModel(application) {
     private val api = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let(::NativeAuthApi)
     private val store = KeystoreSessionStore(application)
@@ -59,8 +60,10 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         requestJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
-                    val session = manager.refreshIfNeeded()
-                    fetchPage(session, null)
+                    NativeInboxSyncCoordinator.runForeground {
+                        val session = manager.refreshIfNeeded()
+                        fetchPage(session, null)
+                    }
                 }
                 mutableState.value = NativeInboxUiState.Loaded(
                     items = page.items,
@@ -95,8 +98,10 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         requestJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
-                    val session = manager?.refreshIfNeeded() ?: throw NativeAuthException(401, "Sessão ausente")
-                    fetchPage(session, cursor)
+                    NativeInboxSyncCoordinator.runForeground {
+                        val session = manager?.refreshIfNeeded() ?: throw NativeAuthException(401, "Sessão ausente")
+                        fetchPage(session, cursor)
+                    }
                 }
                 val latest = mutableState.value as? NativeInboxUiState.Loaded ?: current
                 val known = latest.items.mapTo(mutableSetOf()) { it.deliveryId }
@@ -134,14 +139,16 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         requestJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
-                    val session = manager.refreshIfNeeded()
-                    try {
-                        api.markInboxRead(session, deliveryId)
-                    } catch (unauthorized: NativeAuthException) {
-                        if (!unauthorized.isUnauthorized) throw unauthorized
-                        api.markInboxRead(manager.refreshIfNeeded(session.accessToken), deliveryId)
+                    NativeInboxSyncCoordinator.runForeground {
+                        val session = manager.refreshIfNeeded()
+                        try {
+                            api.markInboxRead(session, deliveryId)
+                        } catch (unauthorized: NativeAuthException) {
+                            if (!unauthorized.isUnauthorized) throw unauthorized
+                            api.markInboxRead(manager.refreshIfNeeded(session.accessToken), deliveryId)
+                        }
+                        fetchPageAfterRead()
                     }
-                    fetchPageAfterRead()
                 }
                 mutableState.value = NativeInboxUiState.Loaded(page.items, page.unreadCount, page.nextBeforeDeliveryId)
             } catch (error: Exception) {
