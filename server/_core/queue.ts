@@ -62,7 +62,7 @@ export async function enqueueJob(params: {
     });
   } catch (e: any) {
     // Preserve the existing idempotent behavior for a previously enqueued key.
-    if (String(e?.message || "").toLowerCase().includes("duplicate")) return;
+    if (!params.executor && String(e?.message || "").toLowerCase().includes("duplicate")) return;
     throw e;
   }
 }
