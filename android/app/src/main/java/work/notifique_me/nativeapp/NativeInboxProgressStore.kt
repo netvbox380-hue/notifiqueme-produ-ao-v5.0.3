@@ -2,6 +2,7 @@ package work.notifique_me.nativeapp
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.io.IOException
 
 /** Stores only numeric delivery cursors, never inbox content or credentials. */
 internal data class NativeInboxProgressState(
@@ -17,6 +18,8 @@ internal data class NativeInboxProgressState(
         require(scanActive || (scanTarget == 0L && beforeDeliveryId == null))
     }
 }
+
+internal class NativeInboxProgressException : IOException("Could not persist inbox notification progress")
 
 internal interface NativeInboxProgressStore {
     fun read(installationId: String): NativeInboxProgressState
@@ -52,7 +55,7 @@ internal class SharedPreferencesNativeInboxProgressStore(context: Context) : Nat
             .putLong(prefix + "scan_target", state.scanTarget)
         if (state.beforeDeliveryId == null) editor.remove(prefix + "cursor")
         else editor.putLong(prefix + "cursor", state.beforeDeliveryId)
-        check(editor.commit()) { "Could not persist inbox notification progress" }
+        if (!editor.commit()) throw NativeInboxProgressException()
     }
 
     private fun keyPrefix(installationId: String): String {
