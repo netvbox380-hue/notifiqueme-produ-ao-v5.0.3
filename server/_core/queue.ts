@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { jobQueue, notifications, pushSubscriptions, deliveries, schedules, users, userGroups, groups, files } from "../../drizzle/schema";
 import { sendPushToUsers } from "./push";
-import { syncScheduleAdminAlert } from "./adminAlerts";
+import { createScheduleAdminAlert, syncScheduleAdminAlert } from "./adminAlerts";
 import { resolveRecipientIds, validateExplicitRecipientIds } from "./recipientScope";
 import { assertUploadsConfirmed } from "./uploadLifecycle";
 
@@ -19,6 +19,105 @@ function now() {
 
 function safeJsonParse<T>(s: string): T {
   return JSON.parse(s) as T;
+}
+
+/**
+ * Mark a scheduled dispatch as failed only after its queue retry budget is
+ * exhausted. A transient provider/database error must not publish a false
+ * failure while the queue is still going to retry the same notification.
+ */
+export async function recordTerminalScheduleDispatchFailure(
+  db: any,
+  payloadStr: string,
+  message: string,
+) {
+  let payload: DispatchNotificationPayload;
+  try {
+    payload = safeJsonParse<DispatchNotificationPayload>(payloadStr);
+  } catch {
+    return false;
+  }
+
+  const notificationId = Number(payload?.notificationId);
+  if (!Number.isSafeInteger(notificationId) || notificationId <= 0) return false;
+
+  const [notification] = await db
+    .select({
+      id: notifications.id,
+      scheduleId: notifications.scheduleId,
+      tenantId: notifications.tenantId,
+      createdBy: notifications.createdBy,
+      title: notifications.title,
+    })
+    .from(notifications)
+    .where(eq(notifications.id, notificationId))
+    .limit(1);
+
+  if (!notification?.scheduleId) return false;
+
+  const [schedule] = await db
+    .select({
+      id: schedules.id,
+      tenantId: schedules.tenantId,
+      createdBy: schedules.createdBy,
+      title: schedules.title,
+      scheduledFor: schedules.scheduledFor,
+      lastNotificationId: schedules.lastNotificationId,
+      lastRunStatus: schedules.lastRunStatus,
+      lastTargetCount: schedules.lastTargetCount,
+      lastSuccessCount: schedules.lastSuccessCount,
+      lastFailureCount: schedules.lastFailureCount,
+    })
+    .from(schedules)
+    .where(and(
+      eq(schedules.id, notification.scheduleId),
+      eq(schedules.tenantId, notification.tenantId),
+    ))
+    .limit(1);
+
+  // A later recurrence or a completed retry may already have superseded this
+  // job. Never let an old worker overwrite the newer run's state.
+  if (
+    !schedule ||
+    Number(schedule.lastNotificationId) !== notificationId ||
+    schedule.lastRunStatus !== "processing"
+  ) return false;
+
+  const failedAt = now();
+  const updated = await db
+    .update(schedules)
+    .set({
+      lastRunAt: failedAt,
+      lastRunStatus: "failed",
+      lastRunMessage: String(message).slice(0, 5000),
+    })
+    .where(and(
+      eq(schedules.id, schedule.id),
+      eq(schedules.tenantId, notification.tenantId),
+      eq(schedules.lastNotificationId, notificationId),
+      eq(schedules.lastRunStatus, "processing"),
+    ))
+    .returning({ id: schedules.id });
+
+  if (!updated[0]) return false;
+
+  await createScheduleAdminAlert({
+    db,
+    scheduleId: Number(schedule.id),
+    creatorId: Number(schedule.createdBy),
+    tenantId: Number(schedule.tenantId),
+    scheduleTitle: String(schedule.title || notification.title || `Agendamento #${schedule.id}`),
+    status: "failed",
+    message: String(message).slice(0, 1000),
+    targetCount: Number(schedule.lastTargetCount || 0),
+    successCount: Number(schedule.lastSuccessCount || 0),
+    failureCount: Number(schedule.lastFailureCount || 0),
+    notificationId,
+    scheduledFor: schedule.scheduledFor,
+    executedAt: failedAt,
+  });
+
+  return true;
 }
 
 /**
@@ -85,7 +184,7 @@ export async function processJobs(opts?: { limit?: number }) {
 
     // A worker may have terminated after claiming a job. Expire exhausted
     // leases explicitly instead of leaving them permanently in "processing".
-    await db
+    const exhaustedJobs = await db
       .update(jobQueue)
       .set({
         status: "failed",
@@ -99,7 +198,21 @@ export async function processJobs(opts?: { limit?: number }) {
           or(isNull(jobQueue.lockedAt), lte(jobQueue.lockedAt, cutoff)),
           sql`${jobQueue.attempts} >= ${maxAttempts}`,
         ),
-      );
+      )
+      .returning({ type: jobQueue.type, payload: jobQueue.payload });
+
+    for (const exhausted of exhaustedJobs) {
+      if (exhausted.type !== "dispatch_notification") continue;
+      try {
+        await recordTerminalScheduleDispatchFailure(
+          db,
+          exhausted.payload,
+          "Worker interrompido; limite de tentativas de recuperação atingido. A mensagem pode já estar disponível na caixa de entrada e o push pode ter sido aceito antes da interrupção.",
+        );
+      } catch (error) {
+        console.error("[QUEUE] não foi possível registrar falha terminal do agendamento", error);
+      }
+    }
 
     const eligible = claimableJobPredicate(cutoff);
     const next = await db
@@ -174,7 +287,7 @@ export async function processJobs(opts?: { limit?: number }) {
       const nextRunAt = new Date(Date.now() + backoffMs);
       const terminal = claimAttempts >= maxAttempts;
 
-      await db
+      const updated = await db
         .update(jobQueue)
         .set({
           status: terminal ? "failed" : "queued",
@@ -189,7 +302,18 @@ export async function processJobs(opts?: { limit?: number }) {
             eq(jobQueue.status, "processing"),
             eq(jobQueue.lockedAt, claimedAt),
           ),
-        );
+        )
+        .returning({ id: jobQueue.id });
+
+      // Only the worker that still owns the lease may finalize the schedule.
+      // Intermediate failures remain processing while the queue retries.
+      if (terminal && updated[0] && job.type === "dispatch_notification") {
+        try {
+          await recordTerminalScheduleDispatchFailure(db, job.payload, msg);
+        } catch (failureError) {
+          console.error("[QUEUE] não foi possível registrar falha terminal do agendamento", failureError);
+        }
+      }
 
       // keep going
     }
@@ -281,49 +405,15 @@ async function handleJob(type: JobType, payloadStr: string) {
     }
 
     const dispatchedAt = now();
-    let pushResult;
-
-    try {
-      pushResult = await sendPushToUsers({
-        tenantId: n.tenantId,
-        userIds,
-        title: n.title,
-        content: n.content,
-        notificationId: n.id,
-      });
-    } catch (err: any) {
-      const msg = String(err?.stack || err?.message || err).slice(0, 5000);
-      if (n.scheduleId) {
-        await db
-          .update(schedules)
-          .set({
-            lastRunAt: dispatchedAt,
-            lastRunStatus: "failed",
-            lastRunMessage: msg,
-            lastNotificationId: n.id,
-            lastTargetCount: userIds.length,
-            lastSuccessCount: 0,
-            lastFailureCount: userIds.length,
-          })
-          .where(eq(schedules.id, n.scheduleId));
-
-        await syncScheduleAdminAlert({
-          db,
-          scheduleId: Number(n.scheduleId),
-          creatorId: Number(n.createdBy),
-          tenantId: Number(n.tenantId),
-          scheduleTitle: String(n.title || `Agendamento #${n.scheduleId}`),
-          status: "failed",
-          message: msg,
-          targetCount: userIds.length,
-          successCount: 0,
-          failureCount: userIds.length,
-          notificationId: Number(n.id),
-          executedAt: dispatchedAt,
-        });
-      }
-      throw err;
-    }
+    // Any thrown error is retried by the durable queue. The schedule is marked
+    // failed only when that retry budget is exhausted, not on the first error.
+    const pushResult = await sendPushToUsers({
+      tenantId: n.tenantId,
+      userIds,
+      title: n.title,
+      content: n.content,
+      notificationId: n.id,
+    });
 
     const pushSentUserIds = Array.from(new Set(pushResult?.sentUserIds ?? []));
     const pushFailedUserIds = Array.from(new Set(pushResult?.failedUserIds ?? []));
@@ -384,7 +474,7 @@ async function handleJob(type: JobType, payloadStr: string) {
       const finalStatus = pushFailedCount > 0 ? "partial" : "sent";
       const finalMessage = messageParts.length ? messageParts.join(" • ") : "Entregue na caixa de entrada";
 
-      await db
+      const scheduleUpdated = await db
         .update(schedules)
         .set({
           lastRunAt: dispatchedAt,
@@ -395,22 +485,31 @@ async function handleJob(type: JobType, payloadStr: string) {
           lastSuccessCount: successCount,
           lastFailureCount: failureCount,
         })
-        .where(eq(schedules.id, n.scheduleId));
+        .where(and(
+          eq(schedules.id, n.scheduleId),
+          eq(schedules.tenantId, n.tenantId),
+          eq(schedules.lastNotificationId, n.id),
+          eq(schedules.lastRunStatus, "processing"),
+        ))
+        .returning({ id: schedules.id });
 
-      await syncScheduleAdminAlert({
-        db,
-        scheduleId: Number(n.scheduleId),
-        creatorId: Number(n.createdBy),
-        tenantId: Number(n.tenantId),
-        scheduleTitle: String(n.title || `Agendamento #${n.scheduleId}`),
-        status: finalStatus,
-        message: finalMessage,
-        targetCount: userIds.length,
-        successCount,
-        failureCount,
-        notificationId: Number(n.id),
-        executedAt: dispatchedAt,
-      });
+      // A retry after a completed dispatch must not create another admin alert.
+      if (scheduleUpdated[0]) {
+        await syncScheduleAdminAlert({
+          db,
+          scheduleId: Number(n.scheduleId),
+          creatorId: Number(n.createdBy),
+          tenantId: Number(n.tenantId),
+          scheduleTitle: String(n.title || `Agendamento #${n.scheduleId}`),
+          status: finalStatus,
+          message: finalMessage,
+          targetCount: userIds.length,
+          successCount,
+          failureCount,
+          notificationId: Number(n.id),
+          executedAt: dispatchedAt,
+        });
+      }
     }
 
     return;
