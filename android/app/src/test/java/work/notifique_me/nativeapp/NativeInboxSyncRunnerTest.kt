@@ -275,6 +275,45 @@ class NativeInboxSyncRunnerTest {
         assertNull(progress.value.beforeDeliveryId)
     }
 
+    @Test fun enteringForegroundMidPageDoesNotAdvanceNotificationWatermark() {
+        val remote = FakeRemote().apply { pages = ArrayDeque(listOf(page(listOf(42L), null))) }
+        val progress = MemoryProgress()
+        var foreground = false
+        var dispatched = 0
+        val first = NativeInboxSyncRunner.run(
+            "https://api.example.test",
+            MemoryStore(session()),
+            remote,
+            remote,
+            progress,
+            shouldDefer = { foreground },
+        ) {
+            dispatched++
+            foreground = true
+        }
+
+        assertEquals(NativeInboxSyncOutcome.RETRY, first)
+        assertEquals(1, dispatched)
+        assertTrue(progress.value.scanActive)
+        assertEquals(0L, progress.value.watermark)
+        assertNull(progress.value.beforeDeliveryId)
+
+        foreground = false
+        val second = NativeInboxSyncRunner.run(
+            "https://api.example.test",
+            MemoryStore(session()),
+            remote,
+            remote,
+            progress,
+            shouldDefer = { foreground },
+        ) { dispatched++ }
+
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, second)
+        assertEquals(1, dispatched)
+        assertEquals(42L, progress.value.watermark)
+        assertEquals(false, progress.value.scanActive)
+    }
+
     @Test fun emptyApiOriginIsNoOpEvenWithoutSession() {
         val remote = FakeRemote()
         assertEquals(NativeInboxSyncOutcome.SUCCESS,
