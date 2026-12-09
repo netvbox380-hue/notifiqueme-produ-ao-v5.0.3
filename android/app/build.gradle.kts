@@ -6,11 +6,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val firebaseConfigPresent = file("google-services.json").isFile
+// Each Android applicationId has its own Firebase registration and config.
+// Keep the files in variant source sets so debug can never consume production config.
+val debugFirebaseConfigPresent = file("src/debug/google-services.json").isFile
+val releaseFirebaseConfigPresent = file("src/release/google-services.json").isFile
 
-// Firebase is deliberately optional: CI/debug without the ignored client config
-// remains installable, while configured local/CI builds generate Firebase resources.
-if (firebaseConfigPresent) {
+if (debugFirebaseConfigPresent || releaseFirebaseConfigPresent) {
     apply(plugin = "com.google.gms.google-services")
 }
 
@@ -27,17 +28,18 @@ android {
         val apiOrigin = providers.gradleProperty("notifiqueMeApiOrigin").orElse("").get()
         require(apiOrigin.isEmpty() || (URI(apiOrigin).let { it.scheme == "https" && it.host != null && it.userInfo == null && it.rawQuery == null && it.rawFragment == null && (it.path.isEmpty() || it.path == "/") })) { "Invalid HTTPS API origin" }
         buildConfigField("String", "API_ORIGIN", "\"" + apiOrigin.trimEnd('/') + "\"")
-        buildConfigField("boolean", "FIREBASE_CONFIGURED", firebaseConfigPresent.toString())
     }
     buildTypes {
         debug {
             applicationIdSuffix = ".native.debug"
             versionNameSuffix = "-debug"
             resValue("string", "app_name", "Notifique-me (Nativo Teste)")
+            buildConfigField("boolean", "FIREBASE_CONFIGURED", debugFirebaseConfigPresent.toString())
         }
         release {
             resValue("string", "app_name", "Notifique-me")
             isMinifyEnabled = false
+            buildConfigField("boolean", "FIREBASE_CONFIGURED", releaseFirebaseConfigPresent.toString())
         }
     }
     compileOptions {
