@@ -19,6 +19,7 @@ import { checkAndConsumeCredits } from "./credits";
 import { getTenantStatusInfo } from "./tenantAccess";
 import { ENV } from "./env";
 import { enqueueJob, processJobs } from "./queue";
+import { claimScheduleExecution } from "./scheduleClaims";
 import { createScheduleAdminAlert } from "./adminAlerts";
 import { resolveRecipientIds } from "./recipientScope";
 import { lockConfirmedUploadReferences } from "./uploadLifecycle";
@@ -128,21 +129,12 @@ async function executeSchedules(limit: number) {
     const isFreshProcessing = s.lastRunStatus === "processing" && lastRunAt.getTime() > staleProcessingCutoff.getTime();
     if (isFreshProcessing) continue;
 
-    const claimed = await db
-      .update(schedules)
-      .set({
-        lastRunStatus: "processing",
-        lastRunAt: now as any,
-        lastRunMessage: null,
-      })
-      .where(
-        and(
-          eq(schedules.id, s.id),
-          eq(schedules.isActive, true),
-          dueNow
-        )
-      )
-      .returning({ id: schedules.id });
+    const claimed = await claimScheduleExecution(
+      db,
+      Number(s.id),
+      staleProcessingCutoff,
+      now,
+    );
 
     if (!claimed[0]?.id) continue;
 
