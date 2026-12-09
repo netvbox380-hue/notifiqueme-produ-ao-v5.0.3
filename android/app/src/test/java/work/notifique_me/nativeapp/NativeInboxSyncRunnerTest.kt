@@ -174,7 +174,7 @@ class NativeInboxSyncRunnerTest {
     }
 
     @Test fun authenticatedInboxPageIsPassedToNotificationConsumerOnce() {
-        val remote = FakeRemote()
+        val remote = FakeRemote().apply { pages = ArrayDeque(listOf(page(listOf(42L), null))) }
         var consumed = 0
         val outcome = NativeInboxSyncRunner.run(
             "https://api.example.test",
