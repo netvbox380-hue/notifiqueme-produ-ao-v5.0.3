@@ -96,6 +96,7 @@ jobs:
           npm exec -- vitest run server/_core/nativeRefresh.postgres.test.ts
           npm exec -- vitest run server/_core/nativeAuth.postgres.test.ts
           npm exec -- vitest run server/_core/nativeInstallations.postgres.test.ts
+          npm exec -- vitest run server/_core/queue.postgres.test.ts
         env:
           NODE_ENV: test
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
