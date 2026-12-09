@@ -129,6 +129,7 @@ internal object NativeInboxSyncRunner {
                 }
             }
 
+            var firstPage: NativeInboxPage? = null
             var progress = progressStore.read(installationId)
             if (!progress.initialized) {
                 val baselinePage = fetchPage(null)
@@ -139,6 +140,7 @@ internal object NativeInboxSyncRunner {
 
             if (!progress.scanActive) {
                 val newestPage = fetchPage(null)
+                firstPage = newestPage
                 val newestId = newestPage.items.maxOfOrNull { it.deliveryId } ?: progress.watermark
                 if (newestId <= progress.watermark) return NativeInboxSyncOutcome.SUCCESS
                 progress = NativeInboxProgressState(true, progress.watermark, true, newestId, null)
@@ -147,7 +149,8 @@ internal object NativeInboxSyncRunner {
 
             var pagesProcessed = 0
             while (pagesProcessed < MAX_NOTIFICATION_PAGES) {
-                val currentPage = fetchPage(progress.beforeDeliveryId)
+                val currentPage = firstPage ?: fetchPage(progress.beforeDeliveryId)
+                firstPage = null
                 val pageMaximum = currentPage.items.maxOfOrNull { it.deliveryId } ?: progress.scanTarget
                 if (pageMaximum > progress.scanTarget) {
                     progress = progress.copy(scanTarget = pageMaximum)
