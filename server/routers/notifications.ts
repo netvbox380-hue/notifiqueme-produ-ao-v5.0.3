@@ -19,7 +19,7 @@ import { checkAndConsumeCredits, getTenantPlanLimits } from "../_core/credits";
 import { storageGet } from "../storage";
 import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
-import { sendPushToUsers } from "../_core/push";
+import { enqueueJob, processJobs } from "../_core/queue";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
 import { confirmAuthorizedUploadBatch, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 import { resolveRecipientIds } from "../_core/recipientScope";
@@ -961,101 +961,37 @@ export const notificationsRouter = router({
           })) as any,
         );
 
+        // The durable dispatch job commits with the notification, credits,
+        // attachments and inbox rows. A process crash after commit cannot
+        // silently lose the push attempt.
+        await enqueueJob({
+          type: "dispatch_notification",
+          payload: { notificationId: createdId, userIds },
+          runAt: now,
+          dedupeKey: `notification:${createdId}:dispatch`,
+          executor: tx,
+        });
+
         return createdId;
       });
 
-      // Push é externo ao banco e só roda depois do commit. A inbox já está
-      // persistida mesmo quando o dispositivo não possui subscription.
-      // Native FCM carries only an authenticated-inbox wake-up hint. It is
-      // dispatched after the database transaction commits and is independent
-      // of Web Push delivery/accounting. The server-side feature flag is off
-      // by default; provider failures are contained by the dispatcher.
-      const pushResult = await sendPushToUsers({
-        tenantId,
-        userIds,
-        title: "Nova mensagem",
-        content: input.title,
-        notificationId,
-      });
-
-      // Atualiza somente o estado do canal push. Falha nessa auditoria não
-      // desfaz a mensagem já confirmada e disponível na inbox.
+      // Try to dispatch promptly, but keep the durable job as the source of
+      // truth. The scheduled worker retries transient failures with backoff.
       try {
-        if (pushResult.sentUserIds.length) {
-          await db
-            .update(deliveries)
-            .set({ status: "delivered", errorMessage: null } as any)
-            .where(
-              and(
-                eq(deliveries.tenantId, tenantId),
-                eq(deliveries.notificationId, notificationId),
-                inArray(deliveries.userId, pushResult.sentUserIds),
-              ),
-            );
-        }
-
-        if (pushResult.skippedUserIds.length) {
-          await db
-            .update(deliveries)
-            .set({
-              status: "sent",
-              errorMessage: "Sem subscription push ativa; mensagem disponível na caixa de entrada",
-            } as any)
-            .where(
-              and(
-                eq(deliveries.tenantId, tenantId),
-                eq(deliveries.notificationId, notificationId),
-                inArray(deliveries.userId, pushResult.skippedUserIds),
-              ),
-            );
-        }
-
-        for (const userId of pushResult.failedUserIds) {
-          await db
-            .update(deliveries)
-            .set({
-              status: "failed",
-              errorMessage:
-                pushResult.errorsByUserId[userId] ||
-                "Falha no push; mensagem disponível na caixa de entrada",
-            } as any)
-            .where(
-              and(
-                eq(deliveries.tenantId, tenantId),
-                eq(deliveries.notificationId, notificationId),
-                eq(deliveries.userId, userId),
-              ),
-            );
-        }
-      } catch (statusError) {
-        console.error("[PUSH] falha ao registrar status das deliveries", {
+        await processJobs({ limit: 1 });
+      } catch (dispatchError) {
+        console.error("[PUSH] despacho imediato adiado para retry da fila", {
           tenantId,
           notificationId,
-          error: statusError,
+          error: dispatchError,
         });
       }
-
-      console.info("[PUSH] despacho concluído", {
-        tenantId,
-        notificationId,
-        recipients: userIds.length,
-        sent: pushResult.sentUserIds.length,
-        failed: pushResult.failedUserIds.length,
-        skipped: pushResult.skippedUserIds.length,
-        pushConfigured: pushResult.pushConfigured,
-        errorsByUserId: pushResult.errorsByUserId,
-      });
 
       return {
         success: true,
         notificationId,
         queued: userIds.length,
-        push: {
-          configured: pushResult.pushConfigured,
-          sent: pushResult.sentUserIds.length,
-          failed: pushResult.failedUserIds.length,
-          skipped: pushResult.skippedUserIds.length,
-        },
+        push: { queued: true },
       };
     }),
 
