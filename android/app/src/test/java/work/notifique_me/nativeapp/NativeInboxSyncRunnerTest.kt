@@ -183,7 +183,7 @@ class NativeInboxSyncRunnerTest {
             remote,
         ) { page ->
             consumed++
-            assertEquals(0, page.items.size)
+            assertEquals(1, page.items.size)
         }
         assertEquals(NativeInboxSyncOutcome.SUCCESS, outcome)
         assertEquals(1, consumed)
