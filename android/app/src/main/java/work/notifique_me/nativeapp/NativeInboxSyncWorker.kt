@@ -36,7 +36,7 @@ internal object NativeInboxSyncScheduler {
             .build()
 
         WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+            .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 }
 
@@ -148,6 +148,11 @@ internal object NativeInboxSyncRunner {
             var pagesProcessed = 0
             while (pagesProcessed < MAX_NOTIFICATION_PAGES) {
                 val currentPage = fetchPage(progress.beforeDeliveryId)
+                val pageMaximum = currentPage.items.maxOfOrNull { it.deliveryId } ?: progress.scanTarget
+                if (pageMaximum > progress.scanTarget) {
+                    progress = progress.copy(scanTarget = pageMaximum)
+                    progressStore.write(installationId, progress)
+                }
                 val newerItems = currentPage.items.filter { it.deliveryId > progress.watermark }
                 if (newerItems.isNotEmpty()) {
                     val delivered = manager.runIfInstallationActive(installationId) {
