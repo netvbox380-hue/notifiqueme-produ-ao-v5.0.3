@@ -65,7 +65,7 @@ internal class NativeInboxSyncWorker(
 
 /** Reopens the encrypted vault for every run and never persists inbox response data. */
 internal object NativeInboxSyncRunner {
-    private const val MAX_NOTIFICATION_PAGES = 10 // 500 deliveries, within the 512-ID dedupe ledger.
+    private const val MAX_NOTIFICATION_PAGES = 10 // Bounded execution; continuation resumes from a persisted cursor.
 
     fun run(context: Context): NativeInboxSyncOutcome {
         val origin = BuildConfig.API_ORIGIN
@@ -82,6 +82,7 @@ internal object NativeInboxSyncRunner {
             KeystoreSessionStore(context.applicationContext),
             api,
             api,
+            progressStore = SharedPreferencesNativeInboxProgressStore(context.applicationContext),
         ) { page ->
             // Notification failures are best-effort; they must not turn a successful authenticated
             // reconciliation into an endless network retry.
@@ -95,6 +96,7 @@ internal object NativeInboxSyncRunner {
         store: SessionStore,
         sessionRemote: SessionRemote,
         inboxRemote: NativeInboxRemote,
+        progressStore: NativeInboxProgressStore = InMemoryNativeInboxProgressStore(),
         onInboxPage: (NativeInboxPage) -> Unit = {},
     ): NativeInboxSyncOutcome {
         if (origin.isBlank()) return NativeInboxSyncOutcome.SUCCESS
@@ -127,21 +129,44 @@ internal object NativeInboxSyncRunner {
                 }
             }
 
-            var currentPage = fetchPage(null)
+            var progress = progressStore.read(installationId)
+            if (!progress.initialized) {
+                val baselinePage = fetchPage(null)
+                val baseline = baselinePage.items.maxOfOrNull { it.deliveryId } ?: 0L
+                progressStore.write(installationId, NativeInboxProgressState(initialized = true, watermark = baseline))
+                return NativeInboxSyncOutcome.SUCCESS
+            }
+
+            if (!progress.scanActive) {
+                val newestPage = fetchPage(null)
+                val newestId = newestPage.items.maxOfOrNull { it.deliveryId } ?: progress.watermark
+                if (newestId <= progress.watermark) return NativeInboxSyncOutcome.SUCCESS
+                progress = NativeInboxProgressState(true, progress.watermark, true, newestId, null)
+                progressStore.write(installationId, progress)
+            }
+
             var pagesProcessed = 0
-            while (true) {
-                // Logout/revocation may happen while the authenticated HTTP request is in flight.
-                // Serialize notification side effects with the vault tombstone so a page returned
-                // concurrently with logout can never produce a post-logout local notification.
-                val delivered = manager.runIfInstallationActive(installationId) {
-                    onInboxPage(currentPage)
+            while (pagesProcessed < MAX_NOTIFICATION_PAGES) {
+                val currentPage = fetchPage(progress.beforeDeliveryId)
+                val newerItems = currentPage.items.filter { it.deliveryId > progress.watermark }
+                if (newerItems.isNotEmpty()) {
+                    val delivered = manager.runIfInstallationActive(installationId) {
+                        onInboxPage(currentPage.copy(items = newerItems))
+                    }
+                    if (!delivered) return NativeInboxSyncOutcome.SUCCESS
                 }
-                if (!delivered) break
                 pagesProcessed++
                 val cursor = currentPage.nextBeforeDeliveryId
-                if (cursor == null || pagesProcessed >= MAX_NOTIFICATION_PAGES) break
-                currentPage = fetchPage(cursor)
+                if (cursor == null || cursor <= progress.watermark) {
+                    progressStore.write(installationId, NativeInboxProgressState(
+                        initialized = true, watermark = maxOf(progress.watermark, progress.scanTarget),
+                    ))
+                    return NativeInboxSyncOutcome.SUCCESS
+                }
+                progress = progress.copy(beforeDeliveryId = cursor)
+                progressStore.write(installationId, progress)
             }
+            NativeInboxSyncOutcome.RETRY
             NativeInboxSyncOutcome.SUCCESS
         } catch (error: Exception) {
             if (NativeInboxSyncPolicy.shouldRetry(error)) NativeInboxSyncOutcome.RETRY
