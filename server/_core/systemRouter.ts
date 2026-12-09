@@ -219,6 +219,39 @@ async function executeSchedules(limit: number) {
 
         const id = inserted[0]?.id;
         if (!id) throw new Error("Não foi possível criar a notificação agendada");
+
+        // Notification, dispatch job and schedule advancement commit together.
+        // A process crash can therefore leave either all three persisted or none.
+        const runKey = coerceDate(s.nextRunAt ?? s.scheduledFor, now).toISOString();
+        await enqueueJob({
+          type: "dispatch_notification",
+          payload: { notificationId: id, userIds },
+          runAt: now,
+          dedupeKey: `schedule:${s.id}:run:${runKey}`,
+          executor: tx,
+        });
+
+        const scheduleProgress: Record<string, unknown> = {
+          lastRunAt: now as any,
+          lastRunStatus: "processing",
+          lastRunMessage: "Mensagem programada em processamento",
+          lastNotificationId: id,
+          lastTargetCount: userIds.length,
+          lastSuccessCount: 0,
+          lastFailureCount: 0,
+          lastExecutedAt: now as any,
+        };
+        if (s.recurrence === "none") {
+          scheduleProgress.isActive = false;
+          scheduleProgress.nextRunAt = null;
+        } else {
+          scheduleProgress.nextRunAt = addRecurrence(base, s.recurrence) as any;
+        }
+        await tx
+          .update(schedules)
+          .set(scheduleProgress as any)
+          .where(eq(schedules.id, s.id));
+
         return id;
       });
     } catch (err: any) {
@@ -273,48 +306,9 @@ async function executeSchedules(limit: number) {
 
     if (!notificationId) continue;
 
-    await db
-      .update(schedules)
-      .set({
-        lastRunAt: now as any,
-        lastRunStatus: "processing",
-        lastRunMessage: "Mensagem programada em processamento",
-        lastNotificationId: notificationId,
-        lastTargetCount: userIds.length,
-        lastSuccessCount: 0,
-        lastFailureCount: 0,
-      })
-      .where(eq(schedules.id, s.id));
-
-    // Enfileira para processamento (DB queue) e evita duplicados por execução paralela.
-    // Observação: a UI e o restante do sistema continuam funcionando mesmo sem worker dedicado,
-    // porque a própria execução do cron processa uma parte da fila inline.
-    const runKey = coerceDate(s.nextRunAt ?? s.scheduledFor, now).toISOString();
-    await enqueueJob({
-      type: "dispatch_notification",
-      payload: { notificationId, userIds },
-      runAt: new Date(),
-      dedupeKey: `schedule:${s.id}:run:${runKey}`,
-    });
+    if (!notificationId) continue;
 
     executed++;
-
-    // Recorrência: baseia em nextRunAt se existir
-    if (s.recurrence === "none") {
-      await db
-        .update(schedules)
-        .set({ isActive: false, lastExecutedAt: now as any, nextRunAt: null })
-        .where(eq(schedules.id, s.id));
-    } else {
-      await db
-        .update(schedules)
-        .set({
-          // PgTimestamp espera Date
-          nextRunAt: addRecurrence(base, s.recurrence) as any,
-          lastExecutedAt: now as any,
-        })
-        .where(eq(schedules.id, s.id));
-    }
   }
 
   const { processed } = await processJobs({ limit: 100 });
