@@ -102,8 +102,45 @@ class NativeInboxSyncRunnerTest {
         val outcome = NativeInboxSyncRunner.run("https://api.example.test", MemoryStore(session()), remote, remote, MemoryProgress()) { consumed++ }
         assertEquals(NativeInboxSyncOutcome.SUCCESS, outcome)
         assertEquals(3, consumed)
-        assertEquals(listOf(null, 100L, 50L), remote.cursors)
+        assertEquals(listOf(null, 250L, 200L), remote.cursors)
         assertEquals(3, remote.inboxCalls)
+    }
+
+    @Test fun firstSyncEstablishesBaselineWithoutPostingHistoricalItems() {
+        val remote = FakeRemote().apply { pages = ArrayDeque(listOf(page(listOf(900L, 899L), 850L))) }
+        val progress = MemoryProgress(NativeInboxProgressState())
+        var consumed = 0
+        val outcome = NativeInboxSyncRunner.run(
+            "https://api.example.test", MemoryStore(session()), remote, remote, progress,
+        ) { consumed++ }
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, outcome)
+        assertEquals(0, consumed)
+        assertEquals(NativeInboxProgressState(initialized = true, watermark = 900L), progress.value)
+    }
+
+    @Test fun backlogBeyondTenPagesResumesWithoutLosingCursorProgress() {
+        val pages = (0 until 11).map { index ->
+            val id = 100L - index
+            page(listOf(id), if (index == 10) null else id - 1L)
+        }
+        val remote = FakeRemote().apply { this.pages = ArrayDeque(pages) }
+        val progress = MemoryProgress()
+        var consumed = 0
+        val first = NativeInboxSyncRunner.run(
+            "https://api.example.test", MemoryStore(session()), remote, remote, progress,
+        ) { consumed++ }
+        assertEquals(NativeInboxSyncOutcome.RETRY, first)
+        assertEquals(10, consumed)
+        assertEquals(91L, progress.value.beforeDeliveryId)
+        assertTrue(progress.value.scanActive)
+
+        val second = NativeInboxSyncRunner.run(
+            "https://api.example.test", MemoryStore(session()), remote, remote, progress,
+        ) { consumed++ }
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, second)
+        assertEquals(11, consumed)
+        assertEquals(100L, progress.value.watermark)
+        assertEquals(false, progress.value.scanActive)
     }
 
     @Test fun pageReturnedAfterLogoutDoesNotReachNotificationConsumer() {
