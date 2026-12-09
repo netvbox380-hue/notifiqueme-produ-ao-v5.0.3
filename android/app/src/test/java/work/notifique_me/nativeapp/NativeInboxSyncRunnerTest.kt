@@ -28,6 +28,7 @@ class NativeInboxSyncRunnerTest {
         var refreshCalls = 0
         var inboxCalls = 0
         var inboxFailure: Exception? = null
+        var beforeInbox: (() -> Unit)? = null
         val inboxFailuresByCursor = mutableMapOf<Long?, Exception>()
         val inboxSessions = mutableListOf<NativeSession>()
         val cursors = mutableListOf<Long?>()
@@ -45,6 +46,7 @@ class NativeInboxSyncRunnerTest {
             cursors += beforeDeliveryId
             inboxFailuresByCursor.remove(beforeDeliveryId)?.let { throw it }
             inboxFailure?.let { failure -> inboxFailure = null; throw failure }
+            beforeInbox?.invoke()
             return if (pages.isNotEmpty()) pages.removeFirst() else NativeInboxPage(emptyList(), 0, null)
         }
     }
@@ -89,6 +91,22 @@ class NativeInboxSyncRunnerTest {
         assertEquals(3, consumed)
         assertEquals(listOf(null, 100L, 50L), remote.cursors)
         assertEquals(3, remote.inboxCalls)
+    }
+
+    @Test fun pageReturnedAfterLogoutDoesNotReachNotificationConsumer() {
+        val store = MemoryStore(session())
+        val remote = FakeRemote().apply {
+            // Simulate logout persisting its tombstone while the Inbox HTTP request is in flight.
+            beforeInbox = { store.write(session().copy(logoutPending = true)) }
+        }
+        var consumed = 0
+        val outcome = NativeInboxSyncRunner.run(
+            "https://api.example.test", store, remote, remote,
+        ) { consumed++ }
+
+        assertEquals(NativeInboxSyncOutcome.SUCCESS, outcome)
+        assertEquals(0, consumed)
+        assertEquals(1, remote.inboxCalls)
     }
 
     @Test fun authenticatedInboxPageIsPassedToNotificationConsumerOnce() {
