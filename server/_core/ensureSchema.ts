@@ -188,7 +188,9 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
     );
   `);
   // Isolamento por admin: dois admins do mesmo tenant podem ter presets com
-  // a mesma chave sem colidir entre si. O índice antigo era apenas por tenant.
+  // a mesma chave sem colidir entre si. Remover os dois nomes legados já usados
+  // em versões anteriores; o nome sem sufixo é o encontrado no banco de produção.
+  await db.execute(sql`DROP INDEX IF EXISTS uniq_feedback_preset_tenant_segment_key;`);
   await db.execute(sql`DROP INDEX IF EXISTS uniq_feedback_preset_tenant_segment_key_expr;`);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uniq_feedback_preset_global_segment_key ON feedback_presets(segment, key) WHERE "tenantId" IS NULL;`);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uniq_feedback_preset_admin_segment_key ON feedback_presets("tenantId", "createdByUserId", segment, key) WHERE "tenantId" IS NOT NULL AND "createdByUserId" IS NOT NULL;`);
