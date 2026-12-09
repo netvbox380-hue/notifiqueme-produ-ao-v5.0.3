@@ -258,6 +258,23 @@ class NativeInboxSyncRunnerTest {
         }
     }
 
+    @Test fun notificationDispatchFailureKeepsCurrentPageForRetry() {
+        val remote = FakeRemote().apply { pages = ArrayDeque(listOf(page(listOf(42L), null))) }
+        val progress = MemoryProgress()
+        val outcome = NativeInboxSyncRunner.run(
+            "https://api.example.test",
+            MemoryStore(session()),
+            remote,
+            remote,
+            progress,
+        ) { throw IOException("notification service unavailable") }
+
+        assertEquals(NativeInboxSyncOutcome.RETRY, outcome)
+        assertTrue(progress.value.scanActive)
+        assertEquals(0L, progress.value.watermark)
+        assertNull(progress.value.beforeDeliveryId)
+    }
+
     @Test fun emptyApiOriginIsNoOpEvenWithoutSession() {
         val remote = FakeRemote()
         assertEquals(NativeInboxSyncOutcome.SUCCESS,
