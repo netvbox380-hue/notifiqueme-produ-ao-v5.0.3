@@ -123,9 +123,9 @@ internal object NativeInboxSyncRunner {
             api,
             progressStore = SharedPreferencesNativeInboxProgressStore(context.applicationContext),
         ) { page ->
-            // Notification failures are best-effort; they must not turn a successful authenticated
-            // reconciliation into an endless network retry.
-            runCatching { NativeInboxNotificationDispatcher.dispatch(context.applicationContext, page) }
+            // Dispatch failures propagate as IOException so the runner preserves this page cursor
+            // and WorkManager retries. Permission/channel denial remains an intentional no-op.
+            NativeInboxNotificationDispatcher.dispatch(context.applicationContext, page)
         }
     }
 
