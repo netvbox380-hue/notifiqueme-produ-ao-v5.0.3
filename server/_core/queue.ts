@@ -47,19 +47,21 @@ export async function enqueueJob(params: {
   payload: unknown;
   runAt?: Date;
   dedupeKey?: string;
+  /** Existing transaction executor, used when enqueue must commit atomically with domain state. */
+  executor?: any;
 }) {
-  const db = await getDb();
+  const executor = params.executor ?? await getDb();
   const payloadStr = JSON.stringify(params.payload ?? {});
 
   try {
-    await db.insert(jobQueue).values({
+    await executor.insert(jobQueue).values({
       type: params.type,
       payload: payloadStr,
       runAt: params.runAt ?? now(),
       dedupeKey: params.dedupeKey,
     });
   } catch (e: any) {
-    // Dedupe hit - ignore
+    // Preserve the existing idempotent behavior for a previously enqueued key.
     if (String(e?.message || "").toLowerCase().includes("duplicate")) return;
     throw e;
   }
