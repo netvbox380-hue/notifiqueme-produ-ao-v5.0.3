@@ -6,6 +6,7 @@ import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NativeInboxSyncCoordinatorTest {
     @Test fun concurrentReconciliationDoesNotEnterSharedCursorRunner() {
@@ -37,6 +38,51 @@ class NativeInboxSyncCoordinatorTest {
             executor.shutdownNow()
         }
     }
+
+    @Test fun foregroundRequestWaitsForBackgroundReconciliationAndRunsExclusively() {
+        val executor = Executors.newFixedThreadPool(2)
+        val backgroundEntered = CountDownLatch(1)
+        val releaseBackground = CountDownLatch(1)
+        val foregroundEntered = CountDownLatch(1)
+        val overlap = AtomicBoolean(false)
+        try {
+            val background = executor.submit {
+                NativeInboxSyncCoordinator.run {
+                    backgroundEntered.countDown()
+                    assertTrue(releaseBackground.await(5, TimeUnit.SECONDS))
+                    NativeInboxSyncOutcome.SUCCESS
+                }
+            }
+            assertTrue(backgroundEntered.await(5, TimeUnit.SECONDS))
+
+            val foreground = executor.submit {
+                NativeInboxSyncCoordinator.runForeground {
+                    if (releaseBackground.count > 0L) overlap.set(true)
+                    foregroundEntered.countDown()
+                    "foreground-complete"
+                }
+            }
+            assertEquals(false, foregroundEntered.await(150, TimeUnit.MILLISECONDS))
+            releaseBackground.countDown()
+            assertEquals(NativeInboxSyncOutcome.SUCCESS, background.get(5, TimeUnit.SECONDS))
+            assertEquals("foreground-complete", foreground.get(5, TimeUnit.SECONDS))
+            assertTrue(foregroundEntered.count == 0L)
+            assertEquals(false, overlap.get())
+        } finally {
+            releaseBackground.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test fun foregroundLockIsReleasedWhenActionThrows() {
+        try {
+            NativeInboxSyncCoordinator.runForeground { throw IllegalStateException("expected") }
+        } catch (_: IllegalStateException) {
+            // Expected; the next operation must still acquire the lock.
+        }
+        assertEquals("recovered", NativeInboxSyncCoordinator.runForeground { "recovered" })
+    }
+
     @Test fun foregroundProcessDefersBackgroundInboxReconciliation() {
         assertTrue(NativeInboxSyncExecutionPolicy.shouldDefer(isProcessForeground = true))
     }
@@ -44,5 +90,4 @@ class NativeInboxSyncCoordinatorTest {
     @Test fun stoppedProcessAllowsBackgroundInboxReconciliation() {
         assertEquals(false, NativeInboxSyncExecutionPolicy.shouldDefer(isProcessForeground = false))
     }
-
 }
