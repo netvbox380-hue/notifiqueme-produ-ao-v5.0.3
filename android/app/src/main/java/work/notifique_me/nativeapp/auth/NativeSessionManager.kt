@@ -9,6 +9,19 @@ internal class NativeSessionManager(
     fun current(): NativeSession? = synchronized(LOCK) { store.read()?.takeUnless { it.logoutPending } }
     fun hasPendingLogout(): Boolean = synchronized(LOCK) { store.read()?.logoutPending == true }
 
+    /**
+     * Serializes local side effects against logout/revocation. The action must be short
+     * and must never perform network I/O while holding the session lock.
+     */
+    fun runIfInstallationActive(installationId: String, action: () -> Unit): Boolean =
+        synchronized(LOCK) {
+            val current = store.read()?.takeUnless { it.logoutPending || it.installationRevoked }
+                ?: return@synchronized false
+            if (current.installationId != installationId) return@synchronized false
+            action()
+            true
+        }
+
     fun bindInstallation(installationId: String) = synchronized(LOCK) {
         val canonical = java.util.UUID.fromString(installationId).toString()
         require(canonical == installationId)
