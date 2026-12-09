@@ -61,7 +61,7 @@ class NativeInboxSyncCoordinatorTest {
             }
             assertTrue(backgroundEntered.await(5, TimeUnit.SECONDS))
 
-            val foreground = executor.submit {
+            val foreground = executor.submit<String> {
                 NativeInboxSyncCoordinator.runForeground {
                     if (backgroundActive.get()) overlap.set(true)
                     foregroundEntered.countDown()
