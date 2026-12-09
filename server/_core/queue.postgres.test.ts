@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import { jobQueue } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { processJobs } from "./queue";
+import { enqueueJob, processJobs } from "./queue";
 
 const pgDescribe = process.env.NOTIFIQUEME_TEST_PG_URL ? describe : describe.skip;
 
@@ -46,6 +46,42 @@ pgDescribe("Notification queue lease recovery on PostgreSQL", () => {
     ids.push(row.id);
     return row.id;
   }
+
+  it("commits queue insertion with its caller transaction and rolls it back on failure", async () => {
+    const db = await getDb();
+    const rolledBackKey = `ci-atomic-rollback:${randomUUID()}`;
+    const committedKey = `ci-atomic-commit:${randomUUID()}`;
+
+    await expect(db.transaction(async (tx: any) => {
+      await enqueueJob({
+        type: "dispatch_notification",
+        payload: { notificationId: 987654, userIds: [] },
+        dedupeKey: rolledBackKey,
+        executor: tx,
+      });
+      throw new Error("force transaction rollback");
+    })).rejects.toThrow("force transaction rollback");
+
+    const rolledBack = await db.select({ id: jobQueue.id })
+      .from(jobQueue)
+      .where(eq(jobQueue.dedupeKey, rolledBackKey));
+    expect(rolledBack).toHaveLength(0);
+
+    await db.transaction(async (tx: any) => {
+      await enqueueJob({
+        type: "dispatch_notification",
+        payload: { notificationId: 987655, userIds: [] },
+        dedupeKey: committedKey,
+        executor: tx,
+      });
+    });
+
+    const [committed] = await db.select({ id: jobQueue.id })
+      .from(jobQueue)
+      .where(eq(jobQueue.dedupeKey, committedKey));
+    expect(committed?.id).toBeTruthy();
+    ids.push(committed.id);
+  }, 30000);
 
   it("reclaims one expired processing lease exactly once across concurrent workers", async () => {
     const db = await getDb();
