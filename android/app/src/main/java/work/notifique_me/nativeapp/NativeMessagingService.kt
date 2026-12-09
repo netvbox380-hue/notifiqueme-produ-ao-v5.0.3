@@ -23,7 +23,8 @@ class NativeMessagingService : FirebaseMessagingService() {
     }
 
     override fun onDeletedMessages() {
-        // A provider deletion callback is not an authenticated inbox hint.
-        // The next valid inbox_changed hint or foreground refresh performs reconciliation.
+        // FCM explicitly reports dropped messages: reconcile from the authenticated Inbox.
+        // This callback carries no content and is safe to coalesce with normal sync work.
+        runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
     }
 }
