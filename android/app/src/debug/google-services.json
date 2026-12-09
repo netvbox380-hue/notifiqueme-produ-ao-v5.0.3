@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "236509369560",
+    "firebase_url": "https://notifique-me-faf78-default-rtdb.firebaseio.com",
+    "project_id": "notifique-me-faf78",
+    "storage_bucket": "notifique-me-faf78.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:236509369560:android:ee428fccee9b20c3e5f3ad",
+        "android_client_info": {
+          "package_name": "work.notifique_me.twa.native.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAt_15WeEtVWn0Famjq4AiTSZtyiIf3rkk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
