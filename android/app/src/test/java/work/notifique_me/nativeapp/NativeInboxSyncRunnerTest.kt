@@ -6,6 +6,8 @@ import org.junit.Test
 import work.notifique_me.nativeapp.auth.NativeAuthException
 import work.notifique_me.nativeapp.auth.NativeInboxPage
 import work.notifique_me.nativeapp.auth.NativeInboxRemote
+import work.notifique_me.nativeapp.auth.NativeInboxItem
+import java.util.Date
 import work.notifique_me.nativeapp.auth.NativeSession
 import work.notifique_me.nativeapp.auth.SessionRemote
 import work.notifique_me.nativeapp.auth.SessionStore
@@ -16,6 +18,17 @@ class NativeInboxSyncRunnerTest {
     private fun session(access: String = "access.old", refresh: String = "A".repeat(43),
         expiresAt: Long = System.currentTimeMillis() + 600_000, installationId: String? = installation) =
         NativeSession(access, refresh, null, expiresAt, installationId = installationId)
+
+    private class MemoryProgress(var value: NativeInboxProgressState = NativeInboxProgressState(true, 0L)) : NativeInboxProgressStore {
+        override fun read(installationId: String) = value
+        override fun write(installationId: String, state: NativeInboxProgressState) { value = state }
+    }
+
+    private fun page(ids: List<Long>, next: Long?): NativeInboxPage = NativeInboxPage(
+        items = ids.map { id -> NativeInboxItem(id, id + 1000, "title", "content", null, "normal", Date(0), false, null) },
+        unreadCount = ids.size,
+        nextBeforeDeliveryId = next,
+    )
 
     private class MemoryStore(var value: NativeSession?) : SessionStore {
         override fun read() = value
@@ -52,7 +65,7 @@ class NativeInboxSyncRunnerTest {
     }
 
     private fun run(store: MemoryStore, remote: FakeRemote) =
-        NativeInboxSyncRunner.run("https://api.example.test", store, remote, remote)
+        NativeInboxSyncRunner.run("https://api.example.test", store, remote, remote, MemoryProgress())
 
     @Test fun missingSessionDoesNotContactApi() {
         val remote = FakeRemote()
@@ -80,13 +93,13 @@ class NativeInboxSyncRunnerTest {
     @Test fun backgroundSyncPaginatesAuthenticatedPagesInCursorOrder() {
         val remote = FakeRemote().apply {
             pages = ArrayDeque(listOf(
-                NativeInboxPage(emptyList(), 0, 100L),
-                NativeInboxPage(emptyList(), 0, 50L),
-                NativeInboxPage(emptyList(), 0, null),
+                page(listOf(300L, 299L), 250L),
+                page(listOf(250L, 249L), 200L),
+                page(listOf(200L, 199L), null),
             ))
         }
         var consumed = 0
-        val outcome = NativeInboxSyncRunner.run("https://api.example.test", MemoryStore(session()), remote, remote) { consumed++ }
+        val outcome = NativeInboxSyncRunner.run("https://api.example.test", MemoryStore(session()), remote, remote, MemoryProgress()) { consumed++ }
         assertEquals(NativeInboxSyncOutcome.SUCCESS, outcome)
         assertEquals(3, consumed)
         assertEquals(listOf(null, 100L, 50L), remote.cursors)
@@ -114,7 +127,7 @@ class NativeInboxSyncRunnerTest {
         }
         var consumed = 0
         val outcome = NativeInboxSyncRunner.run(
-            "https://api.example.test", store, remote, remote,
+            "https://api.example.test", store, remote, remote, MemoryProgress(),
         ) { consumed++ }
 
         assertEquals(NativeInboxSyncOutcome.SUCCESS, outcome)
@@ -170,8 +183,8 @@ class NativeInboxSyncRunnerTest {
         val rotated = session("access.new", "B".repeat(42) + "A")
         val remote = FakeRemote(refreshed = rotated).apply {
             pages = ArrayDeque(listOf(
-                NativeInboxPage(emptyList(), 0, 100L),
-                NativeInboxPage(emptyList(), 0, null),
+                page(listOf(300L, 299L), 100L),
+                page(listOf(100L, 99L), null),
             ))
             inboxFailuresByCursor[100L] = NativeAuthException(401, "unauthorized")
         }
