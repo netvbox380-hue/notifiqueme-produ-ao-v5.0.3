@@ -320,8 +320,7 @@ export async function processJobs(opts?: { limit?: number }) {
       const nextRunAt = new Date(Date.now() + backoffMs);
       const terminal = claimAttempts >= maxAttempts;
 
-      let terminalAlert: ScheduleFailureAlert | null = null;
-      await db.transaction(async (tx: any) => {
+      const terminalAlert = await db.transaction(async (tx: any) => {
         const updated = await tx
           .update(jobQueue)
           .set({
@@ -342,8 +341,9 @@ export async function processJobs(opts?: { limit?: number }) {
 
         // Queue terminal state and schedule failure commit or roll back together.
         if (terminal && updated[0] && job.type === "dispatch_notification") {
-          terminalAlert = await markTerminalScheduleDispatchFailure(tx, job.payload, msg);
+          return markTerminalScheduleDispatchFailure(tx, job.payload, msg);
         }
+        return null;
       });
 
       if (terminalAlert) {
