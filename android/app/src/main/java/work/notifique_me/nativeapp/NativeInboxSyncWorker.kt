@@ -74,10 +74,13 @@ internal class NativeInboxSyncWorker(
     context: Context,
     parameters: WorkerParameters,
 ) : Worker(context, parameters) {
-    override fun doWork(): Result = when (NativeInboxSyncCoordinator.run { NativeInboxSyncRunner.run(applicationContext) }) {
-        NativeInboxSyncOutcome.SUCCESS -> Result.success()
-        NativeInboxSyncOutcome.RETRY -> Result.retry()
-        NativeInboxSyncOutcome.FAILURE -> Result.failure()
+    override fun doWork(): Result {
+        if (NativeInboxProcessLifecycle.isForeground()) return Result.retry()
+        return when (NativeInboxSyncCoordinator.run { NativeInboxSyncRunner.run(applicationContext) }) {
+            NativeInboxSyncOutcome.SUCCESS -> Result.success()
+            NativeInboxSyncOutcome.RETRY -> Result.retry()
+            NativeInboxSyncOutcome.FAILURE -> Result.failure()
+        }
     }
 }
 
