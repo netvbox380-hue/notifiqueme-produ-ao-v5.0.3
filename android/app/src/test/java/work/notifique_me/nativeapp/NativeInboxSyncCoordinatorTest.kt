@@ -44,12 +44,18 @@ class NativeInboxSyncCoordinatorTest {
         val backgroundEntered = CountDownLatch(1)
         val releaseBackground = CountDownLatch(1)
         val foregroundEntered = CountDownLatch(1)
+        val backgroundActive = AtomicBoolean(false)
         val overlap = AtomicBoolean(false)
         try {
-            val background = executor.submit {
+            val background = executor.submit<NativeInboxSyncOutcome> {
                 NativeInboxSyncCoordinator.run {
+                    backgroundActive.set(true)
                     backgroundEntered.countDown()
-                    assertTrue(releaseBackground.await(5, TimeUnit.SECONDS))
+                    try {
+                        assertTrue(releaseBackground.await(5, TimeUnit.SECONDS))
+                    } finally {
+                        backgroundActive.set(false)
+                    }
                     NativeInboxSyncOutcome.SUCCESS
                 }
             }
@@ -57,7 +63,7 @@ class NativeInboxSyncCoordinatorTest {
 
             val foreground = executor.submit {
                 NativeInboxSyncCoordinator.runForeground {
-                    if (releaseBackground.count > 0L) overlap.set(true)
+                    if (backgroundActive.get()) overlap.set(true)
                     foregroundEntered.countDown()
                     "foreground-complete"
                 }
