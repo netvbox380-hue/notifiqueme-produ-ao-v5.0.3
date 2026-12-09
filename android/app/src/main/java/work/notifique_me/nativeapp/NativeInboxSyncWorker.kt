@@ -6,6 +6,8 @@ import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
@@ -24,6 +26,22 @@ import java.util.concurrent.TimeUnit
 /** Enqueues one network-constrained reconciliation without putting credentials or content in Work Data. */
 internal object NativeInboxSyncScheduler {
     const val UNIQUE_WORK_NAME = "native-inbox-authenticated-sync"
+    const val PERIODIC_WORK_NAME = "native-inbox-authenticated-periodic-sync"
+
+    /** Eventual recovery path independent of FCM; WorkManager enforces the 15-minute minimum. */
+    fun ensurePeriodic(context: Context) {
+        val request = PeriodicWorkRequestBuilder<NativeInboxPeriodicSyncWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request,
+        )
+    }
+
+    fun cancelPeriodic(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_WORK_NAME)
+    }
 
     fun enqueue(context: Context) {
         val request = OneTimeWorkRequestBuilder<NativeInboxSyncWorker>()
@@ -56,7 +74,18 @@ internal class NativeInboxSyncWorker(
     context: Context,
     parameters: WorkerParameters,
 ) : Worker(context, parameters) {
-    override fun doWork(): Result = when (NativeInboxSyncRunner.run(applicationContext)) {
+    override fun doWork(): Result = when (NativeInboxSyncCoordinator.run { NativeInboxSyncRunner.run(applicationContext) }) {
+        NativeInboxSyncOutcome.SUCCESS -> Result.success()
+        NativeInboxSyncOutcome.RETRY -> Result.retry()
+        NativeInboxSyncOutcome.FAILURE -> Result.failure()
+    }
+}
+
+internal class NativeInboxPeriodicSyncWorker(
+    context: Context,
+    parameters: WorkerParameters,
+) : Worker(context, parameters) {
+    override fun doWork(): Result = when (NativeInboxSyncCoordinator.run { NativeInboxSyncRunner.run(applicationContext) }) {
         NativeInboxSyncOutcome.SUCCESS -> Result.success()
         NativeInboxSyncOutcome.RETRY -> Result.retry()
         NativeInboxSyncOutcome.FAILURE -> Result.failure()
