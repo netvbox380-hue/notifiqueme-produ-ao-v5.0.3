@@ -144,45 +144,49 @@ async function executeSchedules(limit: number) {
     // Mesmo sem destinatários, avança a recorrência para não travar em loop infinito
     if (!userIds.length) {
       const base = coerceDate(s.nextRunAt ?? s.scheduledFor, now);
-      if (s.recurrence === "none") {
-      await db
+      const updateWhere = and(
+        eq(schedules.id, s.id),
+        eq(schedules.tenantId, s.tenantId),
+        eq(schedules.lastRunStatus, "processing"),
+        eq(schedules.lastRunAt, now),
+      );
+      const updated = await db
         .update(schedules)
-        .set({ isActive: false, lastExecutedAt: now as any, lastRunAt: now as any, lastRunStatus: "failed", lastRunMessage: "Nenhum destinatário válido encontrado", lastTargetCount: 0, lastSuccessCount: 0, lastFailureCount: 0, nextRunAt: null })
-          .where(eq(schedules.id, s.id));
-      } else {
-        await db
-          .update(schedules)
-          .set({
-            nextRunAt: addRecurrence(base, s.recurrence) as any,
-            lastExecutedAt: now as any,
-            lastRunAt: now as any,
-            lastRunStatus: "failed",
-            lastRunMessage: "Nenhum destinatário válido encontrado",
-            lastTargetCount: 0,
-            lastSuccessCount: 0,
-            lastFailureCount: 0,
-          })
-          .where(eq(schedules.id, s.id));
+        .set({
+          ...(s.recurrence === "none" ? { isActive: false, nextRunAt: null } : { nextRunAt: addRecurrence(base, s.recurrence) as any }),
+          lastExecutedAt: now as any,
+          lastRunAt: now as any,
+          lastRunStatus: "failed",
+          lastRunMessage: "Nenhum destinatário válido encontrado",
+          lastTargetCount: 0,
+          lastSuccessCount: 0,
+          lastFailureCount: 0,
+        })
+        .where(updateWhere)
+        .returning({ id: schedules.id });
+      if (updated[0]) {
+        await createScheduleAdminAlert({
+          db,
+          scheduleId: Number(s.id),
+          creatorId: Number(s.createdBy),
+          tenantId: Number(s.tenantId),
+          scheduleTitle: String(s.title || `Agendamento #${s.id}`),
+          status: "failed",
+          message: "Nenhum destinatário válido encontrado",
+          targetCount: 0,
+          successCount: 0,
+          failureCount: 0,
+          notificationId: Number(s.lastNotificationId || 0) || null,
+          scheduledFor: s.scheduledFor ?? s.nextRunAt ?? null,
+          executedAt: now,
+        });
       }
-      await createScheduleAdminAlert({
-        db,
-        scheduleId: Number(s.id),
-        creatorId: Number(s.createdBy),
-        tenantId: Number(s.tenantId),
-        scheduleTitle: String(s.title || `Agendamento #${s.id}`),
-        status: "failed",
-        message: "Nenhum destinatário válido encontrado",
-        targetCount: 0,
-        successCount: 0,
-        failureCount: 0,
-        notificationId: Number(s.lastNotificationId || 0) || null,
-        scheduledFor: s.scheduledFor ?? s.nextRunAt ?? null,
-        executedAt: now,
-      });
       continue;
     }
 
     const base = coerceDate(s.nextRunAt ?? s.scheduledFor, now);
+    const runKey = base.toISOString();
+    const dedupeKey = `schedule:${s.id}:run:${runKey}`;
 
     let notificationId: number | undefined;
     try {
@@ -197,8 +201,6 @@ async function executeSchedules(limit: number) {
       notificationId = await db.transaction(async tx => {
         // A stable key also lets recovery adopt a job created by the previous
         // non-atomic implementation instead of creating/charging a second message.
-        const runKey = coerceDate(s.nextRunAt ?? s.scheduledFor, now).toISOString();
-        const dedupeKey = `schedule:${s.id}:run:${runKey}`;
         const existingJobs = await tx
           .select({ payload: jobQueue.payload })
           .from(jobQueue)
@@ -310,55 +312,98 @@ async function executeSchedules(limit: number) {
       });
     } catch (err: any) {
       const failMessage = String(err?.message || err || "Falha ao consumir créditos do agendamento").slice(0, 500);
-      if (s.recurrence === "none") {
-        await db
-          .update(schedules)
-          .set({
-            isActive: false,
-            lastExecutedAt: now as any,
-            lastRunAt: now as any,
-            lastRunStatus: "failed",
-            lastRunMessage: failMessage,
-            lastTargetCount: userIds.length,
-            lastSuccessCount: 0,
-            lastFailureCount: userIds.length,
-            nextRunAt: null,
-          })
-          .where(eq(schedules.id, s.id));
-      } else {
-        await db
-          .update(schedules)
-          .set({
-            nextRunAt: addRecurrence(base, s.recurrence) as any,
-            lastExecutedAt: now as any,
-            lastRunAt: now as any,
-            lastRunStatus: "failed",
-            lastRunMessage: failMessage,
-            lastTargetCount: userIds.length,
-            lastSuccessCount: 0,
-            lastFailureCount: userIds.length,
-          })
-          .where(eq(schedules.id, s.id));
+
+      // A connection can fail while COMMIT is being acknowledged even though
+      // PostgreSQL committed the notification, queue job and schedule update.
+      // Reconcile by the stable run key before recording a terminal schedule
+      // failure; otherwise a valid queued dispatch could be suppressed.
+      let reconciliationUncertain = false;
+      try {
+        const [existingJob] = await db
+          .select({ payload: jobQueue.payload })
+          .from(jobQueue)
+          .where(eq(jobQueue.dedupeKey, dedupeKey))
+          .limit(1);
+        if (existingJob) {
+          let payload: any;
+          try {
+            payload = JSON.parse(existingJob.payload);
+          } catch {
+            throw new Error("Payload da fila persistida para este agendamento é inválido");
+          }
+          const existingId = Number(payload?.notificationId);
+          if (!Number.isSafeInteger(existingId) || existingId <= 0) {
+            throw new Error("A fila persistida não contém uma notificação válida");
+          }
+          const [existingNotification] = await db
+            .select({ id: notifications.id })
+            .from(notifications)
+            .where(and(
+              eq(notifications.id, existingId),
+              eq(notifications.scheduleId, s.id),
+              eq(notifications.tenantId, s.tenantId),
+            ))
+            .limit(1);
+          if (!existingNotification) {
+            throw new Error("A fila persistida aponta para uma notificação ausente ou incompatível");
+          }
+          notificationId = existingNotification.id;
+          executed++;
+          continue;
+        }
+      } catch (reconciliationError) {
+        reconciliationUncertain = true;
+        console.error("[SCHEDULE] não foi possível reconciliar o resultado da transação", {
+          scheduleId: s.id,
+          dedupeKey,
+          error: reconciliationError,
+        });
       }
-      await createScheduleAdminAlert({
-        db,
-        scheduleId: Number(s.id),
-        creatorId: Number(s.createdBy),
-        tenantId: Number(s.tenantId),
-        scheduleTitle: String(s.title || `Agendamento #${s.id}`),
-        status: "failed",
-        message: failMessage,
-        targetCount: userIds.length,
-        successCount: 0,
-        failureCount: userIds.length,
-        notificationId: Number(s.lastNotificationId || 0) || null,
-        scheduledFor: s.scheduledFor ?? s.nextRunAt ?? null,
-        executedAt: now,
-      });
+
+      // When commit outcome cannot be established, keep the processing marker.
+      // The next cron pass will retry after the lease expires and reuse dedupeKey.
+      if (reconciliationUncertain) continue;
+
+      const updateWhere = and(
+        eq(schedules.id, s.id),
+        eq(schedules.tenantId, s.tenantId),
+        eq(schedules.lastRunStatus, "processing"),
+        eq(schedules.lastRunAt, now),
+      );
+      const updated = await db
+        .update(schedules)
+        .set({
+          ...(s.recurrence === "none" ? { isActive: false, nextRunAt: null } : { nextRunAt: addRecurrence(base, s.recurrence) as any }),
+          lastExecutedAt: now as any,
+          lastRunAt: now as any,
+          lastRunStatus: "failed",
+          lastRunMessage: failMessage,
+          lastTargetCount: userIds.length,
+          lastSuccessCount: 0,
+          lastFailureCount: userIds.length,
+        })
+        .where(updateWhere)
+        .returning({ id: schedules.id });
+
+      if (updated[0]) {
+        await createScheduleAdminAlert({
+          db,
+          scheduleId: Number(s.id),
+          creatorId: Number(s.createdBy),
+          tenantId: Number(s.tenantId),
+          scheduleTitle: String(s.title || `Agendamento #${s.id}`),
+          status: "failed",
+          message: failMessage,
+          targetCount: userIds.length,
+          successCount: 0,
+          failureCount: userIds.length,
+          notificationId: Number(s.lastNotificationId || 0) || null,
+          scheduledFor: s.scheduledFor ?? s.nextRunAt ?? null,
+          executedAt: now,
+        });
+      }
       continue;
     }
-
-    if (!notificationId) continue;
 
     if (!notificationId) continue;
 
