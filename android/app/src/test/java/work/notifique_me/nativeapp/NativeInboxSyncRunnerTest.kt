@@ -181,6 +181,7 @@ class NativeInboxSyncRunnerTest {
             MemoryStore(session()),
             remote,
             remote,
+            MemoryProgress(),
         ) { page ->
             consumed++
             assertEquals(1, page.items.size)
