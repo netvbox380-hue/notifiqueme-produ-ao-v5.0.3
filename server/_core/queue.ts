@@ -337,6 +337,26 @@ async function handleJob(type: JobType, payloadStr: string) {
     const n = notif[0];
     if (!n) return;
 
+    // If the durable schedule state already records this exact notification
+    // as complete, a queue retry after a crash must not send it again.
+    if (n.scheduleId) {
+      const [scheduleState] = await db
+        .select({
+          lastNotificationId: schedules.lastNotificationId,
+          lastRunStatus: schedules.lastRunStatus,
+        })
+        .from(schedules)
+        .where(and(
+          eq(schedules.id, n.scheduleId),
+          eq(schedules.tenantId, n.tenantId),
+        ))
+        .limit(1);
+      if (
+        Number(scheduleState?.lastNotificationId) === Number(n.id) &&
+        ["sent", "partial", "failed"].includes(String(scheduleState?.lastRunStatus))
+      ) return;
+    }
+
     // Revalidate every stored attachment at dispatch time, not only when the
     // notification was created. This closes the queue-delay/state-change gap.
     const linkedFiles = await db
