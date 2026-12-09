@@ -34,7 +34,7 @@ function claimableJobPredicate(cutoff: Date) {
     ),
     and(
       eq(jobQueue.status, "processing"),
-      lte(jobQueue.lockedAt, cutoff),
+      or(isNull(jobQueue.lockedAt), lte(jobQueue.lockedAt, cutoff)),
     ),
   );
 }
@@ -94,7 +94,7 @@ export async function processJobs(opts?: { limit?: number }) {
       .where(
         and(
           eq(jobQueue.status, "processing"),
-          lte(jobQueue.lockedAt, cutoff),
+          or(isNull(jobQueue.lockedAt), lte(jobQueue.lockedAt, cutoff)),
           sql`${jobQueue.attempts} >= ${maxAttempts}`,
         ),
       );
@@ -145,7 +145,7 @@ export async function processJobs(opts?: { limit?: number }) {
 
       // Fencing by the lease timestamp prevents an expired worker from
       // overwriting the state of a newer worker that reclaimed this job.
-      await db
+      const completed = await db
         .update(jobQueue)
         .set({
           status: "done",
@@ -159,9 +159,10 @@ export async function processJobs(opts?: { limit?: number }) {
             eq(jobQueue.status, "processing"),
             eq(jobQueue.lockedAt, claimedAt),
           ),
-        );
+        )
+        .returning({ id: jobQueue.id });
 
-      processed++;
+      if (completed[0]) processed++;
     } catch (err: any) {
       const msg = String(err?.stack || err?.message || err);
       const backoffMs = Math.min(
