@@ -122,6 +122,7 @@ internal object NativeInboxSyncRunner {
             api,
             api,
             progressStore = SharedPreferencesNativeInboxProgressStore(context.applicationContext),
+            shouldDefer = { NativeInboxProcessLifecycle.isForeground() },
         ) { page ->
             // Dispatch failures propagate as IOException so the runner preserves this page cursor
             // and WorkManager retries. Permission/channel denial remains an intentional no-op.
@@ -136,6 +137,7 @@ internal object NativeInboxSyncRunner {
         sessionRemote: SessionRemote,
         inboxRemote: NativeInboxRemote,
         progressStore: NativeInboxProgressStore = InMemoryNativeInboxProgressStore(),
+        shouldDefer: () -> Boolean = { false },
         onInboxPage: (NativeInboxPage) -> Unit = {},
     ): NativeInboxSyncOutcome {
         if (origin.isBlank()) return NativeInboxSyncOutcome.SUCCESS
@@ -170,9 +172,11 @@ internal object NativeInboxSyncRunner {
 
             var firstPage: NativeInboxPage? = null
             var progress = progressStore.read(installationId)
+            if (shouldDefer()) return NativeInboxSyncOutcome.RETRY
             if (!progress.initialized) {
                 val baselinePage = fetchPage(null)
                 val baseline = baselinePage.items.maxOfOrNull { it.deliveryId } ?: 0L
+                if (shouldDefer()) return NativeInboxSyncOutcome.RETRY
                 progressStore.write(installationId, NativeInboxProgressState(initialized = true, watermark = baseline))
                 return NativeInboxSyncOutcome.SUCCESS
             }
@@ -181,6 +185,7 @@ internal object NativeInboxSyncRunner {
                 val newestPage = fetchPage(null)
                 firstPage = newestPage
                 val newestId = newestPage.items.maxOfOrNull { it.deliveryId } ?: progress.watermark
+                if (shouldDefer()) return NativeInboxSyncOutcome.RETRY
                 if (newestId <= progress.watermark) return NativeInboxSyncOutcome.SUCCESS
                 progress = NativeInboxProgressState(true, progress.watermark, true, newestId, null)
                 progressStore.write(installationId, progress)
@@ -191,25 +196,32 @@ internal object NativeInboxSyncRunner {
                 val currentPage = firstPage ?: fetchPage(progress.beforeDeliveryId)
                 firstPage = null
                 val pageMaximum = currentPage.items.maxOfOrNull { it.deliveryId } ?: progress.scanTarget
+                if (shouldDefer()) return NativeInboxSyncOutcome.RETRY
                 if (pageMaximum > progress.scanTarget) {
                     progress = progress.copy(scanTarget = pageMaximum)
                     progressStore.write(installationId, progress)
                 }
                 val newerItems = currentPage.items.filter { it.deliveryId > progress.watermark }
                 if (newerItems.isNotEmpty()) {
+                    if (shouldDefer()) return NativeInboxSyncOutcome.RETRY
                     val delivered = manager.runIfInstallationActive(installationId) {
                         onInboxPage(currentPage.copy(items = newerItems))
                     }
                     if (!delivered) return NativeInboxSyncOutcome.SUCCESS
                 }
+                // The process may have entered foreground while the page was being dispatched.
+                // Leave the persisted cursor untouched; replay is safe through notification dedup.
+                if (shouldDefer()) return NativeInboxSyncOutcome.RETRY
                 pagesProcessed++
                 val cursor = currentPage.nextBeforeDeliveryId
                 if (cursor == null || cursor <= progress.watermark) {
+                    if (shouldDefer()) return NativeInboxSyncOutcome.RETRY
                     progressStore.write(installationId, NativeInboxProgressState(
                         initialized = true, watermark = maxOf(progress.watermark, progress.scanTarget),
                     ))
                     return NativeInboxSyncOutcome.SUCCESS
                 }
+                if (shouldDefer()) return NativeInboxSyncOutcome.RETRY
                 progress = progress.copy(beforeDeliveryId = cursor)
                 progressStore.write(installationId, progress)
             }
