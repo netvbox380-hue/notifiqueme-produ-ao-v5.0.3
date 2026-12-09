@@ -19,15 +19,16 @@ O APK debug usa `work.notifique_me.twa.native.debug`, distinto do pacote de prod
 
 ## Configuração Firebase Android (FCM)
 
-A configuração é opcional para compilar e executar os testes sem Firebase. Para homologar FCM:
+A configuração Firebase é opcional para compilar e executar os testes sem credenciais. Os dois apps Android devem ser registrados no mesmo projeto Firebase, mas **cada applicationId usa seu próprio arquivo**:
 
-1. No Firebase Console, registre dois apps Android no mesmo projeto: `work.notifique_me.twa.native.debug` (homologação) e `work.notifique_me.twa` (pacote reservado para produção).
-2. Baixe o `google-services.json` que contenha os dois registros e coloque-o em `android/app/google-services.json`. O arquivo é ignorado pelo Git e não deve ser enviado ao repositório.
-3. Compile novamente. O plugin Google Services só é aplicado quando esse arquivo existe; sem ele, o APK continua sem Firebase e o teste verifica explicitamente esse estado.
-4. Para CI com Firebase configurado, armazene o conteúdo do arquivo codificado em Base64 no secret do GitHub `ANDROID_GOOGLE_SERVICES_JSON_BASE64`. O workflow valida os dois application IDs e cria o arquivo apenas durante o job.
-5. O Firebase client config não substitui as credenciais privadas do servidor. A conta de serviço FCM e `NATIVE_FCM_TOKEN_KEY` devem existir somente nos segredos do ambiente de backend. Nunca colocar esses segredos no Android ou no GitHub Actions do app.
+1. Para homologação, coloque o JSON baixado do app `work.notifique_me.twa.native.debug` em `android/app/src/debug/google-services.json`.
+2. Para produção, coloque o JSON baixado do app `work.notifique_me.twa` em `android/app/src/release/google-services.json`.
+3. Não misture, renomeie ou combine os conteúdos dos dois arquivos. O Gradle Google Services seleciona o arquivo pelo source set da variante; o build debug não pode consumir o registro de produção.
+4. Os dois caminhos são ignorados pelo Git. Nunca envie os arquivos ao repositório.
+5. Para CI com Firebase debug, armazene o JSON de homologação codificado em Base64 no secret do GitHub `ANDROID_GOOGLE_SERVICES_JSON_BASE64`. O workflow valida que ele pertence a `work.notifique_me.twa.native.debug` e cria o arquivo apenas durante o job. O workflow atual não compila release.
+6. A configuração de cliente Firebase não substitui as credenciais privadas do servidor. A conta de serviço FCM e `NATIVE_FCM_TOKEN_KEY` devem existir somente nos segredos do ambiente de backend. Nunca colocar esses segredos no Android ou no GitHub Actions do app.
 
-A configuração Firebase no cliente apenas habilita a obtenção/renovação de token e o recebimento do hint. O backend permanece com `NATIVE_FCM_ENABLED=false` até a configuração server-side e os testes reais de entrega serem aprovados.
+O plugin Google Services é aplicado quando pelo menos um arquivo de variante existe. O BuildConfig `FIREBASE_CONFIGURED` informa separadamente se a configuração da variante está presente. O backend permanece com `NATIVE_FCM_ENABLED=false` até a configuração server-side e os testes reais de entrega serem aprovados.
 
 ## Segurança e publicação
 
