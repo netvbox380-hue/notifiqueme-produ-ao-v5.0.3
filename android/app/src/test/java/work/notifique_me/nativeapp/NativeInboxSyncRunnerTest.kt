@@ -97,7 +97,20 @@ class NativeInboxSyncRunnerTest {
         val store = MemoryStore(session())
         val remote = FakeRemote().apply {
             // Simulate logout persisting its tombstone while the Inbox HTTP request is in flight.
-            beforeInbox = { store.write(session().copy(logoutPending = true)) }
+            beforeInbox = {
+                val active = session()
+                store.write(
+                    NativeSession(
+                        active.accessToken,
+                        active.refreshToken,
+                        active.deviceToken,
+                        active.accessExpiresAtMs,
+                        logoutPending = true,
+                        installationId = active.installationId,
+                        installationRevoked = active.installationRevoked,
+                    ),
+                )
+            }
         }
         var consumed = 0
         val outcome = NativeInboxSyncRunner.run(
