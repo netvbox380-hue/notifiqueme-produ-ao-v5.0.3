@@ -37,4 +37,12 @@ class NativeInboxSyncCoordinatorTest {
             executor.shutdownNow()
         }
     }
+    @Test fun foregroundProcessDefersBackgroundInboxReconciliation() {
+        assertTrue(NativeInboxSyncExecutionPolicy.shouldDefer(isProcessForeground = true))
+    }
+
+    @Test fun stoppedProcessAllowsBackgroundInboxReconciliation() {
+        assertEquals(false, NativeInboxSyncExecutionPolicy.shouldDefer(isProcessForeground = false))
+    }
+
 }
