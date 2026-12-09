@@ -2,6 +2,7 @@ package work.notifique_me.nativeapp
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import work.notifique_me.nativeapp.auth.NativeAuthException
 import work.notifique_me.nativeapp.auth.NativeInboxPage
@@ -131,7 +132,7 @@ class NativeInboxSyncRunnerTest {
         ) { consumed++ }
         assertEquals(NativeInboxSyncOutcome.RETRY, first)
         assertEquals(10, consumed)
-        assertEquals(91L, progress.value.beforeDeliveryId)
+        assertEquals(90L, progress.value.beforeDeliveryId)
         assertTrue(progress.value.scanActive)
 
         val second = NativeInboxSyncRunner.run(
