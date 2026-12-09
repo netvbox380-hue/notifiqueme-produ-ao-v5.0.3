@@ -75,11 +75,21 @@ private fun NotifiqueMeApp(
 
     DisposableEffect(lifecycleOwner, model, inboxModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) {
-                if (model.state.value is AuthScreenState.SignedIn || model.state.value is AuthScreenState.Blocked) {
-                    model.restore()
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    if (model.state.value is AuthScreenState.SignedIn || model.state.value is AuthScreenState.Blocked) {
+                        model.restore()
+                    }
+                    if ((model.state.value as? AuthScreenState.SignedIn)?.role == "user") inboxModel.refresh()
                 }
-                if ((model.state.value as? AuthScreenState.SignedIn)?.role == "user") inboxModel.refresh()
+                Lifecycle.Event.ON_STOP -> {
+                    // The visible Inbox has had the foreground opportunity to load first.
+                    // Background reconciliation now owns notification watermark advancement.
+                    if ((model.state.value as? AuthScreenState.SignedIn)?.role == "user") {
+                        NativeInboxSyncScheduler.enqueue(context)
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
