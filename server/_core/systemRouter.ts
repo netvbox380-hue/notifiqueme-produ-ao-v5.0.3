@@ -275,13 +275,15 @@ async function executeSchedules(limit: number) {
 
         // Notification, dispatch job and schedule advancement commit together.
         // A process crash can therefore leave either all three persisted or none.
-        await enqueueJob({
-          type: "dispatch_notification",
-          payload: { notificationId: id, userIds },
-          runAt: now,
-          dedupeKey,
-          executor: tx,
-        });
+        if (!existingJobs[0]) {
+          await enqueueJob({
+            type: "dispatch_notification",
+            payload: { notificationId: id, userIds },
+            runAt: now,
+            dedupeKey,
+            executor: tx,
+          });
+        }
 
         const scheduleProgress: Record<string, unknown> = {
           lastRunAt: now as any,
