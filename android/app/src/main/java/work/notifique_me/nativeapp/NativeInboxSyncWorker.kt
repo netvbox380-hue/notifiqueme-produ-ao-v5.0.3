@@ -175,7 +175,6 @@ internal object NativeInboxSyncRunner {
                 progressStore.write(installationId, progress)
             }
             NativeInboxSyncOutcome.RETRY
-            NativeInboxSyncOutcome.SUCCESS
         } catch (error: Exception) {
             if (NativeInboxSyncPolicy.shouldRetry(error)) NativeInboxSyncOutcome.RETRY
             else NativeInboxSyncOutcome.FAILURE
