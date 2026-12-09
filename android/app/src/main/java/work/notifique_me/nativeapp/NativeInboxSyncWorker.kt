@@ -107,7 +107,8 @@ internal object NativeInboxSyncRunner {
         } ?: return NativeInboxSyncOutcome.SUCCESS
 
         // A session without the server-issued installation binding is not eligible for background sync.
-        if (session.installationId == null || manager.hasPendingLogout()) {
+        val installationId = session.installationId
+        if (installationId == null || session.installationRevoked || manager.hasPendingLogout()) {
             return NativeInboxSyncOutcome.SUCCESS
         }
 
@@ -129,7 +130,13 @@ internal object NativeInboxSyncRunner {
             var currentPage = fetchPage(null)
             var pagesProcessed = 0
             while (true) {
-                onInboxPage(currentPage)
+                // Logout/revocation may happen while the authenticated HTTP request is in flight.
+                // Serialize notification side effects with the vault tombstone so a page returned
+                // concurrently with logout can never produce a post-logout local notification.
+                val delivered = manager.runIfInstallationActive(installationId) {
+                    onInboxPage(currentPage)
+                }
+                if (!delivered) break
                 pagesProcessed++
                 val cursor = currentPage.nextBeforeDeliveryId
                 if (cursor == null || pagesProcessed >= MAX_NOTIFICATION_PAGES) break
