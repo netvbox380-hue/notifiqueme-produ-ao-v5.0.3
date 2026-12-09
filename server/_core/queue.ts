@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, lt, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { jobQueue, notifications, pushSubscriptions, deliveries, schedules, users, userGroups, groups, files } from "../../drizzle/schema";
 import { sendPushToUsers } from "./push";
@@ -19,6 +19,24 @@ function now() {
 
 function safeJsonParse<T>(s: string): T {
   return JSON.parse(s) as T;
+}
+
+/**
+ * A queued job can be claimed immediately. A processing job is recoverable only
+ * after its lease expires. The same predicate is used by SELECT and the
+ * conditional UPDATE so two workers cannot reclaim the same expired lease.
+ */
+function claimableJobPredicate(cutoff: Date) {
+  return or(
+    and(
+      eq(jobQueue.status, "queued"),
+      or(isNull(jobQueue.lockedAt), lte(jobQueue.lockedAt, cutoff)),
+    ),
+    and(
+      eq(jobQueue.status, "processing"),
+      lte(jobQueue.lockedAt, cutoff),
+    ),
+  );
 }
 
 /**
@@ -54,23 +72,43 @@ export async function enqueueJob(params: {
 export async function processJobs(opts?: { limit?: number }) {
   const db = await getDb();
   const limit = opts?.limit ?? 50;
-  const lockTtlMs = 5 * 60 * 1000; // 5 minutes
+  const lockTtlMs = 5 * 60 * 1000;
+  const maxAttempts = 5;
 
   let processed = 0;
 
   for (let i = 0; i < limit; i++) {
-    const cutoff = new Date(Date.now() - lockTtlMs);
+    const claimedAt = now();
+    const cutoff = new Date(claimedAt.getTime() - lockTtlMs);
 
-    // Find one available job
+    // A worker may have terminated after claiming a job. Expire exhausted
+    // leases explicitly instead of leaving them permanently in "processing".
+    await db
+      .update(jobQueue)
+      .set({
+        status: "failed",
+        lockedAt: null,
+        lastError: "Worker interrompido; limite de tentativas de recuperação atingido",
+        updatedAt: claimedAt,
+      })
+      .where(
+        and(
+          eq(jobQueue.status, "processing"),
+          lte(jobQueue.lockedAt, cutoff),
+          sql`${jobQueue.attempts} >= ${maxAttempts}`,
+        ),
+      );
+
+    const eligible = claimableJobPredicate(cutoff);
     const next = await db
       .select()
       .from(jobQueue)
       .where(
         and(
-          eq(jobQueue.status, "queued"),
-          lte(jobQueue.runAt, now()),
-          or(isNull(jobQueue.lockedAt), lte(jobQueue.lockedAt, cutoff))
-        )
+          lte(jobQueue.runAt, claimedAt),
+          eligible,
+          sql`${jobQueue.attempts} < ${maxAttempts}`,
+        ),
       )
       .orderBy(asc(jobQueue.runAt), asc(jobQueue.id))
       .limit(1);
@@ -78,22 +116,35 @@ export async function processJobs(opts?: { limit?: number }) {
     const job = next[0];
     if (!job) break;
 
-    // Try to lock it
+    // Atomic lease acquisition: a competing worker must still see the exact
+    // eligible state selected above. Every claim consumes one bounded attempt.
     const locked = await db
       .update(jobQueue)
       .set({
         status: "processing",
-        lockedAt: now(),
-        updatedAt: now(),
+        lockedAt: claimedAt,
+        attempts: sql`${jobQueue.attempts} + 1`,
+        updatedAt: claimedAt,
       })
-      .where(and(eq(jobQueue.id, job.id), eq(jobQueue.status, "queued")))
-      .returning({ id: jobQueue.id });
+      .where(
+        and(
+          eq(jobQueue.id, job.id),
+          lte(jobQueue.runAt, claimedAt),
+          claimableJobPredicate(cutoff),
+          sql`${jobQueue.attempts} < ${maxAttempts}`,
+        ),
+      )
+      .returning({ id: jobQueue.id, attempts: jobQueue.attempts });
 
-    if (!locked[0]) continue; // race
+    const claim = locked[0];
+    if (!claim) continue;
 
+    const claimAttempts = Number(claim.attempts);
     try {
       await handleJob(job.type as JobType, job.payload);
 
+      // Fencing by the lease timestamp prevents an expired worker from
+      // overwriting the state of a newer worker that reclaimed this job.
       await db
         .update(jobQueue)
         .set({
@@ -102,47 +153,40 @@ export async function processJobs(opts?: { limit?: number }) {
           lockedAt: null,
           updatedAt: now(),
         })
-        .where(eq(jobQueue.id, job.id));
+        .where(
+          and(
+            eq(jobQueue.id, job.id),
+            eq(jobQueue.status, "processing"),
+            eq(jobQueue.lockedAt, claimedAt),
+          ),
+        );
 
       processed++;
     } catch (err: any) {
       const msg = String(err?.stack || err?.message || err);
-      const nextAttempts = Number(job.attempts ?? 0) + 1;
-      const maxAttempts = 5;
-
-      // Exponential backoff (30s, 60s, 120s, 240s, 480s)
       const backoffMs = Math.min(
-        30_000 * Math.pow(2, nextAttempts - 1),
-        10 * 60_000
+        30_000 * Math.pow(2, claimAttempts - 1),
+        10 * 60_000,
       );
       const nextRunAt = new Date(Date.now() + backoffMs);
+      const terminal = claimAttempts >= maxAttempts;
 
-      if (nextAttempts < maxAttempts) {
-        // ✅ retry: re-queue
-        await db
-          .update(jobQueue)
-          .set({
-            status: "queued",
-            attempts: sql`${jobQueue.attempts} + 1`,
-            lastError: msg.slice(0, 5000),
-            lockedAt: null,
-            runAt: nextRunAt,
-            updatedAt: now(),
-          })
-          .where(eq(jobQueue.id, job.id));
-      } else {
-        // ❌ exhausted
-        await db
-          .update(jobQueue)
-          .set({
-            status: "failed",
-            attempts: sql`${jobQueue.attempts} + 1`,
-            lastError: msg.slice(0, 5000),
-            lockedAt: null,
-            updatedAt: now(),
-          })
-          .where(eq(jobQueue.id, job.id));
-      }
+      await db
+        .update(jobQueue)
+        .set({
+          status: terminal ? "failed" : "queued",
+          lastError: msg.slice(0, 5000),
+          lockedAt: null,
+          runAt: terminal ? job.runAt : nextRunAt,
+          updatedAt: now(),
+        })
+        .where(
+          and(
+            eq(jobQueue.id, job.id),
+            eq(jobQueue.status, "processing"),
+            eq(jobQueue.lockedAt, claimedAt),
+          ),
+        );
 
       // keep going
     }
