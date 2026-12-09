@@ -12,6 +12,7 @@ import {
   diagnosticCaptures,
   authSessions,
   rateLimits,
+  jobQueue,
 } from "../../drizzle/schema";
 import { and, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -194,40 +195,91 @@ async function executeSchedules(limit: number) {
       }
 
       notificationId = await db.transaction(async tx => {
-        await lockConfirmedUploadReferences(tx, s.imageUrl ? [String(s.imageUrl)] : []);
-        await checkAndConsumeCredits({ tenantId: Number(s.tenantId), cost: userIds.length, executor: tx as any });
-        const inserted = await tx
-      .insert(notifications)
-      .values({
-        tenantId: s.tenantId,
-        title: s.title,
-        content: s.content,
-        priority: s.priority,
-        createdBy: s.createdBy,
-        targetType: s.targetType,
-        targetIds: s.targetIds,
-        imageUrl: s.imageUrl,
-        feedbackSegment: s.feedbackSegment || "generic",
-        feedbackOptions: Array.isArray(s.feedbackOptions) ? s.feedbackOptions : [],
-        scheduleId: s.id,
-        isScheduled: true,
-        // PgTimestamp espera Date
-        createdAt: now as any,
-        isActive: true,
-      } as any)
-      .returning({ id: notifications.id });
+        // A stable key also lets recovery adopt a job created by the previous
+        // non-atomic implementation instead of creating/charging a second message.
+        const runKey = coerceDate(s.nextRunAt ?? s.scheduledFor, now).toISOString();
+        const dedupeKey = `schedule:${s.id}:run:${runKey}`;
+        const existingJobs = await tx
+          .select({ payload: jobQueue.payload })
+          .from(jobQueue)
+          .where(eq(jobQueue.dedupeKey, dedupeKey))
+          .limit(1);
 
-        const id = inserted[0]?.id;
-        if (!id) throw new Error("Não foi possível criar a notificação agendada");
+        let id: number | undefined;
+        if (existingJobs[0]) {
+          let existingPayload: any;
+          try {
+            existingPayload = JSON.parse(existingJobs[0].payload);
+          } catch {
+            throw new Error("Payload da fila existente para este agendamento é inválido");
+          }
+          const existingId = Number(existingPayload?.notificationId);
+          if (!Number.isSafeInteger(existingId) || existingId <= 0) {
+            throw new Error("A fila existente não contém uma notificação válida");
+          }
+          const [existingNotification] = await tx
+            .select({ id: notifications.id })
+            .from(notifications)
+            .where(and(
+              eq(notifications.id, existingId),
+              eq(notifications.scheduleId, s.id),
+              eq(notifications.tenantId, s.tenantId),
+            ))
+            .limit(1);
+          if (!existingNotification) {
+            throw new Error("A fila existente aponta para uma notificação ausente ou incompatível");
+          }
+          id = existingNotification.id;
+        } else if (s.lastRunStatus === "processing" && s.lastRunAt) {
+          // Recover a notification inserted before a crash by the former
+          // multi-transaction flow, even if its queue row was never created.
+          const [orphanedNotification] = await tx
+            .select({ id: notifications.id })
+            .from(notifications)
+            .where(and(
+              eq(notifications.scheduleId, s.id),
+              eq(notifications.tenantId, s.tenantId),
+              eq(notifications.isScheduled, true),
+              sql`${notifications.createdAt} >= ${s.lastRunAt}`,
+            ))
+            .orderBy(sql`${notifications.createdAt} DESC`, sql`${notifications.id} DESC`)
+            .limit(1);
+          if (orphanedNotification) id = orphanedNotification.id;
+        }
+
+        if (!id) {
+          await lockConfirmedUploadReferences(tx, s.imageUrl ? [String(s.imageUrl)] : []);
+          await checkAndConsumeCredits({ tenantId: Number(s.tenantId), cost: userIds.length, executor: tx as any });
+          const inserted = await tx
+            .insert(notifications)
+            .values({
+              tenantId: s.tenantId,
+              title: s.title,
+              content: s.content,
+              priority: s.priority,
+              createdBy: s.createdBy,
+              targetType: s.targetType,
+              targetIds: s.targetIds,
+              imageUrl: s.imageUrl,
+              feedbackSegment: s.feedbackSegment || "generic",
+              feedbackOptions: Array.isArray(s.feedbackOptions) ? s.feedbackOptions : [],
+              scheduleId: s.id,
+              isScheduled: true,
+              createdAt: now as any,
+              isActive: true,
+            } as any)
+            .returning({ id: notifications.id });
+          id = inserted[0]?.id;
+          if (!id) throw new Error("Não foi possível criar a notificação agendada");
+        }
 
         // Notification, dispatch job and schedule advancement commit together.
         // A process crash can therefore leave either all three persisted or none.
-        const runKey = coerceDate(s.nextRunAt ?? s.scheduledFor, now).toISOString();
         await enqueueJob({
           type: "dispatch_notification",
           payload: { notificationId: id, userIds },
           runAt: now,
-          dedupeKey: `schedule:${s.id}:run:${runKey}`,
+          dedupeKey,
           executor: tx,
         });
 
