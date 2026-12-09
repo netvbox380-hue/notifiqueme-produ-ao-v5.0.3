@@ -2,11 +2,10 @@ package work.notifique_me.nativeapp
 
 import android.Manifest
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import java.io.IOException
 import work.notifique_me.nativeapp.auth.NativeInboxPage
 
 internal interface NativeInboxNotificationLedger {
@@ -34,6 +33,8 @@ internal object NativeInboxNotificationDispatcher {
 
     fun dispatch(context: Context, page: NativeInboxPage) {
         val app = context.applicationContext
+        // Permission/channel denial is an intentional suppression: consume the watermark so
+        // granting permission later does not produce a burst of old notifications.
         if (!canPost(app)) return
 
         synchronized(dispatchLock) {
@@ -47,15 +48,18 @@ internal object NativeInboxNotificationDispatcher {
                         .mapNotNullTo(mutableSetOf()) { it.toLongOrNull() }
                     ids += deliveryId
                     val retained = ids.sortedDescending().take(MAX_RETAINED_IDS).mapTo(mutableSetOf()) { it.toString() }
-                    // A failed commit can only cause a later replacement of the same stable notification,
-                    // never a second visible notification or loss of authenticated inbox data.
-                    preferences.edit().putStringSet(POSTED_IDS, retained).commit()
+                    // If this commit fails, retrying posts the same stable notification tag,
+                    // replacing rather than duplicating the visible notification.
+                    if (!preferences.edit().putStringSet(POSTED_IDS, retained).commit()) {
+                        throw IOException("Could not persist notification deduplication state")
+                    }
                 }
             }
             val gate = NativeInboxNotificationGate(ledger)
             val manager = app.getSystemService(NotificationManager::class.java)
+            var failed = false
             page.items.asSequence().filterNot { it.isRead }.forEach { item ->
-                runCatching {
+                try {
                     gate.postIfNew(item.deliveryId) {
                         manager.notify(
                             "inbox-delivery-${item.deliveryId}",
@@ -63,8 +67,13 @@ internal object NativeInboxNotificationDispatcher {
                             NativeNotificationChannels.buildMessageAlert(app, item.deliveryId),
                         )
                     }
+                } catch (_: Exception) {
+                    // Keep the page cursor unchanged if any alert could not be posted or recorded.
+                    // Successfully posted items are safe to replay through the stable tag + ledger.
+                    failed = true
                 }
             }
+            if (failed) throw IOException("One or more inbox notifications could not be dispatched")
         }
     }
 
