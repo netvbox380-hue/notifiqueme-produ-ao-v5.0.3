@@ -202,10 +202,6 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             mutableState.value = previous.copy(installationStatus = "Para registrar este aparelho novamente, saia da conta e entre outra vez.")
             return
         }
-        if (!NativeMessagingAvailability.hasDefaultApp(getApplication())) {
-            mutableState.value = previous.copy(installationStatus = "Serviço de notificações remotas não configurado nesta versão.")
-            return
-        }
         val remote = api ?: return
         val mgr = manager ?: return
         perform {
@@ -219,10 +215,9 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 if (!error.isUnauthorized) throw error
                 remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
-            if (session.installationId != null && session.installationId != registrationId) {
-                throw NativeAuthException(403, "O registro do aparelho não corresponde à sessão atual. Saia e entre novamente.")
-            }
-            if (session.installationId == null) mgr.bindInstallation(registrationId)
+            // The authenticated server session is authoritative. This also repairs a stale
+            // local installation ID after a server-side registration was recreated.
+            mgr.bindInstallation(registrationId)
 
             // This release explicitly keeps remote delivery disabled. Do not fetch,
             // persist or bind an FCM token until the backend transport is enabled.
