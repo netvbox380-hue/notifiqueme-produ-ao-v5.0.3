@@ -6,6 +6,10 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.android.gms.tasks.Tasks
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import org.json.JSONObject
+import work.notifique_me.nativeapp.api.ManagedTrpcSessions
+import work.notifique_me.nativeapp.api.TrpcClient
+import work.notifique_me.nativeapp.api.TrpcException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,11 +28,24 @@ internal sealed interface AuthScreenState {
     data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
 }
 
+internal data class NativeDashboardMetric(val label: String, val value: String)
+
+internal sealed interface NativeDashboardUiState {
+    data object Hidden : NativeDashboardUiState
+    data object Loading : NativeDashboardUiState
+    data class Loaded(val metrics: List<NativeDashboardMetric>) : NativeDashboardUiState
+    data class Failed(val message: String) : NativeDashboardUiState
+}
+
 internal class AuthViewModel(application: Application) : AndroidViewModel(application) {
     private val api = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let(::NativeAuthApi)
     private val manager = api?.let { NativeSessionManager(it, KeystoreSessionStore(application)) }
     private val mutableState = MutableStateFlow<AuthScreenState>(AuthScreenState.Loading)
     val state = mutableState.asStateFlow()
+    private val mutableDashboard = MutableStateFlow<NativeDashboardUiState>(NativeDashboardUiState.Hidden)
+    val dashboardState = mutableDashboard.asStateFlow()
+    private var dashboardBusy = false
+    private var dashboardGeneration = 0
     private var busy = false
     init { restore() }
 
@@ -57,6 +74,98 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         return AuthScreenState.SignedIn(user.optString("name").takeUnless { it.isBlank() || it == "null" }
             ?: user.getString("openId"), role, installationRevoked = session.installationRevoked,
             installationRegistered = session.installationId != null && !session.installationRevoked)
+    }
+
+    /**
+     * Loads only server-calculated indicators for the authenticated role. Authorization and
+     * tenant scoping remain enforced by the existing tRPC procedures on the backend.
+     */
+    fun refreshDashboard() {
+        val signedIn = mutableState.value as? AuthScreenState.SignedIn ?: return
+        if (signedIn.role == "user") {
+            mutableDashboard.value = NativeDashboardUiState.Hidden
+            return
+        }
+        val mgr = manager ?: run {
+            mutableDashboard.value = NativeDashboardUiState.Failed("Servidor não configurado.")
+            return
+        }
+        if (dashboardBusy) return
+        dashboardBusy = true
+        val generation = ++dashboardGeneration
+        mutableDashboard.value = NativeDashboardUiState.Loading
+        viewModelScope.launch {
+            try {
+                val metrics = withContext(Dispatchers.IO) {
+                    val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(mgr))
+                    fun objectResult(procedure: String): JSONObject =
+                        client.query(procedure) as? JSONObject
+                            ?: throw IllegalStateException("Resposta inválida do servidor.")
+                    fun number(json: JSONObject, key: String): String =
+                        json.optLong(key, 0L).toString()
+
+                    when (signedIn.role) {
+                        "admin" -> {
+                            val stats = objectResult("tenant.getStats")
+                            val overview = objectResult("tenant.adminOverview")
+                            listOf(
+                                NativeDashboardMetric("Usuários", number(stats, "users")),
+                                NativeDashboardMetric("Notificações", number(stats, "notifications")),
+                                NativeDashboardMetric("Grupos", number(stats, "groups")),
+                                NativeDashboardMetric("Agendamentos ativos", number(stats, "pendingSchedules")),
+                                NativeDashboardMetric("Entregas", number(stats, "deliveriesTotal")),
+                                NativeDashboardMetric("Taxa de leitura", "${stats.optInt("readRate", 0)}%"),
+                                NativeDashboardMetric("Usuários sem grupo", number(overview, "usersWithoutGroup")),
+                                NativeDashboardMetric("Usuários sem leitura", number(overview, "usersNeverRead")),
+                            )
+                        }
+                        "owner" -> {
+                            val stats = objectResult("superadmin.getStats")
+                            listOf(
+                                NativeDashboardMetric("Clientes (tenants)", number(stats, "totalTenants")),
+                                NativeDashboardMetric("Usuários", number(stats, "totalUsers")),
+                                NativeDashboardMetric("Notificações", number(stats, "totalNotifications")),
+                            )
+                        }
+                        "reseller" -> {
+                            val stats = objectResult("reseller.getStats")
+                            listOf(
+                                NativeDashboardMetric("Clientes (tenants)", number(stats, "totalTenants")),
+                                NativeDashboardMetric("Usuários", number(stats, "totalUsers")),
+                            )
+                        }
+                        else -> emptyList()
+                    }
+                }
+                if (generation == dashboardGeneration) {
+                    mutableDashboard.value = NativeDashboardUiState.Loaded(metrics)
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (generation == dashboardGeneration) {
+                    val message = when (error) {
+                        is TrpcException -> when {
+                            error.isUnauthorized -> "Sua sessão expirou. Entre novamente."
+                            error.isForbidden -> "Seu perfil não tem acesso a estes indicadores."
+                            error.isRateLimited -> "Muitas consultas. Aguarde e tente novamente."
+                            else -> error.message ?: "Não foi possível carregar os indicadores."
+                        }
+                        is java.io.IOException -> "Sem conexão. Verifique a internet e tente novamente."
+                        else -> "Não foi possível carregar os indicadores com segurança."
+                    }
+                    mutableDashboard.value = NativeDashboardUiState.Failed(message)
+                }
+            } finally {
+                if (generation == dashboardGeneration) dashboardBusy = false
+            }
+        }
+    }
+
+    fun clearDashboard() {
+        dashboardGeneration++
+        dashboardBusy = false
+        mutableDashboard.value = NativeDashboardUiState.Hidden
     }
 
     fun login(loginId: String, password: String) {
