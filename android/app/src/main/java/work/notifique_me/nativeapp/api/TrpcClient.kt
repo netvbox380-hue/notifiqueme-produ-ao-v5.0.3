@@ -23,10 +23,14 @@ internal class TrpcException(val httpStatus: Int, val code: String, message: Str
 
 /**
  * Fonte de sessão válida para o cliente tRPC. Implementada sobre o NativeSessionManager existente
- * (ver ManagedTrpcSessions). [rejectedAccessToken] pede uma rotação única da credencial recusada.
+ * (ver ManagedTrpcSessions). [rejectedAccessToken] pede uma rotação única da credencial recusada;
+ * `null` quando não há token recusado a apresentar.
+ *
+ * O parâmetro não tem valor padrão: um método abstrato de interface funcional não pode declará-lo.
+ * Todo chamador passa o argumento explicitamente.
  */
 internal fun interface TrpcSessionProvider {
-    fun current(rejectedAccessToken: String? = null): NativeSession
+    fun current(rejectedAccessToken: String?): NativeSession
 }
 
 /**
@@ -47,7 +51,6 @@ internal fun interface TrpcSessionProvider {
 internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProvider) {
     private companion object {
         const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-        val PROCEDURE = Regex("^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+")
         const val PROCEDURE_PATTERN = "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+"
     }
 
@@ -78,7 +81,7 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
      */
     private fun call(method: String, procedure: String, input: Any?): Any? {
         requireProcedure(procedure)
-        val session = sessions.current()
+        val session = sessions.current(null)
         try {
             return execute(method, procedure, input, session)
         } catch (error: TrpcException) {
