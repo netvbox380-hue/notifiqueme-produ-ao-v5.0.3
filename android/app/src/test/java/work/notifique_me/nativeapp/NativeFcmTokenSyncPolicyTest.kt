@@ -8,6 +8,10 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 
 class NativeFcmTokenSyncPolicyTest {
+    @Test fun remoteTokenBindingRemainsDisabledUntilTheBackendTransportIsEnabled() {
+        assertFalse(NativeFcmTransportPolicy.ENABLED)
+    }
+
     @Test fun retriesTransientNetworkAndServerFailures() {
         assertTrue(NativeFcmTokenSyncPolicy.shouldRetry(IOException("offline")))
         assertTrue(NativeFcmTokenSyncPolicy.shouldRetry(ExecutionException(IOException("provider request failed"))))
