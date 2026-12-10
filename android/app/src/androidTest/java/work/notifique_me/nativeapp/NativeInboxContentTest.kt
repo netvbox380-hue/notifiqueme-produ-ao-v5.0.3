@@ -14,6 +14,7 @@ import org.junit.Test
 import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.NativeInboxItem
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
+import work.notifique_me.nativeapp.auth.NativePersonalAnnouncement
 import java.util.Date
 
 class NativeInboxContentTest {
@@ -72,6 +73,24 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Sem conexão.").assertIsDisplayed()
         compose.onNodeWithText("Tentar novamente").performClick()
         compose.runOnIdle { assertEquals(1, refreshes) }
+    }
+
+    @Test fun persistentPersonalAnnouncementIsSeparateFromInbox() {
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(
+                    items = emptyList(),
+                    unreadCount = 0,
+                    nextBeforeDeliveryId = null,
+                    announcement = NativePersonalAnnouncement("Revisão agendada para 12/07/2027"),
+                ),
+                onRefresh = {}, onMarkRead = {}, onLoadMore = {},
+            )
+        }
+        compose.onNodeWithTag("personal-announcement").assertIsDisplayed()
+        compose.onNodeWithText("Aviso da sua empresa").assertIsDisplayed()
+        compose.onNodeWithText("Revisão agendada para 12/07/2027").assertIsDisplayed()
+        compose.onNodeWithText("Você ainda não tem avisos.").assertIsDisplayed()
     }
 
     @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {
