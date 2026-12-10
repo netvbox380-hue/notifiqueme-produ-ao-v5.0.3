@@ -2,10 +2,10 @@ package work.notifique_me.nativeapp
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -108,7 +108,7 @@ class NativeInboxContentTest {
         }
         compose.onNodeWithText("Não lidas (1)").assertIsDisplayed()
         compose.onNodeWithText("Mensagem pendente").assertIsDisplayed()
-        compose.onNodeWithText("Mensagem antiga").assertDoesNotExist()
+        assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
         compose.onNodeWithText("Mensagem antiga").assertIsDisplayed()
     }
