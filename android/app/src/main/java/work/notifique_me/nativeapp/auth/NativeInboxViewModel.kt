@@ -10,8 +10,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
+import work.notifique_me.nativeapp.api.ManagedTrpcSessions
+import work.notifique_me.nativeapp.api.TrpcClient
+import org.json.JSONObject
 import work.notifique_me.nativeapp.NativeInboxSyncCoordinator
 import java.io.IOException
+
+internal data class NativePersonalAnnouncement(val body: String)
 
 internal sealed interface NativeInboxUiState {
     data object Hidden : NativeInboxUiState
@@ -25,6 +30,8 @@ internal sealed interface NativeInboxUiState {
         val isRefreshing: Boolean = false,
         val isLoadingMore: Boolean = false,
         val error: String? = null,
+        val announcement: NativePersonalAnnouncement? = null,
+        val announcementError: String? = null,
     ) : NativeInboxUiState
 }
 
@@ -59,16 +66,32 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         val requestGeneration = ++generation
         requestJob = viewModelScope.launch {
             try {
-                val page = withContext(Dispatchers.IO) {
+                val snapshot = withContext(Dispatchers.IO) {
                     NativeInboxSyncCoordinator.runForeground {
                         val session = manager.refreshIfNeeded()
-                        fetchPage(session, null)
+                        val page = fetchPage(session, null)
+                        val announcement = try {
+                            val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
+                            val response = client.query("tenant.myAnnouncement") as? JSONObject
+                                ?: throw IllegalStateException("Resposta inválida do aviso pessoal.")
+                            val body = response.optString("body").takeUnless {
+                                response.isNull("body") || it.isBlank() || it == "null"
+                            }
+                            val enabled = response.optBoolean("enabled")
+                            (if (enabled && body != null) NativePersonalAnnouncement(body) else null) to null
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            null to friendlyMessage(error)
+                        }
+                        Triple(page, announcement.first, announcement.second)
                     }
                 }
                 mutableState.value = NativeInboxUiState.Loaded(
-                    items = page.items,
-                    unreadCount = page.unreadCount,
-                    nextBeforeDeliveryId = page.nextBeforeDeliveryId,
+                    items = snapshot.first.items,
+                    unreadCount = snapshot.first.unreadCount,
+                    nextBeforeDeliveryId = snapshot.first.nextBeforeDeliveryId,
+                    announcement = snapshot.second,
+                    announcementError = snapshot.third,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
