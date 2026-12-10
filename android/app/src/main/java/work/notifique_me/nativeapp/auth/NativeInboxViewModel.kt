@@ -17,6 +17,16 @@ import work.notifique_me.nativeapp.NativeInboxSyncCoordinator
 import java.io.IOException
 
 internal data class NativePersonalAnnouncement(val body: String)
+internal data class NativeInboxBranding(
+    val brandName: String,
+    val brandLogoUrl: String?,
+    val supportPhone: String?,
+)
+internal data class NativeReferralInvite(
+    val inviteUrl: String,
+    val playStoreUrl: String,
+    val iphoneUrl: String,
+)
 
 internal sealed interface NativeInboxUiState {
     data object Hidden : NativeInboxUiState
@@ -32,6 +42,11 @@ internal sealed interface NativeInboxUiState {
         val error: String? = null,
         val announcement: NativePersonalAnnouncement? = null,
         val announcementError: String? = null,
+        val branding: NativeInboxBranding? = null,
+        val brandingError: String? = null,
+        val referralInvite: NativeReferralInvite? = null,
+        val isCreatingReferral: Boolean = false,
+        val actionError: String? = null,
     ) : NativeInboxUiState
 }
 
@@ -45,11 +60,14 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private var busy = false
     private var generation = 0
     private var requestJob: Job? = null
+    private var referralJob: Job? = null
 
     fun clear() {
         generation++
         requestJob?.cancel()
         requestJob = null
+        referralJob?.cancel()
+        referralJob = null
         busy = false
         mutableState.value = NativeInboxUiState.Hidden
     }
@@ -70,8 +88,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     NativeInboxSyncCoordinator.runForeground {
                         val session = manager.refreshIfNeeded()
                         val page = fetchPage(session, null)
+                        val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
                         val announcement = try {
-                            val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
                             val response = client.query("tenant.myAnnouncement") as? JSONObject
                                 ?: throw IllegalStateException("Resposta inválida do aviso pessoal.")
                             val body = response.optString("body").takeUnless {
@@ -83,15 +101,35 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                             if (error is kotlinx.coroutines.CancellationException) throw error
                             null to friendlyMessage(error)
                         }
-                        Triple(page, announcement.first, announcement.second)
+                        val branding = try {
+                            val response = client.query("tenant.getSubscription") as? JSONObject
+                                ?: throw IllegalStateException("Resposta inválida dos dados da empresa.")
+                            val data = response.optJSONObject("branding")
+                            val name = data?.optString("brandName").orEmpty()
+                                .takeUnless { it.isBlank() || it == "null" }
+                                ?: response.optString("name").takeUnless { it.isBlank() || it == "null" }
+                                ?: "Notifique-me"
+                            NativeInboxBranding(
+                                brandName = name,
+                                brandLogoUrl = resolveTenantLogo(data?.optString("brandLogoUrl")),
+                                supportPhone = data?.optString("supportPhone")?.takeUnless { it.isBlank() || it == "null" },
+                            ) to null
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            null to friendlyMessage(error)
+                        }
+                        Triple(page, announcement, branding)
+                        Triple(page, announcement, branding)
                     }
                 }
                 mutableState.value = NativeInboxUiState.Loaded(
                     items = snapshot.first.items,
                     unreadCount = snapshot.first.unreadCount,
                     nextBeforeDeliveryId = snapshot.first.nextBeforeDeliveryId,
-                    announcement = snapshot.second,
-                    announcementError = snapshot.third,
+                    announcement = snapshot.second.first,
+                    announcementError = snapshot.second.second,
+                    branding = snapshot.third.first,
+                    brandingError = snapshot.third.second,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -173,7 +211,14 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         fetchPageAfterRead()
                     }
                 }
-                mutableState.value = NativeInboxUiState.Loaded(page.items, page.unreadCount, page.nextBeforeDeliveryId)
+                mutableState.value = current.copy(
+                    items = page.items,
+                    unreadCount = page.unreadCount,
+                    nextBeforeDeliveryId = page.nextBeforeDeliveryId,
+                    isRefreshing = false,
+                    isLoadingMore = false,
+                    error = null,
+                )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 if (error is NativeAuthException && error.httpStatus == 401) {
@@ -189,6 +234,65 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             }
         }
     }
+
+    fun createReferral() {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        if (current.isCreatingReferral) return
+        mutableState.value = current.copy(isCreatingReferral = true, actionError = null, referralInvite = null)
+        referralJob?.cancel()
+        referralJob = viewModelScope.launch {
+            try {
+                val invite = withContext(Dispatchers.IO) {
+                    NativeInboxSyncCoordinator.runForeground {
+                        val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(
+                            manager ?: throw NativeAuthException(401, "Sessão ausente"),
+                        ))
+                        val response = client.mutation("referrals.createInvite") as? JSONObject
+                            ?: throw IllegalStateException("Resposta inválida ao criar convite.")
+                        val inviteUrl = response.optString("inviteUrl")
+                        val playStoreUrl = response.optString("playStoreUrl")
+                        val iphoneUrl = response.optString("iphoneUrl")
+                        require(isHttpsUrl(inviteUrl) && isHttpsUrl(playStoreUrl) && isHttpsUrl(iphoneUrl))
+                        NativeReferralInvite(inviteUrl, playStoreUrl, iphoneUrl)
+                    }
+                }
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                mutableState.value = latest.copy(isCreatingReferral = false, referralInvite = invite, actionError = null)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                mutableState.value = latest.copy(isCreatingReferral = false, actionError = friendlyMessage(error))
+            } finally {
+                referralJob = null
+            }
+        }
+    }
+
+    fun consumeReferralInvite() {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        if (current.referralInvite != null) mutableState.value = current.copy(referralInvite = null)
+    }
+
+    private fun resolveTenantLogo(raw: String?): String? {
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        return runCatching {
+            val origin = java.net.URI(BuildConfig.API_ORIGIN)
+            val parsed = java.net.URI(value)
+            when {
+                !parsed.isAbsolute && value.startsWith("/") && !value.startsWith("//") ->
+                    BuildConfig.API_ORIGIN.trimEnd('/') + value
+                parsed.isAbsolute && parsed.scheme == "https" &&
+                    parsed.host.equals(origin.host, ignoreCase = true) && parsed.port == origin.port -> value
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    private fun isHttpsUrl(value: String): Boolean = runCatching {
+        val uri = java.net.URI(value)
+        uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
+            uri.rawQuery?.contains("token=") != true
+    }.getOrDefault(false)
 
     private fun fetchPage(session: NativeSession, before: Long?): NativeInboxPage {
         return try {
