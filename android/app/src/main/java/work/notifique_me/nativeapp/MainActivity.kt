@@ -36,6 +36,7 @@ import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.AuthViewModel
 import work.notifique_me.nativeapp.auth.NativeInboxViewModel
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
+import work.notifique_me.nativeapp.auth.NativeDashboardUiState
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -54,6 +55,7 @@ private fun NotifiqueMeApp(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
+    val dashboardState by model.dashboardState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -68,6 +70,11 @@ private fun NotifiqueMeApp(
             NativeInboxSyncScheduler.cancelPeriodic(context)
             inboxModel.clear()
         }
+    }
+    val signedInRole = (state as? AuthScreenState.SignedIn)?.role
+    LaunchedEffect(signedInRole) {
+        if (signedInRole in setOf("admin", "owner", "reseller")) model.refreshDashboard()
+        else model.clearDashboard()
     }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
@@ -129,6 +136,8 @@ private fun NotifiqueMeApp(
         onLogout = { inboxModel.clear(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
+        dashboardState = dashboardState,
+        onDashboardRefresh = model::refreshDashboard,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -146,6 +155,8 @@ internal fun AuthContent(
     onLogout: () -> Unit,
     notificationSettings: @Composable (Boolean, Boolean) -> Unit = { _, _ -> },
     inboxState: NativeInboxUiState = NativeInboxUiState.Hidden,
+    dashboardState: NativeDashboardUiState = NativeDashboardUiState.Hidden,
+    onDashboardRefresh: () -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},
@@ -177,7 +188,7 @@ internal fun AuthContent(
                         if (screen.role == "user") {
                             NativeInboxContent(inboxState, onInboxRefresh, onInboxMarkRead, onInboxLoadMore)
                         } else {
-                            Text("A caixa de avisos pessoais está disponível para contas de usuário.")
+                            NativeDashboardContent(dashboardState, onDashboardRefresh)
                         }
                         notificationSettings(!screen.installationRevoked, screen.installationRegistered)
                         screen.installationStatus?.let { Text(it) }
@@ -228,4 +239,48 @@ private fun ChallengeForm(state: AuthScreenState.Challenge, authorize: (String) 
     Button(onClick = { val secret = key; key = ""; authorize(secret) }, enabled = key.length >= 8,
         modifier = Modifier.fillMaxWidth()) { Text("Autorizar") }
     OutlinedButton(onClick = cancel) { Text("Cancelar") }
+}
+
+
+@Composable
+private fun NativeDashboardContent(
+    state: NativeDashboardUiState,
+    onRefresh: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Visão geral", style = MaterialTheme.typography.titleLarge)
+        when (state) {
+            NativeDashboardUiState.Hidden -> Unit
+            NativeDashboardUiState.Loading -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text("Carregando indicadores…")
+                }
+            }
+            is NativeDashboardUiState.Failed -> {
+                Text(state.message, color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
+            }
+            is NativeDashboardUiState.Loaded -> {
+                state.metrics.forEach { metric ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(metric.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(metric.value, style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                }
+                OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
+                    Text("Atualizar indicadores")
+                }
+            }
+        }
+    }
 }
