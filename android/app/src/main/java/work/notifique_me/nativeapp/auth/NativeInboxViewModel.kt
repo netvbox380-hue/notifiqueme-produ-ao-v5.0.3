@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
 import work.notifique_me.nativeapp.api.ManagedTrpcSessions
 import work.notifique_me.nativeapp.api.TrpcClient
+import work.notifique_me.nativeapp.api.TrpcException
 import org.json.JSONObject
 import work.notifique_me.nativeapp.NativeInboxSyncCoordinator
 import java.io.IOException
@@ -198,7 +199,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         val requestGeneration = ++generation
         requestJob = viewModelScope.launch {
             try {
-                val page = withContext(Dispatchers.IO) {
+                val unreadCount = withContext(Dispatchers.IO) {
                     NativeInboxSyncCoordinator.runForeground {
                         val session = manager.refreshIfNeeded()
                         try {
@@ -207,15 +208,15 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                             if (!unauthorized.isUnauthorized) throw unauthorized
                             api.markInboxRead(manager.refreshIfNeeded(session.accessToken), deliveryId)
                         }
-                        fetchPageAfterRead()
+                        fetchPage(manager.refreshIfNeeded(), null, limit = 1).unreadCount
                     }
                 }
+                val readAt = java.util.Date()
                 mutableState.value = current.copy(
-                    items = page.items,
-                    unreadCount = page.unreadCount,
-                    nextBeforeDeliveryId = page.nextBeforeDeliveryId,
-                    isRefreshing = false,
-                    isLoadingMore = false,
+                    items = current.items.map { item ->
+                        if (item.deliveryId == deliveryId) item.copy(isRead = true, readAt = readAt) else item
+                    },
+                    unreadCount = unreadCount,
                     error = null,
                 )
             } catch (error: Exception) {
@@ -293,22 +294,23 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             uri.rawQuery?.contains("token=") != true
     }.getOrDefault(false)
 
-    private fun fetchPage(session: NativeSession, before: Long?): NativeInboxPage {
+    private fun fetchPage(session: NativeSession, before: Long?, limit: Int = 50): NativeInboxPage {
         return try {
-            api!!.inbox(session, limit = 50, beforeDeliveryId = before)
+            api!!.inbox(session, limit = limit, beforeDeliveryId = before)
         } catch (unauthorized: NativeAuthException) {
             if (!unauthorized.isUnauthorized) throw unauthorized
             val rotated = manager!!.refreshIfNeeded(session.accessToken)
-            api!!.inbox(rotated, limit = 50, beforeDeliveryId = before)
+            api!!.inbox(rotated, limit = limit, beforeDeliveryId = before)
         }
     }
 
-    private fun fetchPageAfterRead(): NativeInboxPage {
-        val session = manager!!.refreshIfNeeded()
-        return fetchPage(session, null)
-    }
-
     private fun friendlyMessage(error: Exception): String = when (error) {
+        is TrpcException -> when {
+            error.isUnauthorized -> "Sua sessão não está mais válida. Entre novamente."
+            error.isForbidden -> error.message ?: "Este recurso não está disponível para esta conta."
+            error.isRateLimited -> "Muitas consultas. Aguarde um pouco e tente novamente."
+            else -> error.message ?: "Não foi possível concluir a solicitação."
+        }
         is NativeAuthException -> when (error.httpStatus) {
             401 -> "Sua sessão não está mais válida. Entre novamente."
             403 -> "A caixa de avisos não está disponível para esta conta."
