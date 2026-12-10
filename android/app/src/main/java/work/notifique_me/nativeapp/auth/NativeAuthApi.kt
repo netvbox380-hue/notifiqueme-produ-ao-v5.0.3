@@ -168,13 +168,18 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
                 }
                 output.toByteArray()
             } ?: ByteArray(0)
-            if (status !in 200..299) throw NativeAuthException(status, when (status) {
-                401 -> "Autenticação necessária"
-                403 -> "Acesso não autorizado"
-                429 -> "Muitas tentativas. Aguarde e tente novamente."
-                503 -> "Serviço temporariamente indisponível"
-                else -> "Não foi possível concluir a solicitação"
-            })
+            if (status !in 200..299) {
+                val serverMessage = runCatching {
+                    JSONObject(String(bytes, StandardCharsets.UTF_8)).optString("error")
+                }.getOrNull()?.takeIf { it.isNotBlank() && it.length <= 160 }
+                throw NativeAuthException(status, when (status) {
+                    401 -> "Autenticação necessária"
+                    403 -> serverMessage ?: "Acesso não autorizado"
+                    429 -> "Muitas tentativas. Aguarde e tente novamente."
+                    503 -> "Serviço temporariamente indisponível"
+                    else -> "Não foi possível concluir a solicitação"
+                })
+            }
             if (bytes.isEmpty()) return JSONObject()
             return runCatching { JSONObject(String(bytes, StandardCharsets.UTF_8)) }
                 .getOrElse { throw NativeAuthException(502, "Resposta inválida") }
