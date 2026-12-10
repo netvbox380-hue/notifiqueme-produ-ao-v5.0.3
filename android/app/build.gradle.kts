@@ -1,4 +1,5 @@
 import java.net.URI
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -15,20 +16,63 @@ if (debugFirebaseConfigPresent || releaseFirebaseConfigPresent) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+// Release signing is supplied by the build machine/CI environment, never committed.
+// All four values must be present together; partial signing configuration is rejected.
+val releaseStoreFilePath = providers.environmentVariable("NOTIFIQUE_RELEASE_STORE_FILE").orNull?.takeIf { it.isNotBlank() }
+val releaseStorePassword = providers.environmentVariable("NOTIFIQUE_RELEASE_STORE_PASSWORD").orNull?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = providers.environmentVariable("NOTIFIQUE_RELEASE_KEY_ALIAS").orNull?.takeIf { it.isNotBlank() }
+val releaseKeyPassword = providers.environmentVariable("NOTIFIQUE_RELEASE_KEY_PASSWORD").orNull?.takeIf { it.isNotBlank() }
+val releaseSigningValues = listOf(releaseStoreFilePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+val releaseSigningConfigured = releaseSigningValues.all { it != null }
+
+if (releaseSigningValues.any { it != null } && !releaseSigningConfigured) {
+    throw GradleException(
+        "Release signing is incomplete. Set NOTIFIQUE_RELEASE_STORE_FILE, " +
+            "NOTIFIQUE_RELEASE_STORE_PASSWORD, NOTIFIQUE_RELEASE_KEY_ALIAS and " +
+            "NOTIFIQUE_RELEASE_KEY_PASSWORD together."
+    )
+}
+
 android {
     namespace = "work.notifique_me.nativeapp"
     compileSdk = 36
+
     defaultConfig {
         applicationId = "work.notifique_me.twa"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-foundation"
+        versionCode = 5
+        versionName = "5.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
         val apiOrigin = providers.gradleProperty("notifiqueMeApiOrigin").orElse("").get()
-        require(apiOrigin.isEmpty() || (URI(apiOrigin).let { it.scheme == "https" && it.host != null && it.userInfo == null && it.rawQuery == null && it.rawFragment == null && (it.path.isEmpty() || it.path == "/") })) { "Invalid HTTPS API origin" }
+        require(
+            apiOrigin.isEmpty() || URI(apiOrigin).let {
+                it.scheme == "https" && it.host != null && it.userInfo == null &&
+                    it.rawQuery == null && it.rawFragment == null &&
+                    (it.path.isEmpty() || it.path == "/")
+            }
+        ) { "Invalid HTTPS API origin" }
+
         buildConfigField("String", "API_ORIGIN", "\"" + apiOrigin.trimEnd('/') + "\"")
     }
+
+    signingConfigs {
+        create("release") {
+            if (releaseSigningConfigured) {
+                val storePath = requireNotNull(releaseStoreFilePath)
+                val store = file(storePath)
+                if (!store.isFile) {
+                    throw GradleException("Release keystore file does not exist at the configured path.")
+                }
+                storeFile = store
+                storePassword = requireNotNull(releaseStorePassword)
+                keyAlias = requireNotNull(releaseKeyAlias)
+                keyPassword = requireNotNull(releaseKeyPassword)
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".native.debug"
@@ -39,9 +83,11 @@ android {
         release {
             resValue("string", "app_name", "Notifique-me")
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             buildConfigField("boolean", "FIREBASE_CONFIGURED", releaseFirebaseConfigPresent.toString())
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -49,8 +95,19 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
 }
-androidComponents {
-    beforeVariants(selector().withBuildType("release")) { it.enable = false }
+
+// Do not silently produce an unsigned artifact when signing credentials are absent.
+tasks.configureEach {
+    if (name == "validateSigningRelease") {
+        doFirst {
+            if (!releaseSigningConfigured) {
+                throw GradleException(
+                    "Cannot build a production Release without the official signing configuration. " +
+                        "Set the four NOTIFIQUE_RELEASE_* environment variables."
+                )
+            }
+        }
+    }
 }
 
 dependencies {
