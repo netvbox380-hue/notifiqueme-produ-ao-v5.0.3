@@ -15,6 +15,7 @@ import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.NativeInboxItem
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import work.notifique_me.nativeapp.auth.NativePersonalAnnouncement
+import work.notifique_me.nativeapp.auth.NativeInboxBranding
 import java.util.Date
 
 class NativeInboxContentTest {
@@ -32,19 +33,22 @@ class NativeInboxContentTest {
         readAt = null,
     )
 
-    @Test fun showsAuthenticatedInboxAndUnreadAction() {
+    @Test fun showsAuthenticatedInboxAndMarksUnreadMessageWhenTapped() {
+        var marked = 0L
         compose.setContent {
             AuthContent(
                 state = AuthScreenState.SignedIn("Teste", "user"),
                 onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
                 inboxState = NativeInboxUiState.Loaded(listOf(item(41, "Aviso de teste")), 1, null),
+                onInboxMarkRead = { marked = it },
             )
         }
         compose.onNodeWithText("Seus avisos").assertIsDisplayed()
         compose.onNodeWithText("1 aviso não lido").assertIsDisplayed()
         compose.onNodeWithText("Aviso de teste").assertIsDisplayed()
         compose.onNodeWithText("Conteúdo privado de teste").assertIsDisplayed()
-        compose.onNodeWithText("Marcar como lido").assertIsDisplayed()
+        compose.onNodeWithTag("inbox-item-41").performClick()
+        compose.runOnIdle { assertEquals(41L, marked) }
     }
 
     @Test fun markReadAndPaginationCallbacksAreDispatched() {
@@ -56,7 +60,7 @@ class NativeInboxContentTest {
                 onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
             )
         }
-        compose.onNodeWithTag("mark-read-41").performClick()
+        compose.onNodeWithTag("inbox-item-41").performClick()
         compose.onNodeWithText("Carregar mais avisos").performClick()
         compose.runOnIdle {
             assertEquals(41L, marked)
@@ -68,7 +72,7 @@ class NativeInboxContentTest {
         var refreshes = 0
         val state = mutableStateOf<NativeInboxUiState>(NativeInboxUiState.Loaded(emptyList(), 0, null))
         compose.setContent { NativeInboxContent(state.value, { refreshes++ }, {}, {}) }
-        compose.onNodeWithText("Você ainda não tem avisos.").assertIsDisplayed()
+        compose.onNodeWithText("Nenhuma mensagem para mostrar agora.").assertIsDisplayed()
         compose.runOnIdle { state.value = NativeInboxUiState.Failed("Sem conexão.") }
         compose.onNodeWithText("Sem conexão.").assertIsDisplayed()
         compose.onNodeWithText("Tentar novamente").performClick()
@@ -90,7 +94,41 @@ class NativeInboxContentTest {
         compose.onNodeWithTag("personal-announcement").assertIsDisplayed()
         compose.onNodeWithText("Aviso da sua empresa").assertIsDisplayed()
         compose.onNodeWithText("Revisão agendada para 12/07/2027").assertIsDisplayed()
-        compose.onNodeWithText("Você ainda não tem avisos.").assertIsDisplayed()
+        compose.onNodeWithText("Nenhuma mensagem para mostrar agora.").assertIsDisplayed()
+    }
+
+    @Test fun unreadAndAllTabsFilterMessagesAndShowCounts() {
+        val items = listOf(item(41, "Não lida"), item(40, "Já lida", read = true))
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(items, 1, null),
+                onRefresh = {}, onMarkRead = {}, onLoadMore = {},
+            )
+        }
+        compose.onNodeWithText("Não lidas (1)").assertIsDisplayed()
+        compose.onNodeWithText("Não lida").assertIsDisplayed()
+        compose.onNodeWithText("Já lida").assertDoesNotExist()
+        compose.onNodeWithText("Todas (2)").performClick()
+        compose.onNodeWithText("Já lida").assertIsDisplayed()
+    }
+
+    @Test fun rendersTenantBrandingAndDispatchesReferralCreation() {
+        var createInvite = false
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(
+                    items = emptyList(),
+                    unreadCount = 0,
+                    nextBeforeDeliveryId = null,
+                    branding = NativeInboxBranding("Empresa Exemplo", null, null),
+                ),
+                onRefresh = {}, onMarkRead = {}, onLoadMore = {},
+                onCreateReferral = { createInvite = true },
+            )
+        }
+        compose.onNodeWithText("Empresa Exemplo").assertIsDisplayed()
+        compose.onNodeWithTag("create-referral").performClick()
+        compose.runOnIdle { assertEquals(true, createInvite) }
     }
 
     @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {
