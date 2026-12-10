@@ -18,7 +18,7 @@ import work.notifique_me.nativeapp.auth.SessionStore
  * rotação é a do manager.
  */
 class ManagedTrpcSessionsTest {
-    private val original = NativeSession("old.jwt", "A".repeat(43), "D".repeat(42) + "A", 1000L)
+    private val original = NativeSession("old.jwt", "A".repeat(43), "D".repeat(42) + "A", 120_000L)
     private val rotated = NativeSession("new.jwt", "B".repeat(42) + "A", "D".repeat(42) + "A", 900000L)
 
     private class MemoryStore(var value: NativeSession?) : SessionStore {
@@ -34,7 +34,7 @@ class ManagedTrpcSessionsTest {
 
     @Test fun returnsCurrentSessionWhenItIsStillValid() {
         val calls = AtomicInteger()
-        val manager = NativeSessionManager(remote { calls.incrementAndGet(); rotated }, MemoryStore(original)) { 999_000L }
+        val manager = NativeSessionManager(remote { calls.incrementAndGet(); rotated }, MemoryStore(original)) { 0L }
         val provider = ManagedTrpcSessions(manager)
         assertEquals("old.jwt", provider.current(null).accessToken)
         assertEquals(0, calls.get())
