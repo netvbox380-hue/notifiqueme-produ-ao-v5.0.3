@@ -24,7 +24,8 @@ internal sealed interface AuthScreenState {
     data class Login(val error: String? = null) : AuthScreenState
     class Challenge(val challenge: NativeLoginResult.DeviceAuthorizationRequired, val error: String? = null) : AuthScreenState
     data class SignedIn(val name: String, val role: String, val installationStatus: String? = null,
-        val installationRevoked: Boolean = false, val installationRegistered: Boolean = false) : AuthScreenState
+        val installationRevoked: Boolean = false, val installationRegistered: Boolean = false,
+        val tenantId: Int? = null) : AuthScreenState
     data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
 }
 
@@ -73,7 +74,8 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         require(role in setOf("user", "admin", "owner", "reseller"))
         return AuthScreenState.SignedIn(user.optString("name").takeUnless { it.isBlank() || it == "null" }
             ?: user.getString("openId"), role, installationRevoked = session.installationRevoked,
-            installationRegistered = session.installationId != null && !session.installationRevoked)
+            installationRegistered = session.installationId != null && !session.installationRevoked,
+            tenantId = if (user.isNull("tenantId")) null else user.optInt("tenantId").takeIf { it > 0 })
     }
 
     /**
@@ -222,12 +224,22 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 }
                 mgr.bindInstallation(installationId)
             }
-            // Auto-init stays disabled until the user explicitly enrolls and the
-            // token is bound to this authenticated server-side installation.
-            val token = Tasks.await(FirebaseMessaging.getInstance().token)
-            NativeFcmTokenBinder.bind(getApplication(), token)
-            FirebaseMessaging.getInstance().isAutoInitEnabled = true
-            previous.copy(installationStatus = "Aparelho registrado. A entrega remota continua desativada nesta versão.", installationRegistered = true)
+            // FCM credentials are tenant-scoped on the server. Global owner/reseller
+            // accounts have no tenant and must not attempt a tenant token binding.
+            if (previous.tenantId == null) {
+                FirebaseMessaging.getInstance().isAutoInitEnabled = false
+                previous.copy(
+                    installationStatus = "Registro do aparelho atualizado. Este perfil não está vinculado a um cliente para receber notificações remotas.",
+                    installationRegistered = true,
+                )
+            } else {
+                // Auto-init stays disabled until the user explicitly enrolls and the
+                // token is bound to this authenticated server-side installation.
+                val token = Tasks.await(FirebaseMessaging.getInstance().token)
+                NativeFcmTokenBinder.bind(getApplication(), token)
+                FirebaseMessaging.getInstance().isAutoInitEnabled = true
+                previous.copy(installationStatus = "Aparelho registrado. A entrega remota continua desativada nesta versão.", installationRegistered = true)
+            }
         }
     }
 
