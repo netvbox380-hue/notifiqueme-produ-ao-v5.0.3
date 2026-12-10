@@ -132,6 +132,36 @@ class NativeInboxContentTest {
         compose.runOnIdle { assertEquals(true, createInvite) }
     }
 
+    @Test fun menuDispatchesBulkReadClearConfirmationAndLogoutActions() {
+        var markAll = 0
+        var clearAll = 0
+        var logout = 0
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(listOf(item(41, "Aviso pendente")), 1, null),
+                onRefresh = {},
+                onMarkRead = {},
+                onLoadMore = {},
+                onMarkAllRead = { markAll++ },
+                onClearAll = { clearAll++ },
+                onLogout = { logout++ },
+            )
+        }
+        compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithText("Marcar todas como lidas").performClick()
+        compose.runOnIdle { assertEquals(1, markAll) }
+
+        compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithText("Apagar todas as mensagens").performClick()
+        compose.onNodeWithText("Apagar todas as mensagens?").assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performClick()
+        compose.runOnIdle { assertEquals(0, clearAll) }
+
+        compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithText("Sair").performClick()
+        compose.runOnIdle { assertEquals(1, logout) }
+    }
+
     @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {
         val items = (1L..120L).map { item(it, "Aviso $it") }
         compose.setContent {
