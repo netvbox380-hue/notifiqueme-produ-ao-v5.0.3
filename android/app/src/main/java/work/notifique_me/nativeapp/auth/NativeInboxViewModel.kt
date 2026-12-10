@@ -48,6 +48,9 @@ internal sealed interface NativeInboxUiState {
         val referralInvite: NativeReferralInvite? = null,
         val isCreatingReferral: Boolean = false,
         val actionError: String? = null,
+        val isMarkingAllRead: Boolean = false,
+        val isClearingAll: Boolean = false,
+        val messageActionError: String? = null,
     ) : NativeInboxUiState
 }
 
@@ -225,6 +228,66 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     mutableState.value = NativeInboxUiState.SessionExpired
                 } else {
                     mutableState.value = current.copy(error = friendlyMessage(error))
+                }
+            } finally {
+                if (requestGeneration == generation) {
+                    busy = false
+                    requestJob = null
+                }
+            }
+        }
+    }
+
+    fun markAllRead() = mutateInboxMessages("notifications.markAllAsRead")
+
+    fun clearAll() = mutateInboxMessages("notifications.clearAll")
+
+    private fun mutateInboxMessages(procedure: String) {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        if (busy || current.items.isEmpty()) return
+        val isClear = procedure == "notifications.clearAll"
+        busy = true
+        mutableState.value = current.copy(
+            isMarkingAllRead = !isClear,
+            isClearingAll = isClear,
+            messageActionError = null,
+        )
+        val requestGeneration = ++generation
+        requestJob = viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    NativeInboxSyncCoordinator.runForeground {
+                        val client = TrpcClient(
+                            BuildConfig.API_ORIGIN,
+                            ManagedTrpcSessions(manager ?: throw NativeAuthException(401, "Sessão ausente")),
+                        )
+                        val result = client.mutation(procedure) as? JSONObject
+                            ?: throw IllegalStateException("Resposta inválida ao atualizar as mensagens.")
+                        require(result.optBoolean("success"))
+                    }
+                }
+                val now = java.util.Date()
+                mutableState.value = current.copy(
+                    items = if (isClear) emptyList() else current.items.map { item ->
+                        item.copy(isRead = true, readAt = item.readAt ?: now)
+                    },
+                    unreadCount = if (isClear) 0 else 0,
+                    nextBeforeDeliveryId = if (isClear) null else current.nextBeforeDeliveryId,
+                    isMarkingAllRead = false,
+                    isClearingAll = false,
+                    messageActionError = null,
+                )
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (error is NativeAuthException && error.httpStatus == 401 ||
+                    error is TrpcException && error.isUnauthorized) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    mutableState.value = current.copy(
+                        isMarkingAllRead = false,
+                        isClearingAll = false,
+                        messageActionError = friendlyMessage(error),
+                    )
                 }
             } finally {
                 if (requestGeneration == generation) {
