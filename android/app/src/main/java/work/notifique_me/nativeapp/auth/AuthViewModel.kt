@@ -17,8 +17,6 @@ import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
 import work.notifique_me.nativeapp.NativeMessagingAvailability
 
-internal fun hasTenantScopedNotifications(tenantId: Int?): Boolean = tenantId != null && tenantId > 0
-
 internal sealed interface AuthScreenState {
     data object Loading : AuthScreenState
     data object Unconfigured : AuthScreenState
@@ -75,8 +73,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         require(role in setOf("user", "admin", "owner", "reseller"))
         return AuthScreenState.SignedIn(user.optString("name").takeUnless { it.isBlank() || it == "null" }
             ?: user.getString("openId"), role, installationRevoked = session.installationRevoked,
-            installationRegistered = session.installationId != null && !session.installationRevoked,
-            tenantId = if (user.isNull("tenantId")) null else user.optInt("tenantId").takeIf { it > 0 })
+            installationRegistered = session.installationId != null && !session.installationRevoked)
     }
 
     /**
