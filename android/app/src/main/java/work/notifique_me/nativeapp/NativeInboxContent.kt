@@ -1,13 +1,20 @@
 package work.notifique_me.nativeapp
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -15,12 +22,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.snapshotFlow
 import work.notifique_me.nativeapp.auth.NativeInboxItem
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
+import work.notifique_me.nativeapp.auth.NativePersonalAnnouncement
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -30,21 +50,104 @@ internal fun NativeInboxContent(
     onRefresh: () -> Unit,
     onMarkRead: (Long) -> Unit,
     onLoadMore: () -> Unit,
+    onCreateReferral: () -> Unit = {},
+    onReferralConsumed: () -> Unit = {},
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Seus avisos", style = MaterialTheme.typography.titleLarge)
-                if (state is NativeInboxUiState.Loaded) {
-                    val unreadLabel = if (state.unreadCount == 1) "1 aviso não lido" else "${state.unreadCount} avisos não lidos"
-                    Text(unreadLabel, style = MaterialTheme.typography.bodySmall)
+    val context = LocalContext.current
+    val loaded = state as? NativeInboxUiState.Loaded
+    val allItems = loaded?.items.orEmpty()
+    var filter by remember { mutableStateOf("unread") }
+    var previousFilter by remember { mutableStateOf("unread") }
+    var unreadSnapshot by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(filter, allItems) {
+        if (filter == "unread" && previousFilter != "unread") {
+            unreadSnapshot = allItems.filterNot { it.isRead }.mapTo(mutableSetOf()) { it.deliveryId }
+        }
+        previousFilter = filter
+        if (filter == "unread") {
+            unreadSnapshot = unreadSnapshot + allItems.filterNot { it.isRead }.map { it.deliveryId }
+        }
+    }
+
+    val visibleItems = if (filter == "all") allItems else allItems.filter { it.deliveryId in unreadSnapshot }
+
+    // Match the PWA's visibility rule: an unread message is marked read after
+    // at least 60% of its card remains visible for 700 ms. Only one request is
+    // issued at a time; after the list refreshes, the next visible item is handled.
+    LaunchedEffect(loaded?.items, visibleItems, listState) {
+        if (loaded == null) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            info.visibleItemsInfo.mapNotNull { item ->
+                val id = item.key as? Long ?: return@mapNotNull null
+                if (item.size <= 0) return@mapNotNull null
+                val visible = (minOf(item.offset + item.size, info.viewportEndOffset) -
+                    maxOf(item.offset, info.viewportStartOffset)).coerceAtLeast(0)
+                if (visible.toFloat() / item.size >= 0.6f) id else null
+            }
+        }.distinctUntilChanged().collectLatest { ids ->
+            val candidate = ids.firstOrNull { id -> visibleItems.any { it.deliveryId == id && !it.isRead } }
+            if (candidate != null) {
+                delay(700)
+                val info = listState.layoutInfo
+                val stillVisible = info.visibleItemsInfo.any { item ->
+                    item.key == candidate && item.size > 0 &&
+                        (minOf(item.offset + item.size, info.viewportEndOffset) -
+                            maxOf(item.offset, info.viewportStartOffset)).coerceAtLeast(0).toFloat() / item.size >= 0.6f
+                }
+                if (stillVisible && visibleItems.any { it.deliveryId == candidate && !it.isRead }) {
+                    onMarkRead(candidate)
                 }
             }
-            OutlinedButton(onClick = onRefresh, enabled = state !is NativeInboxUiState.Loading &&
-                !(state is NativeInboxUiState.Loaded && state.isRefreshing)) {
-                Text("Atualizar")
+        }
+    }
+
+    val invite = loaded?.referralInvite
+    LaunchedEffect(invite) {
+        if (invite != null) {
+            val shareText = "Indique e Ganhe 🎁\n\nCrie seu acesso pelo meu convite:\n" +
+                invite.inviteUrl + "\n\nFunciona em Android e iPhone/iPad.\n" +
+                "Android: " + invite.playStoreUrl + "\n" +
+                "iPhone/iPad: abra o convite no Safari e use Compartilhar → Adicionar à Tela de Início."
+            try {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Indique e Ganhe")
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                context.startActivity(Intent.createChooser(send, "Compartilhar convite"))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "Não há aplicativo disponível para compartilhar.", Toast.LENGTH_LONG).show()
+            } finally {
+                onReferralConsumed()
             }
         }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Seus avisos", style = MaterialTheme.typography.titleLarge)
+                if (loaded != null) {
+                    Text(
+                        if (loaded.unreadCount == 1) "1 aviso não lido" else "${loaded.unreadCount} avisos não lidos",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onRefresh,
+                enabled = state !is NativeInboxUiState.Loading &&
+                    !(loaded?.isRefreshing == true),
+            ) { Text("Atualizar") }
+        }
+
         when (state) {
             NativeInboxUiState.Hidden -> Unit
             NativeInboxUiState.Loading -> {
@@ -61,36 +164,77 @@ internal fun NativeInboxContent(
                 state.announcementError?.let {
                     Text("Não foi possível atualizar seu aviso pessoal: $it", color = MaterialTheme.colorScheme.error)
                 }
-                state.announcement?.let { announcement ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().testTag("personal-announcement"),
-                        colors = androidx.compose.material3.CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text("Aviso da sua empresa", style = MaterialTheme.typography.titleMedium)
-                            Text(announcement.body, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Este aviso permanece aqui até a empresa atualizá-lo ou desativá-lo.",
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
+                state.brandingError?.let {
+                    Text("Não foi possível carregar os dados da empresa: $it", color = MaterialTheme.colorScheme.error)
+                }
+                state.announcement?.let { announcement -> PersonalAnnouncementCard(announcement) }
+
+                Button(
+                    onClick = onCreateReferral,
+                    enabled = !state.isCreatingReferral,
+                    modifier = Modifier.fillMaxWidth().testTag("create-referral"),
+                ) {
+                    if (state.isCreatingReferral) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("🎁  INDIQUE E GANHE")
                     }
                 }
-                if (state.items.isEmpty()) {
-                    Text("Você ainda não tem avisos.")
+                state.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+                val branding = state.branding
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (branding?.brandLogoUrl != null) {
+                        AsyncImage(
+                            model = branding.brandLogoUrl,
+                            contentDescription = branding.brandName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(44.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(branding?.brandName ?: "Notifique-me", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Toque na mensagem para marcar como lida automaticamente.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    whatsappUri(branding?.supportPhone)?.let { uri ->
+                        OutlinedButton(onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                .onFailure {
+                                    Toast.makeText(context, "Não foi possível abrir o WhatsApp.", Toast.LENGTH_LONG).show()
+                                }
+                        }) { Text("WhatsApp") }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (filter == "unread") Button(onClick = { filter = "unread" }, modifier = Modifier.weight(1f)) {
+                        Text("Não lidas (${state.unreadCount})")
+                    } else OutlinedButton(onClick = { filter = "unread" }, modifier = Modifier.weight(1f)) {
+                        Text("Não lidas (${state.unreadCount})")
+                    }
+                    if (filter == "all") Button(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
+                        Text("Todas (${state.items.size})")
+                    } else OutlinedButton(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
+                        Text("Todas (${state.items.size})")
+                    }
+                }
+
+                if (visibleItems.isEmpty()) {
+                    Text("Nenhuma mensagem para mostrar agora.", modifier = Modifier.testTag("inbox-empty"))
                 } else {
-                    // Keep the inbox bounded inside the screen's outer scroll container while
-                    // composing only visible rows, even after the user loads many pages.
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).testTag("inbox-list"),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(state.items, key = { it.deliveryId }) { item ->
+                        items(visibleItems, key = { it.deliveryId }) { item ->
                             InboxItemCard(item, onMarkRead)
                         }
                     }
@@ -107,23 +251,48 @@ internal fun NativeInboxContent(
 }
 
 @Composable
+private fun PersonalAnnouncementCard(announcement: NativePersonalAnnouncement) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("personal-announcement"),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Aviso da sua empresa", style = MaterialTheme.typography.titleMedium)
+            Text(announcement.body, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Este aviso permanece aqui até a empresa atualizá-lo ou desativá-lo.",
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+@Composable
 private fun InboxItemCard(item: NativeInboxItem, onMarkRead: (Long) -> Unit) {
     val formattedDate = remember(item.createdAt.time) { formatInboxDate(item.createdAt.time) }
-    Card(modifier = Modifier.fillMaxWidth().testTag("inbox-item-${item.deliveryId}")) {
+    Card(
+        modifier = Modifier.fillMaxWidth()
+            .testTag("inbox-item-${item.deliveryId}")
+            .clickable(enabled = !item.isRead) { onMarkRead(item.deliveryId) },
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text(if (item.isRead) "Lido" else "Novo", style = MaterialTheme.typography.labelMedium)
+                Text(if (item.isRead) "Lida" else "Não lida", style = MaterialTheme.typography.labelMedium)
             }
             Text(item.content, style = MaterialTheme.typography.bodyMedium)
             Text(formattedDate, style = MaterialTheme.typography.labelSmall)
-            if (!item.isRead) {
-                OutlinedButton(onClick = { onMarkRead(item.deliveryId) }, modifier = Modifier.testTag("mark-read-${item.deliveryId}")) {
-                    Text("Marcar como lido")
-                }
-            }
         }
     }
+}
+
+private fun whatsappUri(phone: String?): Uri? {
+    val digits = phone.orEmpty().filter(Char::isDigit)
+    if (digits.length !in 10..15) return null
+    val message = Uri.encode("Olá! Preciso de ajuda com as notificações do app.")
+    return Uri.parse("https://wa.me/$digits?text=$message")
 }
 
 private fun formatInboxDate(epochMillis: Long): String =
