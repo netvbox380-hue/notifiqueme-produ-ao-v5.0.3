@@ -58,6 +58,29 @@ internal fun NativeInboxContent(
             }
             is NativeInboxUiState.Loaded -> {
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.announcementError?.let {
+                    Text("Não foi possível atualizar seu aviso pessoal: $it", color = MaterialTheme.colorScheme.error)
+                }
+                state.announcement?.let { announcement ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("personal-announcement"),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("Aviso da sua empresa", style = MaterialTheme.typography.titleMedium)
+                            Text(announcement.body, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Este aviso permanece aqui até a empresa atualizá-lo ou desativá-lo.",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
                 if (state.items.isEmpty()) {
                     Text("Você ainda não tem avisos.")
                 } else {
