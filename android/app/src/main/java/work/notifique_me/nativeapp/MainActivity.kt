@@ -82,7 +82,10 @@ private fun NotifiqueMeApp(
         if (signedInRole in setOf("admin", "owner", "reseller")) model.refreshDashboard()
         else model.clearDashboard()
     }
-    LaunchedEffect(signedInRole) {\n        if (signedInRole == "admin") messagesModel.refresh() else messagesModel.clear()\n    }\n    LaunchedEffect(inboxState) {
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "admin") messagesModel.refresh() else messagesModel.clear()
+    }
+    LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
@@ -93,7 +96,10 @@ private fun NotifiqueMeApp(
                     if (model.state.value is AuthScreenState.SignedIn || model.state.value is AuthScreenState.Blocked) {
                         model.restore()
                     }
-                    when ((model.state.value as? AuthScreenState.SignedIn)?.role) {\n                        "user" -> inboxModel.refresh()\n                        "admin" -> messagesModel.refresh()\n                    }
+                    when ((model.state.value as? AuthScreenState.SignedIn)?.role) {
+                        "user" -> inboxModel.refresh()
+                        "admin" -> messagesModel.refresh()
+                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     // The visible Inbox has had the foreground opportunity to load first.
