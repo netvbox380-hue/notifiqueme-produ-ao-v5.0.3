@@ -42,7 +42,7 @@ class ManagedTrpcSessionsTest {
 
     @Test fun rotatesOnceWhenRejectedTokenIsTheCurrentOne() {
         val calls = AtomicInteger()
-        val manager = NativeSessionManager(remote { calls.incrementAndGet(); rotated }, MemoryStore(original)) { 999_000L }
+        val manager = NativeSessionManager(remote { calls.incrementAndGet(); rotated }, MemoryStore(original)) { 120_000L }
         val provider = ManagedTrpcSessions(manager)
         assertEquals("new.jwt", provider.current("old.jwt").accessToken)
         assertEquals(1, calls.get())
@@ -50,7 +50,7 @@ class ManagedTrpcSessionsTest {
 
     @Test fun doesNotRotateAgainForAStaleRejectedToken() {
         val calls = AtomicInteger()
-        val manager = NativeSessionManager(remote { calls.incrementAndGet(); rotated }, MemoryStore(original)) { 999_000L }
+        val manager = NativeSessionManager(remote { calls.incrementAndGet(); rotated }, MemoryStore(original)) { 120_000L }
         val provider = ManagedTrpcSessions(manager)
         assertEquals("new.jwt", provider.current("old.jwt").accessToken)
         // O token apresentado não é mais o corrente: o manager devolve a sessão sem nova rotação.
@@ -60,7 +60,7 @@ class ManagedTrpcSessionsTest {
 
     @Test fun concurrentCallersWithTheSameRejectedTokenConvergeToOneRotation() {
         val calls = AtomicInteger()
-        val manager = NativeSessionManager(remote { calls.incrementAndGet(); rotated }, MemoryStore(original)) { 999_000L }
+        val manager = NativeSessionManager(remote { calls.incrementAndGet(); rotated }, MemoryStore(original)) { 120_000L }
         val provider = ManagedTrpcSessions(manager)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
         try {
@@ -73,7 +73,7 @@ class ManagedTrpcSessionsTest {
     }
 
     @Test fun propagatesUnauthorizedWhenThereIsNoSession() {
-        val manager = NativeSessionManager(remote { rotated }, MemoryStore(null)) { 999_000L }
+        val manager = NativeSessionManager(remote { rotated }, MemoryStore(null)) { 120_000L }
         val provider = ManagedTrpcSessions(manager)
         val error = assertThrows(NativeAuthException::class.java) { provider.current(null) }
         assertTrue(error.isUnauthorized)
@@ -81,7 +81,7 @@ class ManagedTrpcSessionsTest {
 
     @Test fun preservesPendingLogoutOnAmbiguousRefreshFailure() {
         val store = MemoryStore(original)
-        val manager = NativeSessionManager(remote { throw NativeAuthException(503, "indisponível") }, store) { 999_000L }
+        val manager = NativeSessionManager(remote { throw NativeAuthException(503, "indisponível") }, store) { 120_000L }
         val provider = ManagedTrpcSessions(manager)
         assertThrows(NativeAuthException::class.java) { provider.current("old.jwt") }
         // Falha ambígua não apaga o cofre: o registro de revogação continua pendente.
@@ -91,7 +91,7 @@ class ManagedTrpcSessionsTest {
 
     @Test fun clearsSessionOnlyOnDefinitiveUnauthorizedRefresh() {
         val store = MemoryStore(original)
-        val manager = NativeSessionManager(remote { throw NativeAuthException(401, "expirado") }, store) { 999_000L }
+        val manager = NativeSessionManager(remote { throw NativeAuthException(401, "expirado") }, store) { 120_000L }
         val provider = ManagedTrpcSessions(manager)
         val error = assertThrows(NativeAuthException::class.java) { provider.current("old.jwt") }
         assertTrue(error.isUnauthorized)
@@ -100,7 +100,7 @@ class ManagedTrpcSessionsTest {
     }
 
     @Test fun propagatesTransportFailureFromRefresh() {
-        val manager = NativeSessionManager(remote { throw IOException("offline") }, MemoryStore(original)) { 999_000L }
+        val manager = NativeSessionManager(remote { throw IOException("offline") }, MemoryStore(original)) { 120_000L }
         val provider = ManagedTrpcSessions(manager)
         assertThrows(IOException::class.java) { provider.current("old.jwt") }
     }
