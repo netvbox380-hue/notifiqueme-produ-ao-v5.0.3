@@ -119,7 +119,6 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                             null to friendlyMessage(error)
                         }
                         Triple(page, announcement, branding)
-                        Triple(page, announcement, branding)
                     }
                 }
                 mutableState.value = NativeInboxUiState.Loaded(
