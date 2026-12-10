@@ -158,6 +158,11 @@ class NativeInboxContentTest {
         compose.runOnIdle { assertEquals(0, clearAll) }
 
         compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithText("Apagar todas as mensagens").performClick()
+        compose.onNodeWithText("Apagar tudo").performClick()
+        compose.runOnIdle { assertEquals(1, clearAll) }
+
+        compose.onNodeWithText("Menu").performClick()
         compose.onNodeWithText("Sair").performClick()
         compose.runOnIdle { assertEquals(1, logout) }
     }
