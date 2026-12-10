@@ -126,7 +126,7 @@ internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> 
     if (!canRegister) {
         Text("Este registro foi revogado. Saia da conta e entre novamente antes de registrar o aparelho.")
     }
-    Button(onClick = onRegister, enabled = canRegister && messagingAvailable && status == NotificationPermissionState.GRANTED && channelEnabled) {
+    Button(onClick = onRegister, enabled = canRegister && status == NotificationPermissionState.GRANTED && channelEnabled) {
         Text(if (isRegistered) "Atualizar registro" else "Registrar instalação")
     }
     if (isRegistered) {
