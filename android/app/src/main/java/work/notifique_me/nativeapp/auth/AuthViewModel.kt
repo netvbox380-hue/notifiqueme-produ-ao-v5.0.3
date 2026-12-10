@@ -23,8 +23,7 @@ internal sealed interface AuthScreenState {
     data class Login(val error: String? = null) : AuthScreenState
     class Challenge(val challenge: NativeLoginResult.DeviceAuthorizationRequired, val error: String? = null) : AuthScreenState
     data class SignedIn(val name: String, val role: String, val installationStatus: String? = null,
-        val installationRevoked: Boolean = false, val installationRegistered: Boolean = false,
-        val tenantId: Int? = null) : AuthScreenState
+        val installationRevoked: Boolean = false, val installationRegistered: Boolean = false) : AuthScreenState
     data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
 }
 
