@@ -2,6 +2,7 @@ package work.notifique_me.nativeapp
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -98,7 +99,7 @@ class NativeInboxContentTest {
     }
 
     @Test fun unreadAndAllTabsFilterMessagesAndShowCounts() {
-        val items = listOf(item(41, "Não lida"), item(40, "Já lida", read = true))
+        val items = listOf(item(41, "Mensagem pendente"), item(40, "Mensagem antiga", read = true))
         compose.setContent {
             NativeInboxContent(
                 NativeInboxUiState.Loaded(items, 1, null),
@@ -106,10 +107,10 @@ class NativeInboxContentTest {
             )
         }
         compose.onNodeWithText("Não lidas (1)").assertIsDisplayed()
-        compose.onNodeWithText("Não lida").assertIsDisplayed()
-        compose.onNodeWithText("Já lida").assertDoesNotExist()
+        compose.onNodeWithText("Mensagem pendente").assertIsDisplayed()
+        compose.onNodeWithText("Mensagem antiga").assertDoesNotExist()
         compose.onNodeWithText("Todas (2)").performClick()
-        compose.onNodeWithText("Já lida").assertIsDisplayed()
+        compose.onNodeWithText("Mensagem antiga").assertIsDisplayed()
     }
 
     @Test fun rendersTenantBrandingAndDispatchesReferralCreation() {
