@@ -18,6 +18,11 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
+/** FCM delivery is intentionally disabled until the backend transport is production-ready. */
+internal object NativeFcmTransportPolicy {
+    const val ENABLED = false
+}
+
 /** Token is fetched from Firebase at execution time; it is never copied into Work Data. */
 internal object NativeFcmTokenSyncScheduler {
     const val UNIQUE_WORK_NAME = "native-fcm-token-rebind"
@@ -58,7 +63,8 @@ internal class NativeFcmTokenSyncWorker(
     parameters: WorkerParameters,
 ) : Worker(context, parameters) {
     override fun doWork(): Result {
-        if (!NativeMessagingAvailability.hasDefaultApp(applicationContext) ||
+        if (!NativeFcmTransportPolicy.ENABLED ||
+            !NativeMessagingAvailability.hasDefaultApp(applicationContext) ||
             !NativeFcmTokenBinder.hasActiveInstallation(applicationContext)) return Result.success()
         return try {
             val token = Tasks.await(FirebaseMessaging.getInstance().token)
