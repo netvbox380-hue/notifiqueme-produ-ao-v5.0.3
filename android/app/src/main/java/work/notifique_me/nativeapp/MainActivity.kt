@@ -157,6 +157,8 @@ private fun NotifiqueMeApp(
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
+        onInboxCreateReferral = inboxModel::createReferral,
+        onInboxReferralConsumed = inboxModel::consumeReferralInvite,
     )
 }
 
@@ -180,6 +182,8 @@ internal fun AuthContent(
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},
+    onInboxCreateReferral: () -> Unit = {},
+    onInboxReferralConsumed: () -> Unit = {},
 ) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
@@ -206,7 +210,10 @@ internal fun AuthContent(
                             else -> "Área do usuário"
                         })
                         if (screen.role == "user") {
-                            NativeInboxContent(inboxState, onInboxRefresh, onInboxMarkRead, onInboxLoadMore)
+                            NativeInboxContent(
+                                inboxState, onInboxRefresh, onInboxMarkRead, onInboxLoadMore,
+                                onInboxCreateReferral, onInboxReferralConsumed,
+                            )
                         } else if (screen.role == "admin") {
                             var adminSection by remember(screen.role) { mutableStateOf("dashboard") }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
