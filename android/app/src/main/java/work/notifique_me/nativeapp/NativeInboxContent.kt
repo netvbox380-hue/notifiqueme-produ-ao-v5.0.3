@@ -15,12 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +56,9 @@ internal fun NativeInboxContent(
     onLoadMore: () -> Unit,
     onCreateReferral: () -> Unit = {},
     onReferralConsumed: () -> Unit = {},
+    onMarkAllRead: () -> Unit = {},
+    onClearAll: () -> Unit = {},
+    onLogout: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val loaded = state as? NativeInboxUiState.Loaded
@@ -59,16 +66,21 @@ internal fun NativeInboxContent(
     var filter by remember { mutableStateOf("unread") }
     var previousFilter by remember { mutableStateOf("unread") }
     var unreadSnapshot by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var confirmClearAll by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(filter, allItems) {
-        if (filter == "unread" && previousFilter != "unread") {
-            unreadSnapshot = allItems.filterNot { it.isRead }.mapTo(mutableSetOf()) { it.deliveryId }
+        if (filter == "unread") {
+            val presentIds = allItems.mapTo(mutableSetOf()) { it.deliveryId }
+            val currentUnread = allItems.filterNot { it.isRead }.map { it.deliveryId }
+            unreadSnapshot = if (previousFilter != "unread") {
+                currentUnread.toSet()
+            } else {
+                unreadSnapshot.intersect(presentIds) + currentUnread
+            }
         }
         previousFilter = filter
-        if (filter == "unread") {
-            unreadSnapshot = unreadSnapshot + allItems.filterNot { it.isRead }.map { it.deliveryId }
-        }
     }
 
     val visibleItems = if (filter == "all") allItems else allItems.filter { it.deliveryId in unreadSnapshot }
@@ -141,11 +153,36 @@ internal fun NativeInboxContent(
                     )
                 }
             }
-            OutlinedButton(
-                onClick = onRefresh,
-                enabled = state !is NativeInboxUiState.Loading &&
-                    !(loaded?.isRefreshing == true),
-            ) { Text("Atualizar") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = state !is NativeInboxUiState.Loading &&
+                        !(loaded?.isRefreshing == true),
+                ) { Text("Atualizar") }
+                if (loaded != null) {
+                    androidx.compose.material3.Box {
+                        OutlinedButton(onClick = { menuExpanded = true }) { Text("Menu") }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            if (loaded.unreadCount > 0) {
+                                DropdownMenuItem(
+                                    text = { Text(if (loaded.isMarkingAllRead) "Marcando…" else "Marcar todas como lidas") },
+                                    enabled = !loaded.isMarkingAllRead && !loaded.isClearingAll,
+                                    onClick = { menuExpanded = false; onMarkAllRead() },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (loaded.isClearingAll) "Apagando…" else "Apagar todas as mensagens") },
+                                enabled = loaded.items.isNotEmpty() && !loaded.isClearingAll && !loaded.isMarkingAllRead,
+                                onClick = { menuExpanded = false; confirmClearAll = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sair") },
+                                onClick = { menuExpanded = false; onLogout() },
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         when (state) {
@@ -181,6 +218,7 @@ internal fun NativeInboxContent(
                     }
                 }
                 state.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.messageActionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
                 val branding = state.branding
                 Row(
@@ -240,6 +278,8 @@ internal fun NativeInboxContent(
                     }
                 }
                 if (state.isRefreshing) Text("Atualizando…")
+                if (state.isMarkingAllRead) Text("Marcando todas as mensagens como lidas…")
+                if (state.isClearingAll) Text("Apagando mensagens…")
                 if (state.nextBeforeDeliveryId != null) {
                     Button(onClick = onLoadMore, enabled = !state.isLoadingMore, modifier = Modifier.fillMaxWidth()) {
                         if (state.isLoadingMore) CircularProgressIndicator() else Text("Carregar mais avisos")
@@ -247,6 +287,23 @@ internal fun NativeInboxContent(
                 }
             }
         }
+    }
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Apagar todas as mensagens?") },
+            text = { Text("Esta ação é permanente e não pode ser desfeita.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearAll = false
+                    onClearAll()
+                }) { Text("Apagar tudo") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAll = false }) { Text("Cancelar") }
+            },
+        )
     }
 }
 
