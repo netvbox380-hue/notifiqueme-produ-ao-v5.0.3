@@ -3,7 +3,6 @@ package work.notifique_me.nativeapp.auth
 import android.app.Application
 import android.os.Build
 import com.google.firebase.messaging.FirebaseMessaging
-import com.google.android.gms.tasks.Tasks
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import org.json.JSONObject
@@ -215,33 +214,29 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val mgr = manager ?: return
         perform {
             val session = mgr.refreshIfNeeded()
-            // Reuse a registration if token binding previously failed; never create orphan
-            // installations on repeated user attempts.
-            if (session.installationId == null) {
-                val installationId = try {
-                    remote.registerInstallation(session)
-                } catch (error: NativeAuthException) {
-                    if (!error.isUnauthorized) throw error
-                    remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
-                }
-                mgr.bindInstallation(installationId)
+            // Revalidate the server-side installation on every explicit update.
+            // The endpoint is idempotent for this authenticated session and returns
+            // the same installation ID; a mismatch must never silently rebind local state.
+            val registrationId = try {
+                remote.registerInstallation(session)
+            } catch (error: NativeAuthException) {
+                if (!error.isUnauthorized) throw error
+                remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
-            // FCM credentials are tenant-scoped on the server. Global owner/reseller
-            // accounts have no tenant and must not attempt a tenant token binding.
-            if (!hasTenantScopedNotifications(previous.tenantId)) {
+            if (session.installationId != null && session.installationId != registrationId) {
+                throw NativeAuthException(403, "O registro do aparelho não corresponde à sessão atual. Saia e entre novamente.")
+            }
+            if (session.installationId == null) mgr.bindInstallation(registrationId)
+
+            // This release explicitly keeps remote delivery disabled. Do not fetch,
+            // persist or bind an FCM token until the backend transport is enabled.
+            if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = false
-                previous.copy(
-                    installationStatus = "Registro do aparelho atualizado. Este perfil não está vinculado a um cliente para receber notificações remotas.",
-                    installationRegistered = true,
-                )
-            } else {
-                // Auto-init stays disabled until the user explicitly enrolls and the
-                // token is bound to this authenticated server-side installation.
-                val token = Tasks.await(FirebaseMessaging.getInstance().token)
-                NativeFcmTokenBinder.bind(getApplication(), token)
-                FirebaseMessaging.getInstance().isAutoInitEnabled = true
-                previous.copy(installationStatus = "Aparelho registrado. A entrega remota continua desativada nesta versão.", installationRegistered = true)
             }
+            previous.copy(
+                installationStatus = "Registro do aparelho atualizado. A entrega remota continua desativada nesta versão.",
+                installationRegistered = true,
+            )
         }
     }
 
