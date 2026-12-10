@@ -16,10 +16,11 @@ class NativeMessagingService : FirebaseMessagingService() {
     }
 
     override fun onNewToken(token: String) {
-        // Do not bind on the Firebase callback thread. WorkManager persists a constrained,
-        // exponential-backoff attempt and fetches the current SDK token when it executes.
-        // The worker reopens the encrypted session and refuses missing/revoked bindings.
-        runCatching { NativeFcmTokenSyncScheduler.enqueue(applicationContext) }
+        // Remote delivery is disabled in this release. A token refresh must not create
+        // server-side credentials or trigger registration requests until transport is enabled.
+        if (NativeFcmTransportPolicy.ENABLED) {
+            runCatching { NativeFcmTokenSyncScheduler.enqueue(applicationContext) }
+        }
     }
 
     override fun onDeletedMessages() {
