@@ -19,7 +19,7 @@ import work.notifique_me.nativeapp.auth.SessionStore
  */
 class ManagedTrpcSessionsTest {
     private val original = NativeSession("old.jwt", "A".repeat(43), "D".repeat(42) + "A", 1000L)
-    private val rotated = NativeSession("new.jwt", "B".repeat(42) + "A", "D".repeat(43), 900000L)
+    private val rotated = NativeSession("new.jwt", "B".repeat(42) + "A", "D".repeat(42) + "A", 900000L)
 
     private class MemoryStore(var value: NativeSession?) : SessionStore {
         override fun read() = value
