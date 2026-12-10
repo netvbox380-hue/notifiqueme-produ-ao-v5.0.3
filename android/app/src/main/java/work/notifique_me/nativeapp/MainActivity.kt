@@ -37,6 +37,10 @@ import work.notifique_me.nativeapp.auth.AuthViewModel
 import work.notifique_me.nativeapp.auth.NativeInboxViewModel
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import work.notifique_me.nativeapp.auth.NativeDashboardUiState
+import work.notifique_me.nativeapp.auth.NativeMessagesViewModel
+import work.notifique_me.nativeapp.auth.NativeMessagesUiState
+import work.notifique_me.nativeapp.auth.NativeSentMessage
+import work.notifique_me.nativeapp.auth.NativeDelivery
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -52,10 +56,12 @@ class MainActivity : ComponentActivity() {
 private fun NotifiqueMeApp(
     model: AuthViewModel = viewModel(),
     inboxModel: NativeInboxViewModel = viewModel(),
+    messagesModel: NativeMessagesViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
     val dashboardState by model.dashboardState.collectAsStateWithLifecycle()
+    val messagesState by messagesModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -76,18 +82,18 @@ private fun NotifiqueMeApp(
         if (signedInRole in setOf("admin", "owner", "reseller")) model.refreshDashboard()
         else model.clearDashboard()
     }
-    LaunchedEffect(inboxState) {
+    LaunchedEffect(signedInRole) {\n        if (signedInRole == "admin") messagesModel.refresh() else messagesModel.clear()\n    }\n    LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
-    DisposableEffect(lifecycleOwner, model, inboxModel, context) {
+    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     if (model.state.value is AuthScreenState.SignedIn || model.state.value is AuthScreenState.Blocked) {
                         model.restore()
                     }
-                    if ((model.state.value as? AuthScreenState.SignedIn)?.role == "user") inboxModel.refresh()
+                    when ((model.state.value as? AuthScreenState.SignedIn)?.role) {\n                        "user" -> inboxModel.refresh()\n                        "admin" -> messagesModel.refresh()\n                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     // The visible Inbox has had the foreground opportunity to load first.
@@ -133,7 +139,7 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-        onLogout = { inboxModel.clear(); model.logout() },
+        onLogout = { inboxModel.clear(); messagesModel.clear(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
@@ -187,6 +193,16 @@ internal fun AuthContent(
                         })
                         if (screen.role == "user") {
                             NativeInboxContent(inboxState, onInboxRefresh, onInboxMarkRead, onInboxLoadMore)
+                        } else if (screen.role == "admin") {
+                            var adminSection by remember(screen.role) { mutableStateOf("dashboard") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (adminSection == "dashboard") Button(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
+                                else OutlinedButton(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
+                                if (adminSection == "messages") Button(onClick = { adminSection = "messages" }) { Text("Mensagens") }
+                                else OutlinedButton(onClick = { adminSection = "messages" }) { Text("Mensagens") }
+                            }
+                            if (adminSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
+                            else NativeMessagesContent(messagesState, onMessagesRefresh, onMessageDetails, onCloseMessageDetails)
                         } else {
                             NativeDashboardContent(dashboardState, onDashboardRefresh)
                         }
@@ -281,6 +297,112 @@ private fun NativeDashboardContent(
                     Text("Atualizar indicadores")
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun NativeMessagesContent(
+    state: NativeMessagesUiState,
+    onRefresh: () -> Unit,
+    onOpenDetails: (Long) -> Unit,
+    onCloseDetails: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Mensagens enviadas", style = MaterialTheme.typography.titleLarge)
+        when (state) {
+            NativeMessagesUiState.Hidden -> Unit
+            NativeMessagesUiState.Loading -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text("Carregando mensagens…")
+                }
+            }
+            is NativeMessagesUiState.Failed -> {
+                Text(state.message, color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
+            }
+            is NativeMessagesUiState.Loaded -> {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("${state.total} mensagem(ns)")
+                    OutlinedButton(onClick = onRefresh) { Text("Atualizar") }
+                }
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (state.selectedId != null) {
+                    OutlinedButton(onClick = onCloseDetails) { Text("Voltar à lista") }
+                    val selected = state.messages.firstOrNull { it.id == state.selectedId }
+                    selected?.let {
+                        Text(it.title, style = MaterialTheme.typography.titleMedium)
+                        Text(it.content)
+                        Text("Destinatários: ${it.recipientLabel}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (state.detailLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Consultando entregas…")
+                    }
+                    state.summary?.let { summary ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Resumo das entregas", style = MaterialTheme.typography.titleSmall)
+                                Text("Total: ${summary.total} • Enviadas: ${summary.sent} • Lidas: ${summary.read}")
+                                Text("Falhas: ${summary.failed} • Pendentes: ${summary.pending}")
+                            }
+                        }
+                    }
+                    state.deliveries.forEach { delivery ->
+                        NativeDeliveryCard(delivery)
+                    }
+                    if (!state.detailLoading && state.deliveries.isEmpty() && state.summary != null) {
+                        Text("Nenhuma entrega registrada para esta mensagem.")
+                    }
+                } else if (state.messages.isEmpty()) {
+                    Text("Você ainda não enviou mensagens.")
+                } else {
+                    state.messages.forEach { message ->
+                        NativeSentMessageCard(message, onOpenDetails)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeSentMessageCard(message: NativeSentMessage, onOpenDetails: (Long) -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(message.title, style = MaterialTheme.typography.titleMedium)
+            Text(message.content, maxLines = 4, style = MaterialTheme.typography.bodyMedium)
+            Text("Para: ${message.recipientLabel}", style = MaterialTheme.typography.bodySmall)
+            Text("Entregues: ${message.delivered} • Lidas: ${message.read} • Falhas: ${message.failed}",
+                style = MaterialTheme.typography.bodySmall)
+            if (message.attachmentCount > 0) Text("Anexos: ${message.attachmentCount}", style = MaterialTheme.typography.bodySmall)
+            message.createdAt?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+            OutlinedButton(onClick = { onOpenDetails(message.id) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Ver entregas e destinatários")
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeDeliveryCard(delivery: NativeDelivery) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(delivery.name, style = MaterialTheme.typography.titleSmall)
+            delivery.email?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            val status = when {
+                delivery.status == "failed" -> "Falha no envio"
+                delivery.isRead -> "Lida"
+                delivery.status == "sent" || delivery.status == "delivered" -> "Enviada"
+                else -> delivery.status
+            }
+            Text(status, style = MaterialTheme.typography.bodyMedium)
+            delivery.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            delivery.readAt?.let { Text("Lida em: $it", style = MaterialTheme.typography.labelSmall) }
+                ?: delivery.deliveredAt?.let { Text("Enviada em: $it", style = MaterialTheme.typography.labelSmall) }
         }
     }
 }
