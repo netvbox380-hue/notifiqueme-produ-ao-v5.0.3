@@ -18,6 +18,8 @@ import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
 import work.notifique_me.nativeapp.NativeMessagingAvailability
 
+internal fun hasTenantScopedNotifications(tenantId: Int?): Boolean = tenantId != null && tenantId > 0
+
 internal sealed interface AuthScreenState {
     data object Loading : AuthScreenState
     data object Unconfigured : AuthScreenState
@@ -226,7 +228,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             }
             // FCM credentials are tenant-scoped on the server. Global owner/reseller
             // accounts have no tenant and must not attempt a tenant token binding.
-            if (previous.tenantId == null) {
+            if (!hasTenantScopedNotifications(previous.tenantId)) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = false
                 previous.copy(
                     installationStatus = "Registro do aparelho atualizado. Este perfil não está vinculado a um cliente para receber notificações remotas.",
