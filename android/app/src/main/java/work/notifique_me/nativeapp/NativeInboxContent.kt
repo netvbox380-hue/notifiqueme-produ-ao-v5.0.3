@@ -67,26 +67,14 @@ internal fun NativeInboxContent(
     val loaded = state as? NativeInboxUiState.Loaded
     val allItems = loaded?.items.orEmpty()
     var filter by remember { mutableStateOf("unread") }
-    var previousFilter by remember { mutableStateOf("unread") }
-    var unreadSnapshot by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var menuExpanded by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(filter, allItems) {
-        if (filter == "unread") {
-            val presentIds = allItems.mapTo(mutableSetOf()) { it.deliveryId }
-            val currentUnread = allItems.filterNot { it.isRead }.map { it.deliveryId }
-            unreadSnapshot = if (previousFilter != "unread") {
-                currentUnread.toSet()
-            } else {
-                unreadSnapshot.intersect(presentIds) + currentUnread
-            }
-        }
-        previousFilter = filter
-    }
-
-    val visibleItems = if (filter == "all") allItems else allItems.filter { it.deliveryId in unreadSnapshot }
+    // Derive the unread tab synchronously from the latest server-backed state.
+    // An asynchronous snapshot created after first composition briefly hid every
+    // unread message and made taps/automatic read acknowledgement race the UI.
+    val visibleItems = if (filter == "all") allItems else allItems.filterNot { it.isRead }
 
     // Match the PWA's visibility rule: an unread message is marked read after
     // at least 60% of its card remains visible for 700 ms. Only one request is
