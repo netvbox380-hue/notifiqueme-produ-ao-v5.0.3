@@ -89,7 +89,7 @@ export function registerNativeAuthRoutes(app: Express) {
         return res.status(200).json(await issueNativeSession(user));
       }
       const keyState = await ensureSecurityKey(user.id);
-      const challengeToken = await createNativeDeviceChallenge(user.id);
+      const challengeToken = await createNativeDeviceChallenge(user.id, user.passwordHash!);
       return res.status(200).json({
         success: false, requiresDeviceAuthorization: true,
         setupRequired: keyState.created, authorizationKey: keyState.key,

@@ -56,6 +56,19 @@ describe("persistent web sessions", () => {
     await expect(sdk.createSessionToken(user.openId, { expectedUserId: 99 })).rejects.toThrow("Session user unavailable");
     expect(createAuthSession).not.toHaveBeenCalled();
   });
+  it("passes the validated password version into transactional session creation", async () => {
+    const beforeCreate = vi.fn().mockResolvedValue(undefined);
+    await sdk.createSessionToken(user.openId, {
+      expectedUserId: user.id,
+      expectedPasswordHash: "validated-password-hash",
+      beforeCreate,
+    });
+    expect(createAuthSession).toHaveBeenCalledWith(42, expect.any(Date), {
+      expectedOpenId: user.openId,
+      expectedPasswordHash: "validated-password-hash",
+      beforeCreate,
+    });
+  });
   it("rejects tokens without required expiration", async () => {
     const token = await new SignJWT({}).setProtectedHeader({alg:"HS256"})
       .setSubject(user.openId).setIssuedAt().sign(new TextEncoder().encode("test-only-session-secret"));

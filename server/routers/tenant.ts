@@ -21,6 +21,7 @@ import { EXTRA_CREDIT_PACKS, PLANS } from "../_core/plans";
 import { getTenantStatusInfo } from "../_core/tenantAccess";
 import { storagePut } from "../storage";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
+import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
 
 
 function normalizeSlug(input: string) {
@@ -1044,22 +1045,20 @@ getPlanLimits: protectedProcedure
         });
       }
 
-      const found = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))))
-        .limit(1);
+      const passwordHash = hashPassword(input.password);
+      await db.transaction(async tx => {
+        const scope = and(eq(users.id, input.id), eq(users.tenantId, tenantId),
+          eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id)));
+        const found = await tx.select({ id: users.id }).from(users).where(scope).limit(1);
+        if (!found.length) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
 
-      if (!found.length) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
-
-      await db
-        .update(users)
-        .set({
-          passwordHash: hashPassword(input.password),
-          loginMethod: "local",
-          updatedAt: new Date(),
-        } as any)
-        .where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))));
+        await resetPasswordAndRevokeSessionsInTransaction(tx, input.id, async sessionTx => {
+          const updated = await sessionTx.update(users).set({
+            passwordHash, loginMethod: "local", updatedAt: new Date(),
+          } as any).where(scope).returning({ id: users.id });
+          if (!updated.length) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
+        });
+      });
 
       return { success: true };
     }),

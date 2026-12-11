@@ -5,6 +5,7 @@ import { getDb } from "../db";
 import { adminSecurity, trustedDevices, securityEvents, users } from "../../drizzle/schema";
 import { ENV } from "./env";
 import { hashPassword, verifyPassword } from "./password";
+import type { RefreshTransaction } from "./nativeRefresh";
 
 export const DEVICE_COOKIE_NAME = "nm_trusted_device";
 const ADMIN_ROLES = new Set(["admin", "reseller", "owner"]);
@@ -21,12 +22,30 @@ function jwtKey() {
   if (!secret) throw new Error("SESSION_SECRET ausente");
   return new TextEncoder().encode(secret);
 }
-export async function createDeviceChallenge(userId: number, purpose: "authorize"|"setup") {
-  return new SignJWT({ userId, purpose }).setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("10m").sign(jwtKey());
+function deviceCredentialFingerprint(passwordHash: string) {
+  return crypto.createHmac("sha256", jwtKey()).update("notifiqueme:device-challenge:password:v1\0").update(passwordHash).digest("base64url");
+}
+export type DeviceChallenge = { userId: number; purpose: "authorize"|"setup"; credentialFingerprint: string | null };
+export async function createDeviceChallenge(userId: number, purpose: "authorize"|"setup", passwordHash: string) {
+  return new SignJWT({ userId, purpose, credentialFingerprint: deviceCredentialFingerprint(passwordHash) })
+    .setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("10m").sign(jwtKey());
 }
 export async function readDeviceChallenge(token: string) {
   const { payload } = await jwtVerify(token, jwtKey());
-  return { userId: Number(payload.userId), purpose: String(payload.purpose) as "authorize"|"setup" };
+  const userId = Number(payload.userId);
+  const purpose = payload.purpose;
+  if (!Number.isSafeInteger(userId) || userId <= 0 || (purpose !== "authorize" && purpose !== "setup")) throw new Error("Invalid device challenge");
+  return {
+    userId,
+    purpose,
+    credentialFingerprint: typeof payload.credentialFingerprint === "string" ? payload.credentialFingerprint : null,
+  } satisfies DeviceChallenge;
+}
+export function matchesDeviceChallengePassword(challenge: DeviceChallenge, passwordHash: string | null | undefined) {
+  if (!passwordHash || !challenge.credentialFingerprint) return false;
+  const actual = Buffer.from(deviceCredentialFingerprint(passwordHash), "base64url");
+  const expected = Buffer.from(challenge.credentialFingerprint, "base64url");
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 export function parseCookies(header?: string) {
   const out: Record<string,string> = {};
@@ -61,9 +80,12 @@ export async function verifyAuthorizationKey(userId:number,key:string) {
   if(!ok){ const n=(row.failedAttempts||0)+1; await db.update(adminSecurity).set({failedAttempts:n,lockedUntil:n>=5?new Date(Date.now()+30*60_000):null}).where(eq(adminSecurity.userId,userId)); return false; }
   await db.update(adminSecurity).set({failedAttempts:0,lockedUntil:null}).where(eq(adminSecurity.userId,userId)); return true;
 }
+export async function trustDeviceInTransaction(tx: RefreshTransaction,userId:number,rawToken:string,meta:{name?:string;userAgent?:string;ip?:string}) {
+  await tx.insert(trustedDevices).values({userId,tokenHash:hashToken(rawToken),deviceName:meta.name||"Aparelho autorizado",userAgent:meta.userAgent||null,ipAddress:meta.ip||null,lastSeenAt:new Date()});
+  await tx.insert(securityEvents).values({userId,eventType:"device_authorized",ipAddress:meta.ip||null,userAgent:meta.userAgent||null});
+}
 export async function trustDevice(userId:number,rawToken:string,meta:{name?:string;userAgent?:string;ip?:string}) {
   const db=await getDb();
-  await db.insert(trustedDevices).values({userId,tokenHash:hashToken(rawToken),deviceName:meta.name||"Aparelho autorizado",userAgent:meta.userAgent||null,ipAddress:meta.ip||null,lastSeenAt:new Date()});
-  await db.insert(securityEvents).values({userId,eventType:"device_authorized",ipAddress:meta.ip||null,userAgent:meta.userAgent||null});
+  await db.transaction(tx=>trustDeviceInTransaction(tx,userId,rawToken,meta));
 }
 export async function getUserById(id:number){ const db=await getDb(); return (await db.select().from(users).where(eq(users.id,id)).limit(1))[0]||null; }

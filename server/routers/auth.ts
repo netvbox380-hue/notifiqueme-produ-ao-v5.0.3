@@ -8,6 +8,8 @@ import { ensureTenantAccessOrThrow } from "../_core/tenantAccess";
 import { isValidLoginIdOrEmail, isValidPassword, verifyPassword } from "../_core/password";
 import { assertRateLimit } from "../_core/rateLimit";
 import { requestIp } from "../_core/requestIp";
+import { SessionCredentialMismatchError } from "../_core/authSessions";
+import type { RefreshTransaction } from "../_core/nativeRefresh";
 import {
   DEVICE_COOKIE_NAME,
   createDeviceChallenge,
@@ -15,10 +17,11 @@ import {
   generateDeviceToken,
   getUserById,
   isTrustedDevice,
+  matchesDeviceChallengePassword,
   parseCookies,
   readDeviceChallenge,
   requiresDeviceProtection,
-  trustDevice,
+  trustDeviceInTransaction,
   verifyAuthorizationKey,
 } from "../_core/deviceSecurity";
 
@@ -40,11 +43,18 @@ function clearCookie(name:string,opts?:{secure?:boolean;sameSite?:SameSite}) {
 }
 function requireRes(ctx:any){ const res=ctx?.res; if(!res||typeof res.setHeader!=="function") throw new TRPCError({code:"INTERNAL_SERVER_ERROR",message:"Contexto sem resposta HTTP"}); return res; }
 function sessionCookieName(){ return (sdk as any).COOKIE_NAME?String((sdk as any).COOKIE_NAME):(ENV.sessionCookieName||"app_session_id").trim(); }
-async function finishLogin(ctx:any,user:any,deviceCookie?:string){
+async function finishLogin(ctx:any,user:any,deviceCookie?:string,beforeCreate?:(tx:RefreshTransaction)=>Promise<void>){
   const res=requireRes(ctx); const maxAge=60*60*24*30;
+  if(!user.passwordHash) throw new TRPCError({code:"UNAUTHORIZED",message:"Usuário ou senha incorretos"});
   await ensureTenantAccessOrThrow(user);
   await upsertUser({openId:user.openId,name:user.name,email:user.email,loginMethod:user.loginMethod||"local",lastSignedIn:new Date()} as any);
-  const token=await sdk.createSessionToken(user.openId,{expiresInMs:maxAge*1000,expectedUserId:user.id});
+  let token:string;
+  try{
+    token=await sdk.createSessionToken(user.openId,{expiresInMs:maxAge*1000,expectedUserId:user.id,expectedPasswordHash:user.passwordHash,beforeCreate});
+  }catch(error){
+    if(error instanceof SessionCredentialMismatchError) throw new TRPCError({code:"UNAUTHORIZED",message:"Usuário ou senha incorretos"});
+    throw error;
+  }
   const cookies=[buildCookie(sessionCookieName(),token,maxAge)];
   if(deviceCookie) cookies.push(buildCookie(DEVICE_COOKIE_NAME,deviceCookie,60*60*24*365));
   res.setHeader("Set-Cookie",cookies);
@@ -65,7 +75,7 @@ export const authRouter=router({
     if(await isTrustedDevice(existing.id,rawDevice)) return finishLogin(ctx,existing);
 
     const keyState=await ensureSecurityKey(existing.id);
-    const challengeToken=await createDeviceChallenge(existing.id,keyState.created?"setup":"authorize");
+    const challengeToken=await createDeviceChallenge(existing.id,keyState.created?"setup":"authorize",existing.passwordHash);
     return {
       success:false as const,
       requiresDeviceAuthorization:true as const,
@@ -80,12 +90,12 @@ export const authRouter=router({
     await assertRateLimit({req:ctx.req,key:"auth.device",scope:requestIp(ctx.req)||"unknown",limit:10,windowMs:30*60_000});
     let challenge; try{ challenge=await readDeviceChallenge(input.challengeToken); }catch{ throw new TRPCError({code:"UNAUTHORIZED",message:"Solicitação expirada. Faça login novamente."}); }
     const user=await getUserById(challenge.userId); if(!user||!requiresDeviceProtection(user.role)) throw new TRPCError({code:"UNAUTHORIZED",message:"Solicitação inválida"});
+    if(!matchesDeviceChallengePassword(challenge,user.passwordHash)) throw new TRPCError({code:"UNAUTHORIZED",message:"Solicitação expirada. Faça login novamente."});
     await ensureTenantAccessOrThrow(user);
     let ok=false; try{ ok=await verifyAuthorizationKey(user.id,input.authorizationKey); }catch(e:any){ throw new TRPCError({code:"TOO_MANY_REQUESTS",message:e.message}); }
     if(!ok) throw new TRPCError({code:"UNAUTHORIZED",message:"Chave de autorização incorreta"});
     const raw=generateDeviceToken();
-    await trustDevice(user.id,raw,{name:input.deviceName,userAgent:String(ctx.req?.headers?.["user-agent"]||""),ip:requestIp(ctx.req)});
-    return finishLogin(ctx,user,raw);
+    return finishLogin(ctx,user,raw,tx=>trustDeviceInTransaction(tx,user.id,raw,{name:input.deviceName,userAgent:String(ctx.req?.headers?.["user-agent"]||""),ip:requestIp(ctx.req)}));
   }),
 
   logout: publicProcedure.mutation(async({ctx})=>{

@@ -7,12 +7,15 @@ import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./a
 import { requiresDeviceProtection, isTrustedDevice } from "./deviceSecurity";
 
 import { NATIVE_ACCESS_SECONDS, validRefreshToken, refreshHash } from "./nativeRefresh";
+import type { RefreshTransaction } from "./nativeRefresh";
 
 const WEB_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
 type CreateTokenOptions = {
   expiresInMs?: number; // default 30d
   expectedUserId?: number;
+  expectedPasswordHash?: string;
+  beforeCreate?: (tx: RefreshTransaction) => Promise<void>;
 };
 
 // ✅ fonte única de cookie name
@@ -82,9 +85,16 @@ async function createSessionToken(openId: string, opts?: CreateTokenOptions) {
   if (!Number.isFinite(expiresInMs) || expiresInMs < 1000 || expiresInMs > WEB_SESSION_MS) throw new Error("Invalid session lifetime");
   const user = await getUserByOpenId(openId);
   if (!user || (opts?.expectedUserId !== undefined && user.id !== opts.expectedUserId)) throw new Error("Session user unavailable");
+  if (opts?.beforeCreate && !opts.expectedPasswordHash) throw new Error("Password admission required for transactional session action");
   const now = Math.floor(Date.now() / 1000);
   const exp = now + Math.floor(expiresInMs / 1000);
-  const session = await createAuthSession(user.id, new Date(exp * 1000));
+  const session = opts?.expectedPasswordHash
+    ? await createAuthSession(user.id, new Date(exp * 1000), {
+      expectedOpenId: openId,
+      expectedPasswordHash: opts.expectedPasswordHash,
+      beforeCreate: opts.beforeCreate,
+    })
+    : await createAuthSession(user.id, new Date(exp * 1000));
   return new SignJWT({ kind: "web-session-v1" })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(openId)

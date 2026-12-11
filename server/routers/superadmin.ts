@@ -4,10 +4,11 @@ import { ensureSecurityKey } from "../_core/deviceSecurity";
 import { router, ownerProcedure } from "../_core/trpc";
 import { getDb } from "../db";
 import { tenants, users, notifications, groups, resellers, trustedDevices, adminSecurity } from "../../drizzle/schema";
-import { eq, sql, count, or } from "drizzle-orm";
+import { eq, sql, count, or, and, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { sanitizeBrandingInput } from "../_core/branding";
 import { isValidLoginIdOrEmail, isValidPassword, hashPassword } from "../_core/password";
+import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
 
 function normalizeSlug(input: string) {
   return input
@@ -614,12 +615,20 @@ export const superAdminRouter = router({
     .input(z.object({ id: z.number(), password: z.string().min(4).max(128) }))
     .mutation(async ({ input }) => {
       const db = await getDb();
-      const target = await db.select({ id: users.id, role: users.role }).from(users).where(eq(users.id, input.id)).limit(1);
-      if (!target[0] || !["admin", "reseller"].includes(target[0].role)) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Administrador não encontrado" });
-      }
-      await db.update(users).set({ passwordHash: await hashPassword(input.password), updatedAt: new Date() }).where(eq(users.id, input.id));
-      await db.delete(trustedDevices).where(eq(trustedDevices.userId, input.id));
+      const passwordHash = hashPassword(input.password);
+      await db.transaction(async tx => {
+        const target = await tx.select({ id: users.id, role: users.role }).from(users).where(eq(users.id, input.id)).limit(1);
+        if (!target[0] || !["admin", "reseller"].includes(target[0].role)) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Administrador não encontrado" });
+        }
+        await resetPasswordAndRevokeSessionsInTransaction(tx, input.id, async sessionTx => {
+          const updated = await sessionTx.update(users).set({ passwordHash, updatedAt: new Date() })
+            .where(and(eq(users.id, input.id), inArray(users.role, ["admin", "reseller"])))
+            .returning({ id: users.id });
+          if (!updated.length) throw new TRPCError({ code: "NOT_FOUND", message: "Administrador não encontrado" });
+        });
+        await tx.delete(trustedDevices).where(eq(trustedDevices.userId, input.id));
+      });
       return { success: true, devicesRevoked: true };
     }),
 

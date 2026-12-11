@@ -9,6 +9,7 @@ import { TRPCError } from "@trpc/server";
 import { sanitizeBrandingInput } from "../_core/branding";
 import { hashPassword, isValidLoginIdOrEmail, isValidPassword } from "../_core/password";
 import { assertUserInScopeOrThrow } from "../_core/ownership";
+import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
 
 async function getCurrentResellerOrThrow(ctx: any) {
   if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
@@ -144,10 +145,21 @@ export const resellerRouter = router({
 
   resetAdminPassword: protectedProcedure.input(z.object({ id: z.number(), password: z.string().min(4).max(128) })).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
-    const target = await assertUserInScopeOrThrow(db, ctx.user, input.id, ["admin"]);
-    if (target.tenantId) await assertTenantBelongsToReseller(db, reseller.id, target.tenantId as number);
-    await db.update(users).set({ passwordHash: hashPassword(input.password), updatedAt: new Date() }).where(and(eq(users.id, input.id), eq(users.role, "admin")));
-    await db.delete(trustedDevices).where(eq(trustedDevices.userId, input.id));
+    const passwordHash = hashPassword(input.password);
+    await db.transaction(async tx => {
+      const target = await assertUserInScopeOrThrow(tx, ctx.user, input.id, ["admin"]);
+      if (target.tenantId) await assertTenantBelongsToReseller(tx, reseller.id, target.tenantId as number);
+      if (!target.tenantId) throw new TRPCError({ code: "FORBIDDEN", message: "Usuário sem tenant fora do seu escopo" });
+
+      await resetPasswordAndRevokeSessionsInTransaction(tx, input.id, async sessionTx => {
+        const updated = await sessionTx.update(users).set({ passwordHash, updatedAt: new Date() })
+          .where(and(eq(users.id, input.id), eq(users.role, "admin"), eq(users.tenantId, target.tenantId),
+            sql`exists (select 1 from ${tenants} where ${tenants.id} = ${users.tenantId} and ${tenants.resellerId} = ${reseller.id})`))
+          .returning({ id: users.id });
+        if (!updated.length) throw new TRPCError({ code: "FORBIDDEN", message: "Usuário fora do escopo da revenda" });
+      });
+      await tx.delete(trustedDevices).where(eq(trustedDevices.userId, input.id));
+    });
     return { success: true, devicesRevoked: true };
   }),
 
