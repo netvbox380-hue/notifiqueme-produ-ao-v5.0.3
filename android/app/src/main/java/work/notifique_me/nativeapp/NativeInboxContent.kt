@@ -74,7 +74,7 @@ internal fun NativeInboxContent(
     // Mirror the PWA's stable unread snapshot: reading a message changes its
     // visual state without removing it from this tab session.
     var stableUnreadIds by remember {
-        mutableStateOf(allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId })
+        mutableStateOf<Set<Long>>(allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId })
     }
     LaunchedEffect(allItems) {
         val currentIds = allItems.mapTo(hashSetOf()) { it.deliveryId }
