@@ -75,6 +75,34 @@ class NativeInboxContentTest {
         }
     }
 
+    @Test fun unreadSnapshotKeepsReadMessageUntilLeavingAndReenteringTab() {
+        val state = mutableStateOf<NativeInboxUiState>(
+            NativeInboxUiState.Loaded(listOf(item(41, "Aviso que será lido")), 1, null),
+        )
+        compose.setContent {
+            NativeInboxContent(state.value, {}, {}, {})
+        }
+
+        compose.onNodeWithTag("inbox-item-41").performClick()
+        compose.runOnIdle {
+            state.value = NativeInboxUiState.Loaded(
+                listOf(item(41, "Aviso que será lido", read = true)),
+                unreadCount = 0,
+                nextOffset = null,
+            )
+        }
+
+        // Igual à PWA: a leitura atualiza o cartão, mas não o remove desta sessão.
+        compose.onNodeWithTag("inbox-item-41").assertIsDisplayed()
+        compose.onNodeWithText("Lida").assertIsDisplayed()
+
+        compose.onNodeWithText("Todas (1)").performClick()
+        compose.onNodeWithText("Não lidas (0)").performClick()
+        compose.runOnIdle {
+            assertEquals(0, compose.onAllNodesWithTag("inbox-item-41").fetchSemanticsNodes().size)
+        }
+    }
+
     @Test fun handlesEmptyAndFailedStatesWithRetry() {
         var refreshes = 0
         val state = mutableStateOf<NativeInboxUiState>(NativeInboxUiState.Loaded(emptyList(), 0, null))
