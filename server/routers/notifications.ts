@@ -1003,6 +1003,9 @@ export const notificationsRouter = router({
       })
     )
     .query(async ({ ctx, input }) => {
+      const tenantId = ctx.user.tenantId;
+      if (tenantId == null) return { data: [] };
+
       const db = await requireDb();
 
       const rowsRaw = await db
@@ -1023,7 +1026,11 @@ export const notificationsRouter = router({
         })
         .from(deliveries)
         .innerJoin(notifications, eq(deliveries.notificationId, notifications.id))
-        .where(eq(deliveries.userId, ctx.user.id))
+        .where(and(
+          eq(deliveries.userId, ctx.user.id),
+          eq(deliveries.tenantId, tenantId),
+          eq(notifications.tenantId, tenantId),
+        ))
         .orderBy(desc(deliveries.id))
         .limit(input.limit)
         .offset(input.offset);
@@ -1038,12 +1045,21 @@ export const notificationsRouter = router({
     }),
 
   inboxCount: protectedProcedure.query(async ({ ctx }) => {
+    const tenantId = ctx.user.tenantId;
+    if (tenantId == null) return { count: 0 };
+
     const db = await requireDb();
 
     const rows = await db
       .select({ count: sql<number>`count(*)` })
       .from(deliveries)
-      .where(and(eq(deliveries.userId, ctx.user.id), eq(deliveries.isRead, false)));
+      .innerJoin(notifications, eq(deliveries.notificationId, notifications.id))
+      .where(and(
+        eq(deliveries.userId, ctx.user.id),
+        eq(deliveries.tenantId, tenantId),
+        eq(notifications.tenantId, tenantId),
+        eq(deliveries.isRead, false),
+      ));
 
     return { count: Number(rows?.[0]?.count ?? 0) };
   }),
@@ -1051,12 +1067,19 @@ export const notificationsRouter = router({
   markAsRead: protectedProcedure
     .input(z.object({ deliveryId: z.number() }))
     .mutation(async ({ ctx, input }) => {
+      const tenantId = ctx.user.tenantId;
+      if (tenantId == null) return { success: true };
+
       const db = await requireDb();
 
       await db
         .update(deliveries)
         .set({ isRead: true, readAt: new Date() })
-        .where(and(eq(deliveries.id, input.deliveryId), eq(deliveries.userId, ctx.user.id)));
+        .where(and(
+          eq(deliveries.id, input.deliveryId),
+          eq(deliveries.userId, ctx.user.id),
+          eq(deliveries.tenantId, tenantId),
+        ));
 
       return { success: true };
     }),
@@ -1065,12 +1088,19 @@ export const notificationsRouter = router({
 
   markAllAsRead: protectedProcedure
     .mutation(async ({ ctx }) => {
+      const tenantId = ctx.user.tenantId;
+      if (tenantId == null) return { success: true };
+
       const db = await requireDb();
 
       await db
         .update(deliveries)
         .set({ isRead: true, readAt: new Date() })
-        .where(and(eq(deliveries.userId, ctx.user.id), eq(deliveries.isRead, false)));
+        .where(and(
+          eq(deliveries.userId, ctx.user.id),
+          eq(deliveries.tenantId, tenantId),
+          eq(deliveries.isRead, false),
+        ));
 
       return { success: true };
     }),
@@ -1083,12 +1113,20 @@ export const notificationsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      const tenantId = ctx.user.tenantId;
+      if (tenantId == null) throw new TRPCError({ code: "NOT_FOUND", message: "Mensagem não encontrada." });
+
       const db = await requireDb();
 
       const [row] = await db.select({ options: notifications.feedbackOptions })
         .from(deliveries)
         .innerJoin(notifications, eq(deliveries.notificationId, notifications.id))
-        .where(and(eq(deliveries.id, input.deliveryId), eq(deliveries.userId, ctx.user.id)))
+        .where(and(
+          eq(deliveries.id, input.deliveryId),
+          eq(deliveries.userId, ctx.user.id),
+          eq(deliveries.tenantId, tenantId),
+          eq(notifications.tenantId, tenantId),
+        ))
         .limit(1);
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Mensagem não encontrada." });
       const options = Array.isArray(row.options) && row.options.length
@@ -1101,7 +1139,11 @@ export const notificationsRouter = router({
       await db
         .update(deliveries)
         .set({ feedback: input.feedback, feedbackAt: new Date() })
-        .where(and(eq(deliveries.id, input.deliveryId), eq(deliveries.userId, ctx.user.id)));
+        .where(and(
+          eq(deliveries.id, input.deliveryId),
+          eq(deliveries.userId, ctx.user.id),
+          eq(deliveries.tenantId, tenantId),
+        ));
 
       return { success: true };
     }),
@@ -1110,9 +1152,15 @@ export const notificationsRouter = router({
   // - Remove somente deliveries do usuário atual
   // - Não mexe em notifications (para não afetar outros usuários/tenant)
   clearAll: protectedProcedure.mutation(async ({ ctx }) => {
+    const tenantId = ctx.user.tenantId;
+    if (tenantId == null) return { success: true };
+
     const db = await requireDb();
 
-    await db.delete(deliveries).where(eq(deliveries.userId, ctx.user.id));
+    await db.delete(deliveries).where(and(
+      eq(deliveries.userId, ctx.user.id),
+      eq(deliveries.tenantId, tenantId),
+    ));
 
     return { success: true };
   }),
