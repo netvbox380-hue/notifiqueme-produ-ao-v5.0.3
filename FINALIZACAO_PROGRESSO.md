@@ -12,6 +12,7 @@ Atualizado em 11/12/2026.
 - CI do SHA inicial: workflows Web e Android aprovados.
 - Baseline local Web: `npm run check` aprovado; Vitest aprovado com 145 testes, 59 skips e 0 falhas.
 - Primeiro checkpoint pós-validação: `backup/main-pre-management-ci-approved-20261211` em `0536b82f672b40dbe4be15e343e71099736ccea9`.
+- Checkpoint pré-operações administrativas nativas: `backup/main-pre-admin-native-operations-20261211` em `b4ecb47a8129f8c2b5365f431b30669d8fdb1685`.
 
 ## Ambiente
 
@@ -71,4 +72,4 @@ Nenhuma pendência acima deve ser apresentada como concluída antes de integraç
 
 Classificação: **Implementado / Integrado / Testado localmente**.
 
-O procedimento `reseller.getStats` deixou de retornar `totalNotifications: 0`. A contagem agora usa `notifications INNER JOIN tenants` e filtra pelo `resellerId` da revenda autenticada, preservando isolamento entre revendas e tenants. A alteração foi validada com `npm run check` e Vitest: 145 testes aprovados e 59 ignorados, sem falhas. A confirmação final aguarda o CI do commit publicado.
+O procedimento `reseller.getStats` deixou de retornar `totalNotifications: 0`. A contagem agora usa `notifications INNER JOIN tenants` e filtra pelo `resellerId` da revenda autenticada, preservando isolamento entre revendas e tenants. A alteração foi validada com `npm run check` e Vitest: 145 testes aprovados e 59 ignorados, sem falhas. O CI geral `48897516546` também foi aprovado, incluindo typecheck, build, bootstrap/idempotência PostgreSQL e regressões de segurança, Inbox e mídia.
