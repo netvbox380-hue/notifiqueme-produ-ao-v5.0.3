@@ -67,7 +67,7 @@ class NativeInboxContentTest {
                 onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
             )
         }
-        compose.onNodeWithTag("inbox-item-41").performClick()
+        compose.onNodeWithTag("inbox-item-41").performScrollTo().assertIsDisplayed().performClick()
         compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithTag("inbox-load-more").performScrollTo().performClick()
         compose.mainClock.advanceTimeBy(100)
