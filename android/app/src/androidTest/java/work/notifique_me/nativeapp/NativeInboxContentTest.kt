@@ -39,6 +39,7 @@ class NativeInboxContentTest {
     )
 
     @Test fun showsAuthenticatedInboxAndMarksUnreadMessageWhenTapped() {
+        compose.mainClock.autoAdvance = false
         var marked = 0L
         compose.setContent {
             AuthContent(
@@ -50,13 +51,14 @@ class NativeInboxContentTest {
         }
         compose.onNodeWithText("Seus avisos").assertIsDisplayed()
         compose.onNodeWithText("1 aviso não lido").assertIsDisplayed()
-        compose.onNodeWithText("Aviso de teste").assertIsDisplayed()
+        compose.onNodeWithText("Aviso de teste").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Conteúdo privado de teste").assertIsDisplayed()
         compose.onNodeWithTag("inbox-item-41").performClick()
         compose.runOnIdle { assertEquals(41L, marked) }
     }
 
     @Test fun markReadAndPaginationCallbacksAreDispatched() {
+        compose.mainClock.autoAdvance = false
         var marked = 0L
         var loadedMore = false
         compose.setContent {
@@ -67,8 +69,8 @@ class NativeInboxContentTest {
                 )
             }
         }
-        compose.onNodeWithTag("inbox-item-41").performClick()
-        compose.onNodeWithText("Carregar mais avisos").performClick()
+        compose.onNodeWithTag("inbox-item-41").performScrollTo().performClick()
+        compose.onNodeWithText("Carregar mais avisos").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(41L, marked)
             assertEquals(true, loadedMore)
@@ -105,6 +107,7 @@ class NativeInboxContentTest {
     }
 
     @Test fun unreadAndAllTabsFilterMessagesAndShowCounts() {
+        compose.mainClock.autoAdvance = false
         val items = listOf(item(41, "Mensagem pendente"), item(40, "Mensagem antiga", read = true))
         compose.setContent {
             NativeInboxContent(
@@ -113,7 +116,7 @@ class NativeInboxContentTest {
             )
         }
         compose.onNodeWithText("Não lidas (1)").assertIsDisplayed()
-        compose.onNodeWithText("Mensagem pendente").assertIsDisplayed()
+        compose.onNodeWithText("Mensagem pendente").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
         compose.onNodeWithText("Mensagem antiga").assertIsDisplayed()
