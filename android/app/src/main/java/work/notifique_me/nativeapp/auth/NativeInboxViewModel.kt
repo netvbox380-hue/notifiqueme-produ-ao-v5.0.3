@@ -90,7 +90,6 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             try {
                 val snapshot = withContext(Dispatchers.IO) {
                     NativeInboxSyncCoordinator.runForeground {
-                        val session = manager.refreshIfNeeded()
                         val page = fetchPage(0)
                         val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
                         val announcement = try {
@@ -220,8 +219,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                if (error is NativeAuthException && error.httpStatus == 401 ||
-                    error is TrpcException && error.isUnauthorized) {
+                if ((error is NativeAuthException && error.httpStatus == 401) ||
+                    (error is TrpcException && error.isUnauthorized)) {
                     mutableState.value = NativeInboxUiState.SessionExpired
                 } else {
                     mutableState.value = current.copy(error = friendlyMessage(error))
@@ -313,7 +312,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     items = if (isClear) emptyList() else current.items.map { item ->
                         item.copy(isRead = true, readAt = item.readAt ?: now)
                     },
-                    unreadCount = if (isClear) 0 else 0,
+                    unreadCount = 0,
                     nextOffset = if (isClear) null else current.nextOffset,
                     isMarkingAllRead = false,
                     isClearingAll = false,
