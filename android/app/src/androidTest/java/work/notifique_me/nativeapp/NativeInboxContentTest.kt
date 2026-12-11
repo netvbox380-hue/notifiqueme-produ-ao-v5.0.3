@@ -76,26 +76,30 @@ class NativeInboxContentTest {
     }
 
     @Test fun markReadAndPaginationCallbacksAreDispatched() {
-        compose.mainClock.autoAdvance = false
+        compose.mainClock.autoAdvance = true
         var marked = 0L
+        var markCalls = 0
         var loadedMore = false
-        // The short viewport keeps the row below the 60% auto-read threshold so this
-        // test exercises the explicit tap without a pending 700 ms timer.
+        // The short viewport keeps the row below the 60% auto-read threshold. The
+        // assertion before the tap proves only the manual interaction dispatches a read.
         compose.setContent {
             NativeInboxContent(
                 NativeInboxUiState.Loaded(listOf(item(41, "Aviso 1"), item(40, "Aviso 2", read = true)), 1, 39),
-                onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
+                onRefresh = {}, onMarkRead = { marked = it; markCalls++ }, onLoadMore = { loadedMore = true },
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             )
         }
         compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-41"))
+        compose.runOnIdle { assertEquals(0, markCalls) }
         compose.onNodeWithTag("inbox-item-41").assertIsDisplayed().performClick()
-        compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-load-more"))
-        compose.onNodeWithTag("inbox-load-more").performClick()
-        compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle {
             assertEquals(41L, marked)
+            assertEquals(1, markCalls)
+        }
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-load-more"))
+        compose.onNodeWithTag("inbox-load-more").performClick()
+        compose.runOnIdle {
+            assertEquals(1, markCalls)
             assertEquals(true, loadedMore)
         }
     }
