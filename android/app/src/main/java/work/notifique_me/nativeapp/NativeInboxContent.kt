@@ -64,7 +64,6 @@ internal fun NativeInboxContent(
     onClearAll: () -> Unit = {},
     onLogout: () -> Unit = {},
     onSetFeedback: (Long, String) -> Unit = { _, _ -> },
-    scrollContainer: Boolean = true,
 ) {
     val context = LocalContext.current
     val loaded = state as? NativeInboxUiState.Loaded
@@ -74,58 +73,43 @@ internal fun NativeInboxContent(
     var confirmClearAll by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    // Mirror the PWA's stable "Não lidas" snapshot. Reading a message changes
-    // its visual state but must not remove it from the current list session;
-    // leaving and re-entering the tab is the explicit request to refresh the set.
-    // Initialize from the first available page synchronously. A LaunchedEffect-only
-    // initialization leaves the default unread tab empty for the first frame and
-    // makes immediate user/test interactions race the coroutine scheduler.
+    // Mirror the PWA's stable unread snapshot: reading a message changes its
+    // visual state without removing it from this tab session.
     var stableUnreadIds by remember {
-        mutableStateOf<Set<Long>>(
-            allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId },
-        )
+        mutableStateOf(allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId })
     }
-
-    // Preserve IDs that became read during this tab session, add newly-arrived
-    // unread deliveries, and remove only deliveries no longer present in the inbox.
     LaunchedEffect(allItems) {
         val currentIds = allItems.mapTo(hashSetOf()) { it.deliveryId }
         val retainedIds = stableUnreadIds.filterTo(linkedSetOf()) { it in currentIds }
-        val newlyUnreadIds = allItems
-            .filterNot { it.isRead }
-            .mapTo(linkedSetOf()) { it.deliveryId }
+        val newlyUnreadIds = allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId }
         stableUnreadIds = retainedIds + newlyUnreadIds
     }
+    val visibleItems = if (filter == "all") allItems
+        else allItems.filter { it.deliveryId in stableUnreadIds }
 
-    val visibleItems = if (filter == "all") {
-        allItems
-    } else {
-        allItems.filter { it.deliveryId in stableUnreadIds }
-    }
-
-    // Match the PWA's visibility rule: an unread message is marked read after
-    // at least 60% of its card remains visible for 700 ms. Only one request is
-    // issued at a time; after the list refreshes, the next visible item is handled.
+    // Match the PWA's visibility rule: >=60% visible for 700 ms.
     LaunchedEffect(loaded?.items, visibleItems, listState) {
         if (loaded == null) return@LaunchedEffect
         snapshotFlow {
             val info = listState.layoutInfo
-            info.visibleItemsInfo.mapNotNull { item ->
-                val id = item.key as? Long ?: return@mapNotNull null
-                if (item.size <= 0) return@mapNotNull null
-                val visible = (minOf(item.offset + item.size, info.viewportEndOffset) -
-                    maxOf(item.offset, info.viewportStartOffset)).coerceAtLeast(0)
-                if (visible.toFloat() / item.size >= 0.6f) id else null
+            info.visibleItemsInfo.mapNotNull { row ->
+                val id = row.key as? Long ?: return@mapNotNull null
+                if (row.size <= 0) return@mapNotNull null
+                val visible = (minOf(row.offset + row.size, info.viewportEndOffset) -
+                    maxOf(row.offset, info.viewportStartOffset)).coerceAtLeast(0)
+                if (visible.toFloat() / row.size >= 0.6f) id else null
             }
         }.distinctUntilChanged().collectLatest { ids ->
-            val candidate = ids.firstOrNull { id -> visibleItems.any { it.deliveryId == id && !it.isRead } }
+            val candidate = ids.firstOrNull { id ->
+                visibleItems.any { it.deliveryId == id && !it.isRead }
+            }
             if (candidate != null) {
                 delay(700)
                 val info = listState.layoutInfo
-                val stillVisible = info.visibleItemsInfo.any { item ->
-                    item.key == candidate && item.size > 0 &&
-                        (minOf(item.offset + item.size, info.viewportEndOffset) -
-                            maxOf(item.offset, info.viewportStartOffset)).coerceAtLeast(0).toFloat() / item.size >= 0.6f
+                val stillVisible = info.visibleItemsInfo.any { row ->
+                    row.key == candidate && row.size > 0 &&
+                        (minOf(row.offset + row.size, info.viewportEndOffset) -
+                            maxOf(row.offset, info.viewportStartOffset)).coerceAtLeast(0).toFloat() / row.size >= 0.6f
                 }
                 if (stillVisible && visibleItems.any { it.deliveryId == candidate && !it.isRead }) {
                     onMarkRead(candidate)
@@ -156,51 +140,52 @@ internal fun NativeInboxContent(
         }
     }
 
-    // Standalone inbox screens own their page scroll. AuthContent already owns the
-    // authenticated screen scroll, so it opts out to avoid competing scroll parents.
-    // The LazyColumn remains height-bounded inside this vertical scroll container.
-    val pageScroll = if (scrollContainer) Modifier.verticalScroll(rememberScrollState()) else Modifier
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().then(pageScroll)) {
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Seus avisos", style = MaterialTheme.typography.titleLarge)
-                if (loaded != null) {
-                    Text(
-                        if (loaded.unreadCount == 1) "1 aviso não lido" else "${loaded.unreadCount} avisos não lidos",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+    // One bounded LazyColumn owns the entire Inbox scroll surface. Header,
+    // message rows and pagination controls share the same scroll state, so
+    // controls after the list remain reachable and message rows stay lazy.
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).testTag("inbox-list"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "inbox-toolbar") {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Seus avisos", style = MaterialTheme.typography.titleLarge)
+                    if (loaded != null) {
+                        Text(
+                            if (loaded.unreadCount == 1) "1 aviso não lido" else "${loaded.unreadCount} avisos não lidos",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(
-                    onClick = onRefresh,
-                    enabled = state !is NativeInboxUiState.Loading &&
-                        !(loaded?.isRefreshing == true),
-                ) { Text("Atualizar") }
-                if (loaded != null) {
-                    Box {
-                        OutlinedButton(onClick = { menuExpanded = true }) { Text("Menu") }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            if (loaded.unreadCount > 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = onRefresh,
+                        enabled = state !is NativeInboxUiState.Loading && !(loaded?.isRefreshing == true),
+                    ) { Text("Atualizar") }
+                    if (loaded != null) {
+                        Box {
+                            OutlinedButton(onClick = { menuExpanded = true }) { Text("Menu") }
+                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                if (loaded.unreadCount > 0) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (loaded.isMarkingAllRead) "Marcando…" else "Marcar todas como lidas") },
+                                        enabled = !loaded.isMarkingAllRead && !loaded.isClearingAll,
+                                        onClick = { menuExpanded = false; onMarkAllRead() },
+                                    )
+                                }
                                 DropdownMenuItem(
-                                    text = { Text(if (loaded.isMarkingAllRead) "Marcando…" else "Marcar todas como lidas") },
-                                    enabled = !loaded.isMarkingAllRead && !loaded.isClearingAll,
-                                    onClick = { menuExpanded = false; onMarkAllRead() },
+                                    text = { Text(if (loaded.isClearingAll) "Apagando…" else "Apagar todas as mensagens") },
+                                    enabled = loaded.items.isNotEmpty() && !loaded.isClearingAll && !loaded.isMarkingAllRead,
+                                    onClick = { menuExpanded = false; confirmClearAll = true },
                                 )
+                                DropdownMenuItem(text = { Text("Sair") }, onClick = { menuExpanded = false; onLogout() })
                             }
-                            DropdownMenuItem(
-                                text = { Text(if (loaded.isClearingAll) "Apagando…" else "Apagar todas as mensagens") },
-                                enabled = loaded.items.isNotEmpty() && !loaded.isClearingAll && !loaded.isMarkingAllRead,
-                                onClick = { menuExpanded = false; confirmClearAll = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Sair") },
-                                onClick = { menuExpanded = false; onLogout() },
-                            )
                         }
                     }
                 }
@@ -209,108 +194,118 @@ internal fun NativeInboxContent(
 
         when (state) {
             NativeInboxUiState.Hidden -> Unit
-            NativeInboxUiState.Loading -> {
+            NativeInboxUiState.Loading -> item(key = "inbox-loading") {
                 CircularProgressIndicator(modifier = Modifier.testTag("inbox-loading"))
                 Text("Carregando avisos…")
             }
-            NativeInboxUiState.SessionExpired -> Text("Validando novamente sua sessão…")
-            is NativeInboxUiState.Failed -> {
-                Text(state.message, color = MaterialTheme.colorScheme.error)
-                Button(onClick = onRefresh) { Text("Tentar novamente") }
+            NativeInboxUiState.SessionExpired -> item(key = "inbox-session-expired") {
+                Text("Validando novamente sua sessão…")
+            }
+            is NativeInboxUiState.Failed -> item(key = "inbox-failed") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(state.message, color = MaterialTheme.colorScheme.error)
+                    Button(onClick = onRefresh) { Text("Tentar novamente") }
+                }
             }
             is NativeInboxUiState.Loaded -> {
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                state.announcementError?.let {
-                    Text("Não foi possível atualizar seu aviso pessoal: $it", color = MaterialTheme.colorScheme.error)
+                state.error?.let { message ->
+                    item(key = "inbox-error") { Text(message, color = MaterialTheme.colorScheme.error) }
                 }
-                state.brandingError?.let {
-                    Text("Não foi possível carregar os dados da empresa: $it", color = MaterialTheme.colorScheme.error)
-                }
-                state.announcement?.let { announcement -> PersonalAnnouncementCard(announcement) }
-
-                Button(
-                    onClick = onCreateReferral,
-                    enabled = !state.isCreatingReferral,
-                    modifier = Modifier.fillMaxWidth().testTag("create-referral"),
-                ) {
-                    if (state.isCreatingReferral) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("🎁  INDIQUE E GANHE")
+                state.announcementError?.let { message ->
+                    item(key = "announcement-error") {
+                        Text("Não foi possível atualizar seu aviso pessoal: $message", color = MaterialTheme.colorScheme.error)
                     }
                 }
-                state.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                state.messageActionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
-                val branding = state.branding
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (branding?.brandLogoUrl != null) {
-                        AsyncImage(
-                            model = branding.brandLogoUrl,
-                            contentDescription = branding.brandName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(branding?.brandName ?: "Notifique-me", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Toque na mensagem para marcar como lida automaticamente.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    whatsappUri(branding?.supportPhone)?.let { uri ->
-                        OutlinedButton(onClick = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                                .onFailure {
-                                    Toast.makeText(context, "Não foi possível abrir o WhatsApp.", Toast.LENGTH_LONG).show()
-                                }
-                        }) { Text("WhatsApp") }
+                state.brandingError?.let { message ->
+                    item(key = "branding-error") {
+                        Text("Não foi possível carregar os dados da empresa: $message", color = MaterialTheme.colorScheme.error)
                     }
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (filter == "unread") Button(onClick = { filter = "unread" }, modifier = Modifier.weight(1f)) {
-                        Text("Não lidas (${state.unreadCount})")
-                    } else OutlinedButton(onClick = {
-                        if (filter != "unread") {
-                            stableUnreadIds = allItems.filterNot { it.isRead }
-                                .mapTo(linkedSetOf()) { it.deliveryId }
-                            filter = "unread"
-                        }
-                    }, modifier = Modifier.weight(1f)) {
-                        Text("Não lidas (${state.unreadCount})")
-                    }
-                    if (filter == "all") Button(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
-                        Text("Todas (${state.items.size})")
-                    } else OutlinedButton(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
-                        Text("Todas (${state.items.size})")
-                    }
+                state.announcement?.let { announcement ->
+                    item(key = "personal-announcement") { PersonalAnnouncementCard(announcement) }
                 }
-
-                if (visibleItems.isEmpty()) {
-                    Text("Nenhuma mensagem para mostrar agora.", modifier = Modifier.testTag("inbox-empty"))
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).testTag("inbox-list"),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                item(key = "create-referral") {
+                    Button(
+                        onClick = onCreateReferral,
+                        enabled = !state.isCreatingReferral,
+                        modifier = Modifier.fillMaxWidth().testTag("create-referral"),
                     ) {
-                        items(visibleItems, key = { it.deliveryId }) { item ->
-                            InboxItemCard(item, onMarkRead, onSetFeedback)
+                        if (state.isCreatingReferral) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Text("🎁  INDIQUE E GANHE")
+                    }
+                }
+                state.actionError?.let { message ->
+                    item(key = "inbox-action-error") { Text(message, color = MaterialTheme.colorScheme.error) }
+                }
+                state.messageActionError?.let { message ->
+                    item(key = "inbox-message-action-error") { Text(message, color = MaterialTheme.colorScheme.error) }
+                }
+                item(key = "inbox-branding") {
+                    val branding = state.branding
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (branding?.brandLogoUrl != null) {
+                            AsyncImage(
+                                model = branding.brandLogoUrl,
+                                contentDescription = branding.brandName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(branding?.brandName ?: "Notifique-me", style = MaterialTheme.typography.titleMedium)
+                            Text("Toque na mensagem para marcar como lida automaticamente.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        whatsappUri(branding?.supportPhone)?.let { uri ->
+                            OutlinedButton(onClick = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                    .onFailure {
+                                        Toast.makeText(context, "Não foi possível abrir o WhatsApp.", Toast.LENGTH_LONG).show()
+                                    }
+                            }) { Text("WhatsApp") }
                         }
                     }
                 }
-                if (state.isRefreshing) Text("Atualizando…")
-                if (state.isMarkingAllRead) Text("Marcando todas as mensagens como lidas…")
-                if (state.isClearingAll) Text("Apagando mensagens…")
+                item(key = "inbox-filters") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (filter == "unread") Button(onClick = { filter = "unread" }, modifier = Modifier.weight(1f)) {
+                            Text("Não lidas (${state.unreadCount})")
+                        } else OutlinedButton(onClick = {
+                            stableUnreadIds = allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId }
+                            filter = "unread"
+                        }, modifier = Modifier.weight(1f)) {
+                            Text("Não lidas (${state.unreadCount})")
+                        }
+                        if (filter == "all") Button(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
+                            Text("Todas (${state.items.size})")
+                        } else OutlinedButton(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
+                            Text("Todas (${state.items.size})")
+                        }
+                    }
+                }
+                if (visibleItems.isEmpty()) {
+                    item(key = "inbox-empty") { Text("Nenhuma mensagem para mostrar agora.", modifier = Modifier.testTag("inbox-empty")) }
+                } else {
+                    items(visibleItems, key = { it.deliveryId }) { inboxItem ->
+                        InboxItemCard(inboxItem, onMarkRead, onSetFeedback)
+                    }
+                }
+                if (state.isRefreshing) item(key = "inbox-refreshing") { Text("Atualizando…") }
+                if (state.isMarkingAllRead) item(key = "inbox-marking-all") { Text("Marcando todas as mensagens como lidas…") }
+                if (state.isClearingAll) item(key = "inbox-clearing-all") { Text("Apagando mensagens…") }
                 if (state.nextOffset != null) {
-                    Button(onClick = onLoadMore, enabled = !state.isLoadingMore, modifier = Modifier.fillMaxWidth().testTag("inbox-load-more")) {
-                        if (state.isLoadingMore) CircularProgressIndicator() else Text("Carregar mais avisos")
+                    item(key = "inbox-pagination") {
+                        Button(
+                            onClick = onLoadMore,
+                            enabled = !state.isLoadingMore,
+                            modifier = Modifier.fillMaxWidth().testTag("inbox-load-more"),
+                        ) {
+                            if (state.isLoadingMore) CircularProgressIndicator()
+                            else Text("Carregar mais avisos")
+                        }
                     }
                 }
             }
@@ -323,10 +318,7 @@ internal fun NativeInboxContent(
             title = { Text("Apagar todas as mensagens?") },
             text = { Text("Esta ação é permanente e não pode ser desfeita.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmClearAll = false
-                    onClearAll()
-                }) { Text("Apagar tudo") }
+                TextButton(onClick = { confirmClearAll = false; onClearAll() }) { Text("Apagar tudo") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearAll = false }) { Text("Cancelar") }
