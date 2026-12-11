@@ -52,7 +52,7 @@ class NativeInboxContentTest {
         compose.onNodeWithText("1 aviso não lido").assertIsDisplayed()
         compose.onNodeWithText("Aviso de teste").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Conteúdo privado de teste").assertIsDisplayed()
-        compose.onNodeWithTag("inbox-item-41").performClick()
+        compose.onNodeWithTag("inbox-item-41").performScrollTo().assertIsDisplayed().performClick()
         compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle { assertEquals(41L, marked) }
     }
@@ -69,7 +69,7 @@ class NativeInboxContentTest {
         }
         compose.onNodeWithTag("inbox-item-41").performClick()
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithText("Carregar mais avisos").performClick()
+        compose.onNodeWithTag("inbox-load-more").performScrollTo().performClick()
         compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle {
             assertEquals(41L, marked)
@@ -146,7 +146,8 @@ class NativeInboxContentTest {
         assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithText("Mensagem antiga").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(1)
+        compose.onNodeWithText("Mensagem antiga").assertIsDisplayed()
     }
 
     @Test fun rendersTenantBrandingAndDispatchesReferralCreation() {
