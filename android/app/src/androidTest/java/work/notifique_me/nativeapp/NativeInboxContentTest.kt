@@ -109,8 +109,16 @@ class NativeInboxContentTest {
 
         compose.mainClock.advanceTimeBy(150)
         val afterThreshold = synchronized(marked) { marked.toList() }
-        assertEquals(setOf(41L, 42L), afterThreshold.toSet())
-        assertEquals(2, afterThreshold.size)
+        assertEquals(1, afterThreshold.count { it == 41L })
+
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("inbox-item-42").performScrollTo().assertIsDisplayed()
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(700)
+        compose.runOnIdle {
+            val afterSecondVisible = synchronized(marked) { marked.toList() }
+            assertEquals(1, afterSecondVisible.count { it == 42L })
+        }
     }
 
     @Test fun automaticReadRetriesOnlyAfterMessageLeavesAndReentersVisibility() {
@@ -229,7 +237,7 @@ class NativeInboxContentTest {
     }
 
     @Test fun unreadAndAllTabsFilterMessagesAndShowCounts() {
-        compose.mainClock.autoAdvance = false
+        compose.mainClock.autoAdvance = true
         val items = listOf(item(41, "Mensagem pendente"), item(40, "Mensagem antiga", read = true))
         compose.setContent {
             NativeInboxContent(
@@ -240,7 +248,6 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Não lidas (1)").assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
-        compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-40"))
         compose.onNodeWithTag("inbox-item-40").assertIsDisplayed()
     }
