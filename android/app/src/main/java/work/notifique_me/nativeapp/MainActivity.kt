@@ -273,7 +273,6 @@ internal fun AuthContent(
             }
         }
     }
-    }
 }
 
 @Composable
