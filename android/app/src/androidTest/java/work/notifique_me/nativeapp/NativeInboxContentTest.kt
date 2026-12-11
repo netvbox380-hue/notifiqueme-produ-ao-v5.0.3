@@ -51,7 +51,7 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Aviso de teste").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Conteúdo privado de teste").assertIsDisplayed()
         compose.onNodeWithTag("inbox-item-41").performClick()
-        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle { assertEquals(41L, marked) }
     }
 
@@ -66,9 +66,9 @@ class NativeInboxContentTest {
             )
         }
         compose.onNodeWithTag("inbox-item-41").performClick()
-        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithText("Carregar mais avisos").performClick()
-        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle {
             assertEquals(41L, marked)
             assertEquals(true, loadedMore)
@@ -117,7 +117,7 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Mensagem pendente").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
-        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithText("Mensagem antiga").performScrollTo().assertIsDisplayed()
     }
 
