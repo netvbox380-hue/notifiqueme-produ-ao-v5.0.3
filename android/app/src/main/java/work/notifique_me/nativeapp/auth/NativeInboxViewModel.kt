@@ -240,7 +240,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             !feedbackKey.matches(Regex("^[a-z0-9_]{1,80}$"))) return
         val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
         val item = current.items.firstOrNull { it.deliveryId == deliveryId } ?: return
-        if (item.feedback != null || item.feedbackOptions.none { it.key == feedbackKey }) return
+        val allowedFeedback = item.feedbackOptions.ifEmpty { NATIVE_LEGACY_FEEDBACK_OPTIONS }
+        if (item.feedback != null || allowedFeedback.none { it.key == feedbackKey }) return
         busy = true
         mutableState.value = current.copy(messageActionError = null)
         val requestGeneration = ++generation
