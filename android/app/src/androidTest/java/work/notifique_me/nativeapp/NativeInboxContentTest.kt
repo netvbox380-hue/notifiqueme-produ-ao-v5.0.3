@@ -46,9 +46,10 @@ class NativeInboxContentTest {
     )
 
     @Test fun showsAuthenticatedInboxAndMarksUnreadMessageWhenTapped() {
-        compose.mainClock.autoAdvance = false
+        compose.mainClock.autoAdvance = true
         var marked = 0L
         var markCalls = 0
+        // The long message stays below the 60% visibility threshold, isolating manual read.
         val longContent = "Conteúdo privado de teste. ".repeat(250)
         compose.setContent {
             AuthContent(
@@ -65,8 +66,8 @@ class NativeInboxContentTest {
         compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-41"))
         compose.onNodeWithText("Aviso de teste").assertIsDisplayed()
         compose.onNodeWithText("Conteúdo privado de teste", substring = true).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, markCalls) }
         compose.onNodeWithTag("inbox-item-41").assertIsDisplayed().performClick()
-        compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle {
             assertEquals(41L, marked)
             assertEquals(1, markCalls)
