@@ -1,9 +1,6 @@
 package work.notifique_me.nativeapp
 
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -54,6 +51,7 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Aviso de teste").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Conteúdo privado de teste").assertIsDisplayed()
         compose.onNodeWithTag("inbox-item-41").performClick()
+        compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle { assertEquals(41L, marked) }
     }
 
@@ -62,15 +60,15 @@ class NativeInboxContentTest {
         var marked = 0L
         var loadedMore = false
         compose.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                NativeInboxContent(
-                    NativeInboxUiState.Loaded(listOf(item(41, "Aviso 1"), item(40, "Aviso 2", read = true)), 1, 39),
-                    onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
-                )
-            }
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(listOf(item(41, "Aviso 1"), item(40, "Aviso 2", read = true)), 1, 39),
+                onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
+            )
         }
         compose.onNodeWithTag("inbox-item-41").performClick()
+        compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Carregar mais avisos").performClick()
+        compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle {
             assertEquals(41L, marked)
             assertEquals(true, loadedMore)
@@ -119,6 +117,7 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Mensagem pendente").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
+        compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Mensagem antiga").performScrollTo().assertIsDisplayed()
     }
 
