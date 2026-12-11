@@ -281,7 +281,7 @@ internal fun NativeInboxContent(
                 if (state.isRefreshing) Text("Atualizando…")
                 if (state.isMarkingAllRead) Text("Marcando todas as mensagens como lidas…")
                 if (state.isClearingAll) Text("Apagando mensagens…")
-                if (state.nextBeforeDeliveryId != null) {
+                if (state.nextOffset != null) {
                     Button(onClick = onLoadMore, enabled = !state.isLoadingMore, modifier = Modifier.fillMaxWidth()) {
                         if (state.isLoadingMore) CircularProgressIndicator() else Text("Carregar mais avisos")
                     }
