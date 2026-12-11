@@ -41,6 +41,8 @@ import work.notifique_me.nativeapp.auth.NativeMessagesViewModel
 import work.notifique_me.nativeapp.auth.NativeMessagesUiState
 import work.notifique_me.nativeapp.auth.NativeSentMessage
 import work.notifique_me.nativeapp.auth.NativeDelivery
+import work.notifique_me.nativeapp.auth.NativeManagementUiState
+import work.notifique_me.nativeapp.auth.NativeManagementViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -57,11 +59,13 @@ private fun NotifiqueMeApp(
     model: AuthViewModel = viewModel(),
     inboxModel: NativeInboxViewModel = viewModel(),
     messagesModel: NativeMessagesViewModel = viewModel(),
+    managementModel: NativeManagementViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
     val dashboardState by model.dashboardState.collectAsStateWithLifecycle()
     val messagesState by messagesModel.state.collectAsStateWithLifecycle()
+    val managementState by managementModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -85,11 +89,18 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") messagesModel.refresh() else messagesModel.clear()
     }
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "owner" || signedInRole == "reseller") {
+            managementModel.refresh(requireNotNull(signedInRole))
+        } else {
+            managementModel.clear()
+        }
+    }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
-    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, context) {
+    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -145,15 +156,17 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-        onLogout = { inboxModel.clear(); messagesModel.clear(); model.logout() },
+        onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
         messagesState = messagesState,
+        managementState = managementState,
         onMessagesRefresh = messagesModel::refresh,
         onMessageDetails = messagesModel::openDetails,
         onCloseMessageDetails = messagesModel::closeDetails,
         onDashboardRefresh = model::refreshDashboard,
+        onManagementRefresh = { signedInRole?.let(managementModel::refresh) },
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -183,10 +196,12 @@ internal fun AuthContent(
     inboxState: NativeInboxUiState = NativeInboxUiState.Hidden,
     dashboardState: NativeDashboardUiState = NativeDashboardUiState.Hidden,
     messagesState: NativeMessagesUiState = NativeMessagesUiState.Hidden,
+    managementState: NativeManagementUiState = NativeManagementUiState.Hidden,
     onMessagesRefresh: () -> Unit = {},
     onMessageDetails: (Long) -> Unit = {},
     onCloseMessageDetails: () -> Unit = {},
     onDashboardRefresh: () -> Unit = {},
+    onManagementRefresh: () -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},
@@ -270,6 +285,16 @@ internal fun AuthContent(
                                     }
                                     if (adminSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
                                     else NativeMessagesContent(messagesState, onMessagesRefresh, onMessageDetails, onCloseMessageDetails)
+                                } else if (screen.role == "owner" || screen.role == "reseller") {
+                                    var managementSection by remember(screen.role) { mutableStateOf("dashboard") }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (managementSection == "dashboard") Button(onClick = { managementSection = "dashboard" }) { Text("Dashboard") }
+                                        else OutlinedButton(onClick = { managementSection = "dashboard" }) { Text("Dashboard") }
+                                        if (managementSection == "management") Button(onClick = { managementSection = "management" }) { Text("Gestão") }
+                                        else OutlinedButton(onClick = { managementSection = "management" }) { Text("Gestão") }
+                                    }
+                                    if (managementSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
+                                    else NativeManagementContent(managementState, onManagementRefresh)
                                 } else {
                                     NativeDashboardContent(dashboardState, onDashboardRefresh)
                                 }
@@ -369,6 +394,52 @@ private fun NativeDashboardContent(
     }
 }
 
+
+@Composable
+private fun NativeManagementContent(
+    state: NativeManagementUiState,
+    onRefresh: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Gestão", style = MaterialTheme.typography.titleLarge)
+        when (state) {
+            NativeManagementUiState.Hidden -> Unit
+            NativeManagementUiState.Loading -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text("Carregando dados autorizados…")
+                }
+            }
+            is NativeManagementUiState.Failed -> {
+                Text(state.message, color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
+            }
+            is NativeManagementUiState.Loaded -> {
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.sections.forEach { section ->
+                    Text(section.title, style = MaterialTheme.typography.titleMedium)
+                    if (section.rows.isEmpty()) {
+                        Text("Nenhum registro disponível.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        section.rows.forEach { row ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(row.title, style = MaterialTheme.typography.titleSmall)
+                                    Text(row.detail, style = MaterialTheme.typography.bodyMedium)
+                                    row.meta?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Text("Atualizar gestão") }
+            }
+        }
+    }
+}
 
 @Composable
 private fun NativeMessagesContent(

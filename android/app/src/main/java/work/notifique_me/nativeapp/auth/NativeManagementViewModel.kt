@@ -1,0 +1,158 @@
+package work.notifique_me.nativeapp.auth
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import work.notifique_me.nativeapp.BuildConfig
+import work.notifique_me.nativeapp.api.ManagedTrpcSessions
+import work.notifique_me.nativeapp.api.TrpcClient
+import work.notifique_me.nativeapp.api.TrpcException
+import work.notifique_me.nativeapp.api.objects
+import work.notifique_me.nativeapp.api.stringOrNull
+import java.io.IOException
+
+internal data class NativeManagementRow(
+    val id: Long,
+    val title: String,
+    val detail: String,
+    val meta: String? = null,
+)
+
+internal data class NativeManagementSection(
+    val title: String,
+    val rows: List<NativeManagementRow>,
+)
+
+internal sealed interface NativeManagementUiState {
+    data object Hidden : NativeManagementUiState
+    data object Loading : NativeManagementUiState
+    data class Loaded(
+        val sections: List<NativeManagementSection>,
+        val error: String? = null,
+    ) : NativeManagementUiState
+    data class Failed(val message: String) : NativeManagementUiState
+}
+
+/**
+ * Read-only first slice of native administration. The backend remains the authority for role,
+ * tenant scope and trusted-device checks; this client only renders procedures explicitly allowed
+ * for the authenticated profile.
+ */
+internal class NativeManagementViewModel(application: Application) : AndroidViewModel(application) {
+    private val apiOrigin = BuildConfig.API_ORIGIN
+    private val manager = apiOrigin.takeIf { it.isNotBlank() }?.let {
+        NativeSessionManager(NativeAuthApi(it), KeystoreSessionStore(application))
+    }
+    private val mutableState = MutableStateFlow<NativeManagementUiState>(NativeManagementUiState.Hidden)
+    val state = mutableState.asStateFlow()
+    private var busy = false
+    private var generation = 0
+
+    fun clear() {
+        generation++
+        busy = false
+        mutableState.value = NativeManagementUiState.Hidden
+    }
+
+    fun refresh(role: String) {
+        if (role !in setOf("owner", "reseller")) {
+            clear()
+            return
+        }
+        val mgr = manager ?: run {
+            mutableState.value = NativeManagementUiState.Failed("Servidor não configurado.")
+            return
+        }
+        if (busy) return
+        busy = true
+        val request = ++generation
+        val previous = mutableState.value as? NativeManagementUiState.Loaded
+        mutableState.value = if (previous == null) NativeManagementUiState.Loading else previous.copy(error = null)
+        viewModelScope.launch {
+            try {
+                val sections = withContext(Dispatchers.IO) {
+                    val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
+                    if (role == "owner") loadOwner(client) else loadReseller(client)
+                }
+                if (request == generation) mutableState.value = NativeManagementUiState.Loaded(sections)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (request == generation) {
+                    val message = friendlyMessage(error)
+                    mutableState.value = previous?.copy(error = message)
+                        ?: NativeManagementUiState.Failed(message)
+                }
+            } finally {
+                if (request == generation) busy = false
+            }
+        }
+    }
+
+    private fun loadOwner(client: TrpcClient): List<NativeManagementSection> {
+        val tenants = rows(client.query("superadmin.listTenants"), "tenant")
+        val users = rows(client.query("superadmin.listAllUsers"), "user")
+        return listOf(
+            NativeManagementSection("Clientes (tenants)", tenants),
+            NativeManagementSection("Usuários", users),
+        )
+    }
+
+    private fun loadReseller(client: TrpcClient): List<NativeManagementSection> {
+        val tenants = rows(client.query("reseller.listTenants"), "tenant")
+        val admins = rows(client.query("reseller.listAdmins"), "admin")
+        return listOf(
+            NativeManagementSection("Clientes (tenants)", tenants),
+            NativeManagementSection("Administradores dos clientes", admins),
+        )
+    }
+
+    private fun rows(value: Any?, kind: String): List<NativeManagementRow> {
+        val array = when (value) {
+            is JSONArray -> value
+            is JSONObject -> value.optJSONArray("data") ?: JSONArray()
+            else -> JSONArray()
+        }
+        return array.objects().mapNotNull { json ->
+            val id = json.optLong("id").takeIf { it > 0 } ?: return@mapNotNull null
+            when (kind) {
+                "tenant" -> NativeManagementRow(
+                    id = id,
+                    title = json.optString("name", "Cliente sem nome"),
+                    detail = "Slug: ${json.optString("slug", "—")}",
+                    meta = "Plano: ${json.optString("plan", "—")} • Status: ${json.optString("status", "—")}",
+                )
+                else -> NativeManagementRow(
+                    id = id,
+                    title = json.optString("name").takeUnless { it.isBlank() } ?: json.optString("openId", "Usuário"),
+                    detail = json.optString("email").takeUnless { it.isBlank() } ?: json.optString("openId", "Sem e-mail"),
+                    meta = "Perfil: ${json.optString("role", "—")} • Tenant: ${json.optLong("tenantId").takeIf { it > 0 } ?: "—"}",
+                )
+            }
+        }
+    }
+
+    private fun friendlyMessage(error: Exception): String = when (error) {
+        is TrpcException -> when {
+            error.isUnauthorized -> "Sua sessão expirou. Entre novamente."
+            error.isForbidden -> "Seu perfil não tem acesso a esta área."
+            error.isRateLimited -> "Muitas consultas. Aguarde e tente novamente."
+            else -> error.message ?: "Não foi possível carregar a gestão."
+        }
+        is NativeAuthException -> when (error.httpStatus) {
+            401 -> "Sua sessão expirou. Entre novamente."
+            403 -> "Seu perfil não tem acesso a esta área."
+            429 -> "Muitas consultas. Aguarde e tente novamente."
+            else -> "Não foi possível consultar a gestão."
+        }
+        is IOException -> "Sem conexão. Verifique a internet e tente novamente."
+        else -> "Não foi possível carregar a gestão com segurança."
+    }
+}

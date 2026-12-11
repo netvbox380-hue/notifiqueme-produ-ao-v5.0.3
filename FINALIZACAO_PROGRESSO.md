@@ -1,0 +1,67 @@
+# Notifique-me — relatório cumulativo de finalização
+
+Atualizado em 11/12/2026.
+
+## Ponto de partida verificado
+
+- Repositório: `netvbox380-hue/notifiqueme-produ-ao-v5.0.3`.
+- Branch de trabalho: `main`.
+- SHA inicial remoto e local: `fb0b16d5f1012a9561d190e99c768ce4e69de06a`.
+- Estado inicial: branch sincronizada e working tree limpo.
+- Checkpoint remoto preservado: `backup/main-pre-finalization-audit-20261211` no SHA inicial.
+- CI do SHA inicial: workflows Web e Android aprovados.
+- Baseline local Web: `npm run check` aprovado; Vitest aprovado com 145 testes, 59 skips e 0 falhas.
+
+## Ambiente
+
+Disponíveis: Git, GitHub CLI autenticado, Node.js 22.23.4, npm 10.9.9, Java runtime 21.
+
+Não disponíveis neste sandbox: `javac`, Gradle, Android SDK, Build Tools, ADB e emulador. A validação Android permanece delegada ao GitHub Actions, que instala JDK 17, Gradle 8.11.1, SDK e emuladores API 26/36.
+
+## Inventário funcional inicial
+
+### Web
+
+Rotas verificadas: login, Inbox do usuário, dashboard, usuários, grupos, mensagens/conversas, agendamentos, histórico, logs, segurança, marketing, indicações, assinatura e área Owner/SuperAdmin.
+
+Procedures backend verificadas incluem operações de tenant, usuários, grupos, notificações, uploads, schedules, marketing, segurança, reseller e superadmin.
+
+### Android existente
+
+Implementado e homologado no ponto de partida: autenticação nativa com sessão protegida, Inbox autenticada com paginação/auto-leitura, sincronização autenticada, notificações locais, preview de imagens/anexos, dashboard por perfil e consulta de mensagens enviadas/detalhes para admin.
+
+Lacuna principal confirmada: owner e reseller exibiam apenas um dashboard genérico, apesar de existirem consultas backend autorizadas para gestão. Não foi ativado FCM nem alterada a estratégia de entrega.
+
+## Alterações realizadas nesta etapa
+
+### Owner e reseller — gestão nativa
+
+Classificação: **Implementado / Integrado**; aguardando compilação Android no CI.
+
+Arquivos:
+
+- `android/app/src/main/java/work/notifique_me/nativeapp/auth/NativeManagementViewModel.kt`
+- `android/app/src/main/java/work/notifique_me/nativeapp/MainActivity.kt`
+- `FINALIZACAO_PROGRESSO.md`
+
+Implementação:
+
+- Owner consulta `superadmin.listTenants` e `superadmin.listAllUsers`.
+- Reseller consulta `reseller.listTenants` e `reseller.listAdmins`.
+- A Activity agora apresenta navegação nativa entre Dashboard e Gestão para esses perfis.
+- A UI possui estados de carregamento, erro, vazio e atualização explícita.
+- Nenhuma permissão foi ampliada; escopo, sessão e dispositivo continuam sendo validados pelo backend e pelo cliente tRPC existente.
+
+Testes desta etapa: verificação estática local ainda pendente por ausência de Gradle/SDK; CI Android deve executar `testDebugUnitTest`, lint, assemble e instrumentação.
+
+## Pendências prioritárias
+
+1. Adicionar operações de criação/edição/remoção e formulários nativos para tenant, usuários e admins, respeitando os contratos já existentes.
+2. Completar a experiência admin: usuários, grupos, composição/envio, agendamento, histórico, logs, marketing, segurança e assinatura.
+3. Implementar mídias de áudio/vídeo com streaming/Range e autenticação.
+4. Auditar e corrigir a divergência de logo no fluxo de criação de tenant por reseller.
+5. Investigar `reseller.getStats.totalNotifications` e a regra correta de contagem.
+6. Corrigir ou documentar a visibilidade Web de menus owner para handlers que exigem escopo de tenant.
+7. Executar CI Android e homologação ponta a ponta; gerar APK/AAB somente com keystore oficial disponível e autorização de distribuição.
+
+Nenhuma pendência acima deve ser apresentada como concluída antes de integração e validação.
