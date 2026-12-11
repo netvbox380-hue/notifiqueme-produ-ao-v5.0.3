@@ -37,7 +37,7 @@ internal sealed interface NativeInboxUiState {
     data class Loaded(
         val items: List<NativeInboxItem>,
         val unreadCount: Int,
-        val nextBeforeDeliveryId: Long?,
+        val nextOffset: Int?,
         val isRefreshing: Boolean = false,
         val isLoadingMore: Boolean = false,
         val error: String? = null,
@@ -91,7 +91,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 val snapshot = withContext(Dispatchers.IO) {
                     NativeInboxSyncCoordinator.runForeground {
                         val session = manager.refreshIfNeeded()
-                        val page = fetchPage(session, null)
+                        val page = fetchPage(0)
                         val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
                         val announcement = try {
                             val response = client.query("tenant.myAnnouncement") as? JSONObject
@@ -128,7 +128,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 mutableState.value = NativeInboxUiState.Loaded(
                     items = snapshot.first.items,
                     unreadCount = snapshot.first.unreadCount,
-                    nextBeforeDeliveryId = snapshot.first.nextBeforeDeliveryId,
+                    nextOffset = snapshot.first.nextOffset,
                     announcement = snapshot.second.first,
                     announcementError = snapshot.second.second,
                     branding = snapshot.third.first,
@@ -154,7 +154,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
 
     fun loadMore() {
         val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
-        val cursor = current.nextBeforeDeliveryId ?: return
+        val offset = current.nextOffset ?: return
         if (busy || current.isLoadingMore) return
         busy = true
         mutableState.value = current.copy(isLoadingMore = true, error = null)
@@ -163,8 +163,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             try {
                 val page = withContext(Dispatchers.IO) {
                     NativeInboxSyncCoordinator.runForeground {
-                        val session = manager?.refreshIfNeeded() ?: throw NativeAuthException(401, "Sessão ausente")
-                        fetchPage(session, cursor)
+                        fetchPage(offset)
                     }
                 }
                 val latest = mutableState.value as? NativeInboxUiState.Loaded ?: current
@@ -172,7 +171,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 mutableState.value = latest.copy(
                     items = latest.items + page.items.filterNot { it.deliveryId in known },
                     unreadCount = page.unreadCount,
-                    nextBeforeDeliveryId = page.nextBeforeDeliveryId,
+                    nextOffset = page.nextOffset,
                     isLoadingMore = false,
                     error = null,
                 )
@@ -194,7 +193,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     }
 
     fun markRead(deliveryId: Long) {
-        if (deliveryId <= 0 || busy || api == null || manager == null) return
+        if (deliveryId <= 0 || busy || manager == null) return
         val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
         if (current.items.none { it.deliveryId == deliveryId && !it.isRead }) return
         busy = true
@@ -204,14 +203,11 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             try {
                 val unreadCount = withContext(Dispatchers.IO) {
                     NativeInboxSyncCoordinator.runForeground {
-                        val session = manager.refreshIfNeeded()
-                        try {
-                            api.markInboxRead(session, deliveryId)
-                        } catch (unauthorized: NativeAuthException) {
-                            if (!unauthorized.isUnauthorized) throw unauthorized
-                            api.markInboxRead(manager.refreshIfNeeded(session.accessToken), deliveryId)
-                        }
-                        fetchPage(manager.refreshIfNeeded(), null, limit = 1).unreadCount
+                        val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
+                        client.mutation("notifications.markAsRead", JSONObject().put("deliveryId", deliveryId))
+                        val count = client.query("notifications.inboxCount") as? JSONObject
+                            ?: throw IllegalStateException("Contagem de avisos inválida.")
+                        count.getInt("count")
                     }
                 }
                 val readAt = java.util.Date()
@@ -224,10 +220,55 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                if (error is NativeAuthException && error.httpStatus == 401) {
+                if (error is NativeAuthException && error.httpStatus == 401 ||
+                    error is TrpcException && error.isUnauthorized) {
                     mutableState.value = NativeInboxUiState.SessionExpired
                 } else {
                     mutableState.value = current.copy(error = friendlyMessage(error))
+                }
+            } finally {
+                if (requestGeneration == generation) {
+                    busy = false
+                    requestJob = null
+                }
+            }
+        }
+    }
+
+    fun setFeedback(deliveryId: Long, feedbackKey: String) {
+        if (deliveryId <= 0 || busy || manager == null ||
+            !feedbackKey.matches(Regex("^[a-z0-9_]{1,80}$"))) return
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        val item = current.items.firstOrNull { it.deliveryId == deliveryId } ?: return
+        if (item.feedback != null || item.feedbackOptions.none { it.key == feedbackKey }) return
+        busy = true
+        mutableState.value = current.copy(messageActionError = null)
+        val requestGeneration = ++generation
+        requestJob = viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    NativeInboxSyncCoordinator.runForeground {
+                        val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
+                        val result = client.mutation(
+                            "notifications.setFeedback",
+                            JSONObject().put("deliveryId", deliveryId).put("feedback", feedbackKey),
+                        ) as? JSONObject ?: throw IllegalStateException("Resposta inválida ao enviar resposta.")
+                        require(result.optBoolean("success"))
+                    }
+                }
+                mutableState.value = current.copy(
+                    items = current.items.map { row ->
+                        if (row.deliveryId == deliveryId) row.copy(feedback = feedbackKey, feedbackAt = java.util.Date()) else row
+                    },
+                    messageActionError = null,
+                )
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (error is NativeAuthException && error.httpStatus == 401 ||
+                    error is TrpcException && error.isUnauthorized) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    mutableState.value = current.copy(messageActionError = friendlyMessage(error))
                 }
             } finally {
                 if (requestGeneration == generation) {
@@ -272,7 +313,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         item.copy(isRead = true, readAt = item.readAt ?: now)
                     },
                     unreadCount = if (isClear) 0 else 0,
-                    nextBeforeDeliveryId = if (isClear) null else current.nextBeforeDeliveryId,
+                    nextOffset = if (isClear) null else current.nextOffset,
                     isMarkingAllRead = false,
                     isClearingAll = false,
                     messageActionError = null,
@@ -357,14 +398,18 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             uri.rawQuery?.contains("token=") != true
     }.getOrDefault(false)
 
-    private fun fetchPage(session: NativeSession, before: Long?, limit: Int = 50): NativeInboxPage {
-        return try {
-            api!!.inbox(session, limit = limit, beforeDeliveryId = before)
-        } catch (unauthorized: NativeAuthException) {
-            if (!unauthorized.isUnauthorized) throw unauthorized
-            val rotated = manager!!.refreshIfNeeded(session.accessToken)
-            api!!.inbox(rotated, limit = limit, beforeDeliveryId = before)
-        }
+    private fun fetchPage(offset: Int): NativeInboxPage {
+        val client = TrpcClient(
+            BuildConfig.API_ORIGIN,
+            ManagedTrpcSessions(manager ?: throw NativeAuthException(401, "Sessão ausente")),
+        )
+        val inbox = client.query(
+            "notifications.inboxList",
+            JSONObject().put("limit", 50).put("offset", offset),
+        ) as? JSONObject ?: throw IllegalStateException("Resposta da caixa de avisos inválida.")
+        val count = client.query("notifications.inboxCount") as? JSONObject
+            ?: throw IllegalStateException("Contagem de avisos inválida.")
+        return NativeInboxPage.parseTrpc(inbox, count, limit = 50, offset = offset)
     }
 
     private fun friendlyMessage(error: Exception): String = when (error) {
