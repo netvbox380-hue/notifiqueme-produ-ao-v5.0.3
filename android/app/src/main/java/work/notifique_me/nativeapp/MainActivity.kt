@@ -220,6 +220,7 @@ internal fun AuthContent(
                                 inboxState, onInboxRefresh, onInboxMarkRead, onInboxLoadMore,
                                 onInboxCreateReferral, onInboxReferralConsumed,
                                 onInboxMarkAllRead, onInboxClearAll, onLogout, onInboxSetFeedback,
+                                scrollContainer = false,
                             )
                         } else if (screen.role == "admin") {
                             var adminSection by remember(screen.role) { mutableStateOf("dashboard") }
