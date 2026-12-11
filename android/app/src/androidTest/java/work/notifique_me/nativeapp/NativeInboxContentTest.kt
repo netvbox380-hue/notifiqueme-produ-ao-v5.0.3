@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -373,6 +374,7 @@ class NativeInboxContentTest {
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             )
         }
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasText("Todas (1)"))
         compose.onNodeWithText("Todas (1)").performClick()
         compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-image-load-51"))
         compose.onNodeWithTag("inbox-image-load-51").assertIsDisplayed().performClick()
@@ -400,6 +402,7 @@ class NativeInboxContentTest {
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             )
         }
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasText("Todas (1)"))
         compose.onNodeWithText("Todas (1)").performClick()
         compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-attachments-open-53"))
         compose.onNodeWithTag("inbox-attachments-open-53").assertIsDisplayed().performClick()
@@ -451,7 +454,9 @@ class NativeInboxContentTest {
                 onRefresh = {}, onMarkRead = {}, onLoadMore = {},
             )
         }
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasText("Todas (1)"))
         compose.onNodeWithText("Todas (1)").performClick()
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-video-pending-52"))
         compose.onNodeWithTag("inbox-video-pending-52").assertIsDisplayed()
         compose.onAllNodesWithTag("inbox-image-load-52").assertCountEquals(0)
     }

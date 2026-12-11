@@ -14,8 +14,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class NativeMediaClientTest {
-    private val firstSession = NativeSession("access-one", "R".repeat(43), "device-token", Long.MAX_VALUE)
-    private val secondSession = NativeSession("access-two", "S".repeat(43), "device-token", Long.MAX_VALUE)
+    private val firstSession = NativeSession("access-one", "R".repeat(42) + "A", "D".repeat(42) + "A", Long.MAX_VALUE)
+    private val secondSession = NativeSession("access-two", "S".repeat(42) + "A", "D".repeat(42) + "A", Long.MAX_VALUE)
 
     private class Provider(private val sessions: List<NativeSession>) : TrpcSessionProvider {
         val rejectedTokens = mutableListOf<String?>()
