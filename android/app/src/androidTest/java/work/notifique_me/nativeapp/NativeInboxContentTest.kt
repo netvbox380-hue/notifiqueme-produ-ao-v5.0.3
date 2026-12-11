@@ -86,7 +86,7 @@ class NativeInboxContentTest {
                 NativeInboxUiState.Loaded(
                     items = emptyList(),
                     unreadCount = 0,
-                    nextBeforeDeliveryId = null,
+                    nextOffset = null,
                     announcement = NativePersonalAnnouncement("Revisão agendada para 12/07/2027"),
                 ),
                 onRefresh = {}, onMarkRead = {}, onLoadMore = {},
