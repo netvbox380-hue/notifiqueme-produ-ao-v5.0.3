@@ -74,23 +74,22 @@ internal fun NativeInboxContent(
     // Mirror the PWA's stable "Não lidas" snapshot. Reading a message changes
     // its visual state but must not remove it from the current list session;
     // leaving and re-entering the tab is the explicit request to refresh the set.
-    var stableUnreadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var previousFilter by remember { mutableStateOf<String?>(null) }
+    // Initialize from the first available page synchronously. A LaunchedEffect-only
+    // initialization leaves the default unread tab empty for the first frame and
+    // makes immediate user/test interactions race the coroutine scheduler.
+    var stableUnreadIds by remember {
+        mutableStateOf(allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId })
+    }
 
-    LaunchedEffect(filter, allItems) {
-        if (filter == "unread" && previousFilter != "unread") {
-            stableUnreadIds = allItems
-                .filterNot { it.isRead }
-                .mapTo(linkedSetOf()) { it.deliveryId }
-        } else {
-            val currentIds = allItems.mapTo(hashSetOf()) { it.deliveryId }
-            val retainedIds = stableUnreadIds.filterTo(linkedSetOf()) { it in currentIds }
-            val newlyUnreadIds = allItems
-                .filterNot { it.isRead }
-                .mapTo(linkedSetOf()) { it.deliveryId }
-            stableUnreadIds = retainedIds + newlyUnreadIds
-        }
-        previousFilter = filter
+    // Preserve IDs that became read during this tab session, add newly-arrived
+    // unread deliveries, and remove only deliveries no longer present in the inbox.
+    LaunchedEffect(allItems) {
+        val currentIds = allItems.mapTo(hashSetOf()) { it.deliveryId }
+        val retainedIds = stableUnreadIds.filterTo(linkedSetOf()) { it in currentIds }
+        val newlyUnreadIds = allItems
+            .filterNot { it.isRead }
+            .mapTo(linkedSetOf()) { it.deliveryId }
+        stableUnreadIds = retainedIds + newlyUnreadIds
     }
 
     val visibleItems = if (filter == "all") {
@@ -268,7 +267,13 @@ internal fun NativeInboxContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     if (filter == "unread") Button(onClick = { filter = "unread" }, modifier = Modifier.weight(1f)) {
                         Text("Não lidas (${state.unreadCount})")
-                    } else OutlinedButton(onClick = { filter = "unread" }, modifier = Modifier.weight(1f)) {
+                    } else OutlinedButton(onClick = {
+                        if (filter != "unread") {
+                            stableUnreadIds = allItems.filterNot { it.isRead }
+                                .mapTo(linkedSetOf()) { it.deliveryId }
+                            filter = "unread"
+                        }
+                    }, modifier = Modifier.weight(1f)) {
                         Text("Não lidas (${state.unreadCount})")
                     }
                     if (filter == "all") Button(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
