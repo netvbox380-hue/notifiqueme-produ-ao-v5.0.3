@@ -104,7 +104,9 @@ class NativeInboxContentTest {
             assertEquals(41L, marked)
             assertEquals(1, markCalls)
         }
-        compose.onNodeWithTag("inbox-list").performScrollToIndex(6)
+        // The stable unread filter retains only deliveryId 41, so the lazy list
+        // has six rows total and pagination is the final item at index 5.
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(5)
         compose.onNodeWithTag("inbox-load-more").performClick()
         compose.runOnIdle {
             assertEquals(1, markCalls)
