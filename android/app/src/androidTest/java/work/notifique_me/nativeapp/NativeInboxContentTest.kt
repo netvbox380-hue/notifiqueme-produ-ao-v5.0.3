@@ -1,6 +1,10 @@
 package work.notifique_me.nativeapp
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -56,10 +60,12 @@ class NativeInboxContentTest {
         var marked = 0L
         var loadedMore = false
         compose.setContent {
-            NativeInboxContent(
-                NativeInboxUiState.Loaded(listOf(item(41, "Aviso 1"), item(40, "Aviso 2", read = true)), 1, 39),
-                onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
-            )
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                NativeInboxContent(
+                    NativeInboxUiState.Loaded(listOf(item(41, "Aviso 1"), item(40, "Aviso 2", read = true)), 1, 39),
+                    onRefresh = {}, onMarkRead = { marked = it }, onLoadMore = { loadedMore = true },
+                )
+            }
         }
         compose.onNodeWithTag("inbox-item-41").performClick()
         compose.onNodeWithText("Carregar mais avisos").performClick()
