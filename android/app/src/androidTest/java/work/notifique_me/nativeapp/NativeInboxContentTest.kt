@@ -8,13 +8,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -29,6 +30,9 @@ import java.util.Date
 
 class NativeInboxContentTest {
     @get:Rule val compose = createComposeRule()
+    // A tall row keeps the visible fraction below the auto-read threshold while
+    // the viewport still has room to reveal its nested media actions.
+    private val mediaActionContent = "Conteúdo privado de teste. ".repeat(30)
 
     private fun item(
         id: Long,
@@ -93,14 +97,14 @@ class NativeInboxContentTest {
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             )
         }
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-41"))
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(4)
         compose.runOnIdle { assertEquals(0, markCalls) }
         compose.onNodeWithTag("inbox-item-41").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(41L, marked)
             assertEquals(1, markCalls)
         }
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-load-more"))
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(6)
         compose.onNodeWithTag("inbox-load-more").performClick()
         compose.runOnIdle {
             assertEquals(1, markCalls)
@@ -363,7 +367,7 @@ class NativeInboxContentTest {
         compose.setContent {
             NativeInboxContent(
                 NativeInboxUiState.Loaded(
-                    listOf(item(51, "Aviso com imagem", imageUrl = "uploads/7/12/foto.png")),
+                    listOf(item(51, "Aviso com imagem", content = mediaActionContent, imageUrl = "uploads/7/12/foto.png")),
                     unreadCount = 1,
                     nextOffset = null,
                 ),
@@ -371,13 +375,13 @@ class NativeInboxContentTest {
                 onMarkRead = { markReadCalls++ },
                 onLoadMore = {},
                 onLoadImagePreview = { previewId = it },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                modifier = Modifier.fillMaxWidth().height(160.dp),
             )
         }
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasText("Todas (1)"))
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(3)
         compose.onNodeWithText("Todas (1)").performClick()
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-image-load-51"))
-        compose.onNodeWithTag("inbox-image-load-51").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(4)
+        compose.onNodeWithTag("inbox-image-load-51").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(51L, previewId)
             assertEquals(0, markReadCalls)
@@ -391,7 +395,7 @@ class NativeInboxContentTest {
         compose.setContent {
             NativeInboxContent(
                 NativeInboxUiState.Loaded(
-                    listOf(item(53, "Aviso com anexos", imageUrl = "uploads/7/12/foto.png")),
+                    listOf(item(53, "Aviso com anexos", content = mediaActionContent, imageUrl = "uploads/7/12/foto.png")),
                     unreadCount = 1,
                     nextOffset = null,
                 ),
@@ -399,13 +403,13 @@ class NativeInboxContentTest {
                 onMarkRead = { markReadCalls++ },
                 onLoadMore = {},
                 onLoadAttachments = { attachmentDeliveryId = it },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                modifier = Modifier.fillMaxWidth().height(160.dp),
             )
         }
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasText("Todas (1)"))
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(3)
         compose.onNodeWithText("Todas (1)").performClick()
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-attachments-open-53"))
-        compose.onNodeWithTag("inbox-attachments-open-53").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(4)
+        compose.onNodeWithTag("inbox-attachments-open-53").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(53L, attachmentDeliveryId)
             assertEquals(0, markReadCalls)
@@ -454,11 +458,11 @@ class NativeInboxContentTest {
                 onRefresh = {}, onMarkRead = {}, onLoadMore = {},
             )
         }
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasText("Todas (1)"))
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(3)
         compose.onNodeWithText("Todas (1)").performClick()
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-video-pending-52"))
-        compose.onNodeWithTag("inbox-video-pending-52").assertIsDisplayed()
-        compose.onAllNodesWithTag("inbox-image-load-52").assertCountEquals(0)
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(4)
+        compose.onNodeWithTag("inbox-video-pending-52", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithTag("inbox-image-load-52", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {

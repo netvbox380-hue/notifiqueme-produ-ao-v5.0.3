@@ -14,8 +14,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class NativeMediaClientTest {
-    private val firstSession = NativeSession("access-one", "R".repeat(42) + "A", "D".repeat(42) + "A", Long.MAX_VALUE)
-    private val secondSession = NativeSession("access-two", "S".repeat(42) + "A", "D".repeat(42) + "A", Long.MAX_VALUE)
+    private val nativeDeviceToken = "D".repeat(42) + "A"
+    private val firstSession = NativeSession("access-one", "R".repeat(42) + "A", nativeDeviceToken, Long.MAX_VALUE)
+    private val secondSession = NativeSession("access-two", "S".repeat(42) + "A", nativeDeviceToken, Long.MAX_VALUE)
 
     private class Provider(private val sessions: List<NativeSession>) : TrpcSessionProvider {
         val rejectedTokens = mutableListOf<String?>()
@@ -99,7 +100,7 @@ class NativeMediaClientTest {
 
         assertArrayEquals(imageBytes, client.downloadImage("uploads/12/34/photo.png"))
         assertEquals("Bearer access-one", connection.requestHeaders["Authorization"])
-        assertEquals("device-token", connection.requestHeaders["x-native-device"])
+        assertEquals(nativeDeviceToken, connection.requestHeaders["x-native-device"])
         assertEquals("no-store", connection.requestHeaders["Cache-Control"])
         assertFalse(connection.instanceFollowRedirects)
         assertTrue(requestedUrl.toString().startsWith("https://api.example.com/api/media?fileKey="))
