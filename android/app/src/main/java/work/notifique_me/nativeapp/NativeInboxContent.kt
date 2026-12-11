@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import work.notifique_me.nativeapp.auth.NativeInboxItem
+import work.notifique_me.nativeapp.auth.NATIVE_LEGACY_FEEDBACK_OPTIONS
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import work.notifique_me.nativeapp.auth.NativePersonalAnnouncement
 import java.text.SimpleDateFormat
@@ -60,6 +61,7 @@ internal fun NativeInboxContent(
     onMarkAllRead: () -> Unit = {},
     onClearAll: () -> Unit = {},
     onLogout: () -> Unit = {},
+    onSetFeedback: (Long, String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val loaded = state as? NativeInboxUiState.Loaded
@@ -274,7 +276,7 @@ internal fun NativeInboxContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(visibleItems, key = { it.deliveryId }) { item ->
-                            InboxItemCard(item, onMarkRead)
+                            InboxItemCard(item, onMarkRead, onSetFeedback)
                         }
                     }
                 }
@@ -328,7 +330,11 @@ private fun PersonalAnnouncementCard(announcement: NativePersonalAnnouncement) {
 }
 
 @Composable
-private fun InboxItemCard(item: NativeInboxItem, onMarkRead: (Long) -> Unit) {
+private fun InboxItemCard(
+    item: NativeInboxItem,
+    onMarkRead: (Long) -> Unit,
+    onSetFeedback: (Long, String) -> Unit,
+) {
     val formattedDate = remember(item.createdAt.time) { formatInboxDate(item.createdAt.time) }
     Card(
         modifier = Modifier.fillMaxWidth()
@@ -341,6 +347,23 @@ private fun InboxItemCard(item: NativeInboxItem, onMarkRead: (Long) -> Unit) {
                 Text(if (item.isRead) "Lida" else "Não lida", style = MaterialTheme.typography.labelMedium)
             }
             Text(item.content, style = MaterialTheme.typography.bodyMedium)
+            val options = item.feedbackOptions.ifEmpty { NATIVE_LEGACY_FEEDBACK_OPTIONS }
+            if (options.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    options.forEach { option ->
+                        TextButton(
+                            onClick = { onSetFeedback(item.deliveryId, option.key) },
+                            enabled = item.feedback == null,
+                        ) {
+                            Text("${option.emoji} ${option.label}")
+                        }
+                    }
+                }
+                item.feedback?.let { selected ->
+                    val label = options.firstOrNull { it.key == selected }?.label ?: selected
+                    Text("Resposta enviada: $label", style = MaterialTheme.typography.labelSmall)
+                }
+            }
             Text(formattedDate, style = MaterialTheme.typography.labelSmall)
         }
     }
