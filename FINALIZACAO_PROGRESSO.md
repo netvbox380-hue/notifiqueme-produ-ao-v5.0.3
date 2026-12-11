@@ -11,6 +11,7 @@ Atualizado em 11/12/2026.
 - Checkpoint remoto preservado: `backup/main-pre-finalization-audit-20261211` no SHA inicial.
 - CI do SHA inicial: workflows Web e Android aprovados.
 - Baseline local Web: `npm run check` aprovado; Vitest aprovado com 145 testes, 59 skips e 0 falhas.
+- Primeiro checkpoint pós-validação: `backup/main-pre-management-ci-approved-20261211` em `0536b82f672b40dbe4be15e343e71099736ccea9`.
 
 ## Ambiente
 
@@ -52,7 +53,7 @@ Implementação:
 - A UI possui estados de carregamento, erro, vazio e atualização explícita.
 - Nenhuma permissão foi ampliada; escopo, sessão e dispositivo continuam sendo validados pelo backend e pelo cliente tRPC existente.
 
-Testes desta etapa: verificação estática local ainda pendente por ausência de Gradle/SDK; CI Android deve executar `testDebugUnitTest`, lint, assemble e instrumentação.
+Testes desta etapa: Android CI `48896627051` aprovado. O job debug aprovou `testDebugUnitTest`, lint, assembleDebug, APK de instrumentação e verificação do applicationId; os testes instrumentados passaram em API 26 e API 36. A verificação local continua limitada pela ausência de Gradle/SDK neste sandbox.
 
 ## Pendências prioritárias
 
