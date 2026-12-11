@@ -20,6 +20,27 @@ class NativeInboxPageTest {
         assertEquals(9L, page.nextBeforeDeliveryId)
     }
 
+    @Test fun parsesSharedTrpcInboxFeedbackContractAndOffsetPagination() {
+        val inbox = JSONObject("""{
+          "data":[{
+            "deliveryId":12,"notificationId":7,"title":"Aviso","content":"Conteúdo",
+            "imageUrl":null,"priority":"important","createdAt":"2026-12-10T12:00:00.000Z",
+            "isRead":false,"readAt":null,"feedback":null,"feedbackAt":null,
+            "feedbackSegment":"streaming",
+            "feedbackOptions":[
+              {"key":"liked","label":"Gostei","emoji":"👍"},
+              {"key":"problem","label":"Tive problema","emoji":"⚠️"}
+            ]
+          }]
+        }""")
+        val page = NativeInboxPage.parseTrpc(inbox, JSONObject("""{"count":3}"""), limit = 50, offset = 0)
+        assertEquals(1, page.items.size)
+        assertEquals(3, page.unreadCount)
+        assertNull(page.nextOffset)
+        assertEquals("streaming", page.items.single().feedbackSegment)
+        assertEquals(listOf("liked", "problem"), page.items.single().feedbackOptions.map { it.key })
+    }
+
     @Test fun acceptsMaximumSupportedNotificationContentLargerThanAuthResponseBudget() {
         val content = "x".repeat(90_000)
         val json = JSONObject().put("data", org.json.JSONArray().put(JSONObject()
