@@ -3,7 +3,7 @@ import { assertAdminLimit } from "../_core/adminLimits";
 import { ensureSecurityKey } from "../_core/deviceSecurity";
 import { router, protectedProcedure } from "../_core/trpc";
 import { getDb } from "../db";
-import { tenants, users, resellers, trustedDevices, adminSecurity } from "../../drizzle/schema";
+import { tenants, users, notifications, resellers, trustedDevices, adminSecurity } from "../../drizzle/schema";
 import { and, eq, sql, or, desc } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { sanitizeBrandingInput } from "../_core/branding";
@@ -41,7 +41,16 @@ export const resellerRouter = router({
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     const tenantCount = await db.select({ count: sql<number>`count(*)` }).from(tenants).where(eq(tenants.resellerId as any, reseller.id));
     const userCount = await db.select({ count: sql<number>`count(*)` }).from(users).leftJoin(tenants, eq(users.tenantId, tenants.id)).where(and(or(eq(users.role, "admin"), eq(users.role, "user")), eq(tenants.resellerId as any, reseller.id)));
-    return { totalTenants: Number(tenantCount?.[0]?.count ?? 0), totalUsers: Number(userCount?.[0]?.count ?? 0), totalNotifications: 0 };
+    const notificationCount = await db
+      .select({ count: sql<number>`count(${notifications.id})` })
+      .from(notifications)
+      .innerJoin(tenants, eq(notifications.tenantId, tenants.id))
+      .where(eq(tenants.resellerId as any, reseller.id));
+    return {
+      totalTenants: Number(tenantCount?.[0]?.count ?? 0),
+      totalUsers: Number(userCount?.[0]?.count ?? 0),
+      totalNotifications: Number(notificationCount?.[0]?.count ?? 0),
+    };
   }),
 
   listTenants: protectedProcedure.query(async ({ ctx }) => {

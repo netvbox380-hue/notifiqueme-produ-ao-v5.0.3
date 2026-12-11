@@ -66,3 +66,9 @@ Testes desta etapa: Android CI `48896627051` aprovado. O job debug aprovou `test
 7. Executar CI Android e homologação ponta a ponta; gerar APK/AAB somente com keystore oficial disponível e autorização de distribuição.
 
 Nenhuma pendência acima deve ser apresentada como concluída antes de integração e validação.
+
+## Atualização — estatística do reseller
+
+Classificação: **Implementado / Integrado / Testado localmente**.
+
+O procedimento `reseller.getStats` deixou de retornar `totalNotifications: 0`. A contagem agora usa `notifications INNER JOIN tenants` e filtra pelo `resellerId` da revenda autenticada, preservando isolamento entre revendas e tenants. A alteração foi validada com `npm run check` e Vitest: 145 testes aprovados e 59 ignorados, sem falhas. A confirmação final aguarda o CI do commit publicado.
