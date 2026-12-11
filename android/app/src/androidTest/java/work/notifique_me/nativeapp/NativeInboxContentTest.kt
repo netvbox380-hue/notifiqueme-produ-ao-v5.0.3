@@ -155,6 +155,8 @@ class NativeInboxContentTest {
         compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-1"))
         compose.onNodeWithTag("inbox-item-1").assertIsDisplayed()
         compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(700)
         compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
 
         compose.runOnIdle {
@@ -165,12 +167,18 @@ class NativeInboxContentTest {
                 error = "Sem conexão.",
             )
         }
+        compose.waitForIdle()
         compose.mainClock.advanceTimeBy(700)
         compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
 
         compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-30"))
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
         compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-1"))
+        compose.onNodeWithTag("inbox-item-1").assertIsDisplayed()
         compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(700)
         compose.runOnIdle { assertEquals(2, marked.count { it == 1L }) }
     }
 
