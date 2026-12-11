@@ -78,7 +78,9 @@ internal fun NativeInboxContent(
     // initialization leaves the default unread tab empty for the first frame and
     // makes immediate user/test interactions race the coroutine scheduler.
     var stableUnreadIds by remember {
-        mutableStateOf(allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId })
+        mutableStateOf<Set<Long>>(
+            allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId },
+        )
     }
 
     // Preserve IDs that became read during this tab session, add newly-arrived
