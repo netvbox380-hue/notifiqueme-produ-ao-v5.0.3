@@ -71,10 +71,33 @@ internal fun NativeInboxContent(
     var confirmClearAll by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    // Derive the unread tab synchronously from the latest server-backed state.
-    // An asynchronous snapshot created after first composition briefly hid every
-    // unread message and made taps/automatic read acknowledgement race the UI.
-    val visibleItems = if (filter == "all") allItems else allItems.filterNot { it.isRead }
+    // Mirror the PWA's stable "Não lidas" snapshot. Reading a message changes
+    // its visual state but must not remove it from the current list session;
+    // leaving and re-entering the tab is the explicit request to refresh the set.
+    var stableUnreadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var previousFilter by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(filter, allItems) {
+        if (filter == "unread" && previousFilter != "unread") {
+            stableUnreadIds = allItems
+                .filterNot { it.isRead }
+                .mapTo(linkedSetOf()) { it.deliveryId }
+        } else {
+            val currentIds = allItems.mapTo(hashSetOf()) { it.deliveryId }
+            val retainedIds = stableUnreadIds.filterTo(linkedSetOf()) { it in currentIds }
+            val newlyUnreadIds = allItems
+                .filterNot { it.isRead }
+                .mapTo(linkedSetOf()) { it.deliveryId }
+            stableUnreadIds = retainedIds + newlyUnreadIds
+        }
+        previousFilter = filter
+    }
+
+    val visibleItems = if (filter == "all") {
+        allItems
+    } else {
+        allItems.filter { it.deliveryId in stableUnreadIds }
+    }
 
     // Match the PWA's visibility rule: an unread message is marked read after
     // at least 60% of its card remains visible for 700 ms. Only one request is
