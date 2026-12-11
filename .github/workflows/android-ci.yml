@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: notifiqueme-android-${{ github.ref }}
+  group: notifiqueme-android-${{ github.ref }}-inbox-unified
   cancel-in-progress: false
 jobs:
   android-debug:
@@ -95,7 +95,7 @@ jobs:
           retention-days: 14
   android-keystore:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -122,7 +122,27 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: cd android && gradle --no-daemon :app:connectedDebugAndroidTest
+          disable-spellchecker: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            cd android
+            set +e
+            timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain :app:connectedDebugAndroidTest
+            test_status=$?
+            {
+              echo "=== emulator serial ==="
+              echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"
+              echo "=== adb devices ==="
+              adb devices -l
+              echo "=== boot state ==="
+              adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed
+              echo "=== recent emulator logcat ==="
+              adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000
+              echo "=== gradle processes ==="
+              ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true
+            } > ../android-emulator-diagnostics.txt 2>&1
+            exit "$test_status"
       - name: Publish instrumentation reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -131,4 +151,5 @@ jobs:
           path: |
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/androidTest-results/connected/
+            android-emulator-diagnostics.txt
           if-no-files-found: warn
