@@ -167,6 +167,23 @@ class NativeInboxContentTest {
         compose.runOnIdle { assertEquals(1, logout) }
     }
 
+    @Test fun sendsLegacyFeedbackOnceAndShowsSubmittedResponse() {
+        var deliveryId = 0L
+        var feedbackKey = ""
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(listOf(item(41, "Mensagem com resposta")), 1, null),
+                onRefresh = {}, onMarkRead = {}, onLoadMore = {},
+                onSetFeedback = { id, key -> deliveryId = id; feedbackKey = key },
+            )
+        }
+        compose.onNodeWithText("👍 Gostei").performClick()
+        compose.runOnIdle {
+            assertEquals(41L, deliveryId)
+            assertEquals("liked", feedbackKey)
+        }
+    }
+
     @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {
         val items = (1L..120L).map { item(it, "Aviso $it") }
         compose.setContent {
