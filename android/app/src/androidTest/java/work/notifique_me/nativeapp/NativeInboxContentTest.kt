@@ -69,8 +69,8 @@ class NativeInboxContentTest {
                 )
             }
         }
-        compose.onNodeWithTag("inbox-item-41").performScrollTo().performClick()
-        compose.onNodeWithText("Carregar mais avisos").performScrollTo().performClick()
+        compose.onNodeWithTag("inbox-item-41").performClick()
+        compose.onNodeWithText("Carregar mais avisos").performClick()
         compose.runOnIdle {
             assertEquals(41L, marked)
             assertEquals(true, loadedMore)
@@ -119,7 +119,7 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Mensagem pendente").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
-        compose.onNodeWithText("Mensagem antiga").assertIsDisplayed()
+        compose.onNodeWithText("Mensagem antiga").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun rendersTenantBrandingAndDispatchesReferralCreation() {
