@@ -62,6 +62,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private val mutableState = MutableStateFlow<NativeInboxUiState>(NativeInboxUiState.Hidden)
     val state = mutableState.asStateFlow()
     private var busy = false
+    private val markReadQueue = NativeInboxReadQueue()
     private var generation = 0
     private var requestJob: Job? = null
     private var referralJob: Job? = null
@@ -73,6 +74,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         referralJob?.cancel()
         referralJob = null
         busy = false
+        markReadQueue.clear()
         mutableState.value = NativeInboxUiState.Hidden
     }
 
@@ -147,6 +149,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 if (requestGeneration == generation) {
                     busy = false
                     requestJob = null
+                    drainQueuedMarkReads()
                 }
             }
         }
@@ -188,51 +191,76 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 if (requestGeneration == generation) {
                     busy = false
                     requestJob = null
+                    drainQueuedMarkReads()
                 }
             }
         }
     }
 
     fun markRead(deliveryId: Long) {
-        if (deliveryId <= 0 || busy || manager == null) return
+        if (deliveryId <= 0 || manager == null) return
         val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
         if (current.items.none { it.deliveryId == deliveryId && !it.isRead }) return
-        busy = true
-        mutableState.value = current.copy(error = null)
-        val requestGeneration = ++generation
-        requestJob = viewModelScope.launch {
-            try {
-                val unreadCount = withContext(Dispatchers.IO) {
-                    NativeInboxSyncCoordinator.runForeground {
-                        val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
-                        client.mutation("notifications.markAsRead", JSONObject().put("deliveryId", deliveryId))
-                        val count = client.query("notifications.inboxCount") as? JSONObject
-                            ?: throw IllegalStateException("Contagem de avisos inválida.")
-                        count.getInt("count")
+        if (markReadQueue.enqueue(deliveryId)) drainQueuedMarkReads()
+    }
+
+    private fun drainQueuedMarkReads() {
+        if (busy) return
+        if (manager == null) {
+            markReadQueue.clear()
+            return
+        }
+        while (true) {
+            val current = mutableState.value as? NativeInboxUiState.Loaded
+            if (current == null) {
+                markReadQueue.clear()
+                return
+            }
+            val deliveryId = markReadQueue.takeNext() ?: return
+            if (current.items.none { it.deliveryId == deliveryId && !it.isRead }) {
+                markReadQueue.complete(deliveryId)
+                continue
+            }
+            busy = true
+            mutableState.value = current.copy(error = null)
+            val requestGeneration = ++generation
+            requestJob = viewModelScope.launch {
+                try {
+                    val unreadCount = withContext(Dispatchers.IO) {
+                        NativeInboxSyncCoordinator.runForeground {
+                            val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(manager))
+                            client.mutation("notifications.markAsRead", JSONObject().put("deliveryId", deliveryId))
+                            val count = client.query("notifications.inboxCount") as? JSONObject
+                                ?: throw IllegalStateException("Contagem de avisos inválida.")
+                            count.getInt("count")
+                        }
+                    }
+                    val readAt = java.util.Date()
+                    mutableState.value = current.copy(
+                        items = current.items.map { item ->
+                            if (item.deliveryId == deliveryId) item.copy(isRead = true, readAt = readAt) else item
+                        },
+                        unreadCount = unreadCount,
+                        error = null,
+                    )
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if ((error is NativeAuthException && error.httpStatus == 401) ||
+                        (error is TrpcException && error.isUnauthorized)) {
+                        mutableState.value = NativeInboxUiState.SessionExpired
+                    } else {
+                        mutableState.value = current.copy(error = friendlyMessage(error))
+                    }
+                } finally {
+                    markReadQueue.complete(deliveryId)
+                    if (requestGeneration == generation) {
+                        busy = false
+                        requestJob = null
+                        drainQueuedMarkReads()
                     }
                 }
-                val readAt = java.util.Date()
-                mutableState.value = current.copy(
-                    items = current.items.map { item ->
-                        if (item.deliveryId == deliveryId) item.copy(isRead = true, readAt = readAt) else item
-                    },
-                    unreadCount = unreadCount,
-                    error = null,
-                )
-            } catch (error: Exception) {
-                if (error is kotlinx.coroutines.CancellationException) throw error
-                if ((error is NativeAuthException && error.httpStatus == 401) ||
-                    (error is TrpcException && error.isUnauthorized)) {
-                    mutableState.value = NativeInboxUiState.SessionExpired
-                } else {
-                    mutableState.value = current.copy(error = friendlyMessage(error))
-                }
-            } finally {
-                if (requestGeneration == generation) {
-                    busy = false
-                    requestJob = null
-                }
             }
+            return
         }
     }
 
@@ -276,6 +304,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 if (requestGeneration == generation) {
                     busy = false
                     requestJob = null
+                    drainQueuedMarkReads()
                 }
             }
         }
@@ -336,6 +365,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 if (requestGeneration == generation) {
                     busy = false
                     requestJob = null
+                    drainQueuedMarkReads()
                 }
             }
         }
@@ -407,11 +437,11 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         )
         val inbox = client.query(
             "notifications.inboxList",
-            JSONObject().put("limit", 50).put("offset", offset),
+            JSONObject().put("limit", NATIVE_INBOX_PAGE_SIZE).put("offset", offset),
         ) as? JSONObject ?: throw IllegalStateException("Resposta da caixa de avisos inválida.")
         val count = client.query("notifications.inboxCount") as? JSONObject
             ?: throw IllegalStateException("Contagem de avisos inválida.")
-        return NativeInboxPage.parseTrpc(inbox, count, limit = 50, offset = offset)
+        return NativeInboxPage.parseTrpc(inbox, count, limit = NATIVE_INBOX_PAGE_SIZE, offset = offset)
     }
 
     private fun friendlyMessage(error: Exception): String = when (error) {
@@ -430,5 +460,9 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         }
         is IOException -> "Sem conexão. Verifique a internet e tente novamente."
         else -> "Não foi possível atualizar seus avisos com segurança."
+    }
+
+    private companion object {
+        const val NATIVE_INBOX_PAGE_SIZE = 20
     }
 }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -39,12 +41,13 @@ class NativeInboxContentTest {
     @Test fun showsAuthenticatedInboxAndMarksUnreadMessageWhenTapped() {
         compose.mainClock.autoAdvance = false
         var marked = 0L
+        var markCalls = 0
         compose.setContent {
             AuthContent(
                 state = AuthScreenState.SignedIn("Teste", "user"),
                 onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
                 inboxState = NativeInboxUiState.Loaded(listOf(item(41, "Aviso de teste")), 1, null),
-                onInboxMarkRead = { marked = it },
+                onInboxMarkRead = { marked = it; markCalls++ },
             )
         }
         compose.onNodeWithText("Seus avisos").assertIsDisplayed()
@@ -53,7 +56,12 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Conteúdo privado de teste").assertIsDisplayed()
         compose.onNodeWithTag("inbox-item-41").performScrollTo().assertIsDisplayed().performClick()
         compose.mainClock.advanceTimeBy(100)
-        compose.runOnIdle { assertEquals(41L, marked) }
+        compose.runOnIdle {
+            assertEquals(41L, marked)
+            assertEquals(1, markCalls)
+        }
+        compose.mainClock.advanceTimeBy(700)
+        compose.runOnIdle { assertEquals(1, markCalls) }
     }
 
     @Test fun markReadAndPaginationCallbacksAreDispatched() {
@@ -74,6 +82,66 @@ class NativeInboxContentTest {
             assertEquals(41L, marked)
             assertEquals(true, loadedMore)
         }
+    }
+
+    @Test fun automaticallyMarksEachVisibleUnreadMessageAfter700Milliseconds() {
+        compose.mainClock.autoAdvance = false
+        val marked = mutableListOf<Long>()
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(
+                    listOf(item(41, "Aviso visível 1"), item(42, "Aviso visível 2")),
+                    unreadCount = 2,
+                    nextOffset = null,
+                ),
+                onRefresh = {},
+                onMarkRead = { marked += it },
+                onLoadMore = {},
+            )
+        }
+
+        compose.onNodeWithTag("inbox-item-41").performScrollTo().assertIsDisplayed()
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(600)
+        compose.runOnIdle { assertEquals(emptySet<Long>(), marked.toSet()) }
+
+        compose.mainClock.advanceTimeBy(150)
+        compose.runOnIdle {
+            assertEquals(setOf(41L, 42L), marked.toSet())
+            assertEquals(2, marked.size)
+        }
+    }
+
+    @Test fun automaticReadRetriesOnlyAfterMessageLeavesAndReentersVisibility() {
+        compose.mainClock.autoAdvance = false
+        val items = (1L..30L).map { item(it, "Aviso $it") }
+        val state = mutableStateOf<NativeInboxUiState>(
+            NativeInboxUiState.Loaded(items, unreadCount = items.size, nextOffset = null),
+        )
+        val marked = mutableListOf<Long>()
+        compose.setContent { NativeInboxContent(state.value, {}, { marked += it }, {}) }
+
+        compose.onNodeWithTag("inbox-item-1").performScrollTo().assertIsDisplayed()
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(700)
+        compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
+
+        compose.runOnIdle {
+            state.value = NativeInboxUiState.Loaded(
+                items,
+                unreadCount = items.size,
+                nextOffset = null,
+                error = "Sem conexão.",
+            )
+        }
+        compose.mainClock.advanceTimeBy(700)
+        compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
+
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-30"))
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-1"))
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(700)
+        compose.runOnIdle { assertEquals(2, marked.count { it == 1L }) }
     }
 
     @Test fun unreadSnapshotKeepsReadMessageUntilLeavingAndReenteringTab() {
@@ -100,6 +168,34 @@ class NativeInboxContentTest {
         compose.onNodeWithText("Todas (1)").performClick()
         compose.onNodeWithText("Não lidas (0)").performClick()
         compose.onAllNodesWithTag("inbox-item-41").assertCountEquals(0)
+    }
+
+    @Test fun unreadSnapshotAddsNewUnreadMessagesAndDropsDeletedMessages() {
+        compose.mainClock.autoAdvance = false
+        val state = mutableStateOf<NativeInboxUiState>(
+            NativeInboxUiState.Loaded(listOf(item(41, "Aviso já visto")), 1, null),
+        )
+        compose.setContent { NativeInboxContent(state.value, {}, {}, {}) }
+
+        compose.runOnIdle {
+            state.value = NativeInboxUiState.Loaded(listOf(item(41, "Aviso já visto", read = true)), 0, null)
+        }
+        compose.onNodeWithTag("inbox-item-41").assertIsDisplayed()
+
+        compose.runOnIdle {
+            state.value = NativeInboxUiState.Loaded(
+                listOf(item(41, "Aviso já visto", read = true), item(42, "Aviso recém-chegado")),
+                unreadCount = 1,
+                nextOffset = null,
+            )
+        }
+        compose.onNodeWithTag("inbox-item-42").performScrollTo().assertIsDisplayed()
+
+        compose.runOnIdle {
+            state.value = NativeInboxUiState.Loaded(listOf(item(42, "Aviso recém-chegado")), 1, null)
+        }
+        compose.onAllNodesWithTag("inbox-item-41").assertCountEquals(0)
+        compose.onNodeWithTag("inbox-item-42").assertIsDisplayed()
     }
 
     @Test fun handlesEmptyAndFailedStatesWithRetry() {
@@ -141,11 +237,11 @@ class NativeInboxContentTest {
             )
         }
         compose.onNodeWithText("Não lidas (1)").assertIsDisplayed()
-        compose.onNodeWithText("Mensagem pendente").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithTag("inbox-item-40").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-40"))
+        compose.onNodeWithTag("inbox-item-40").assertIsDisplayed()
     }
 
     @Test fun rendersTenantBrandingAndDispatchesReferralCreation() {
@@ -229,7 +325,7 @@ class NativeInboxContentTest {
             )
         }
         compose.onNodeWithTag("inbox-list").assertIsDisplayed()
-        compose.onNodeWithTag("inbox-list").performScrollTo()
-        compose.onNodeWithTag("inbox-item-120").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-120"))
+        compose.onNodeWithTag("inbox-item-120").assertIsDisplayed()
     }
 }

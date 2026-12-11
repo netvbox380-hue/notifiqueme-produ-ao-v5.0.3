@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,9 +41,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import work.notifique_me.nativeapp.auth.NativeInboxItem
 import work.notifique_me.nativeapp.auth.NATIVE_LEGACY_FEEDBACK_OPTIONS
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
@@ -62,6 +66,9 @@ internal fun NativeInboxContent(
     onClearAll: () -> Unit = {},
     onLogout: () -> Unit = {},
     onSetFeedback: (Long, String) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+    headerContent: (@Composable () -> Unit)? = null,
+    footerContent: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val loaded = state as? NativeInboxUiState.Loaded
@@ -84,34 +91,83 @@ internal fun NativeInboxContent(
     }
     val visibleItems = if (filter == "all") allItems
         else allItems.filter { it.deliveryId in stableUnreadIds }
+    var pendingReadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var attemptedAutoReadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    LaunchedEffect(allItems, loaded?.error, loaded != null) {
+        val existingIds = allItems.mapTo(hashSetOf()) { it.deliveryId }
+        val readIds = allItems.filter { it.isRead }.mapTo(hashSetOf()) { it.deliveryId }
+        pendingReadIds = if (loaded == null || loaded.error != null) {
+            emptySet()
+        } else {
+            (pendingReadIds intersect existingIds) - readIds
+        }
+        if (loaded == null) attemptedAutoReadIds = emptySet()
+    }
+    val latestOnMarkRead by rememberUpdatedState(onMarkRead)
+    val dispatchMarkRead: (Long) -> Unit = { id ->
+        if (id > 0 && id !in pendingReadIds && visibleItems.any { it.deliveryId == id && !it.isRead }) {
+            pendingReadIds = pendingReadIds + id
+            attemptedAutoReadIds = attemptedAutoReadIds + id
+            onMarkRead(id)
+        }
+    }
+    val unreadVisibleIds by rememberUpdatedState(
+        visibleItems.filterNot { it.isRead }.mapTo(hashSetOf()) { it.deliveryId },
+    )
 
     // Match the PWA's visibility rule: >=60% visible for 700 ms.
-    LaunchedEffect(loaded?.items, visibleItems, listState) {
+    LaunchedEffect(loaded != null, listState) {
         if (loaded == null) return@LaunchedEffect
-        snapshotFlow {
-            val info = listState.layoutInfo
-            info.visibleItemsInfo.mapNotNull { row ->
-                val id = row.key as? Long ?: return@mapNotNull null
-                if (row.size <= 0) return@mapNotNull null
-                val visible = (minOf(row.offset + row.size, info.viewportEndOffset) -
-                    maxOf(row.offset, info.viewportStartOffset)).coerceAtLeast(0)
-                if (visible.toFloat() / row.size >= 0.6f) id else null
-            }
-        }.distinctUntilChanged().collectLatest { ids ->
-            val candidate = ids.firstOrNull { id ->
-                visibleItems.any { it.deliveryId == id && !it.isRead }
-            }
-            if (candidate != null) {
-                delay(700)
-                val info = listState.layoutInfo
-                val stillVisible = info.visibleItemsInfo.any { row ->
-                    row.key == candidate && row.size > 0 &&
-                        (minOf(row.offset + row.size, info.viewportEndOffset) -
-                            maxOf(row.offset, info.viewportStartOffset)).coerceAtLeast(0).toFloat() / row.size >= 0.6f
+        coroutineScope {
+            val visibilityTimers = mutableMapOf<Long, Job>()
+            try {
+                snapshotFlow {
+                    val unreadIds = unreadVisibleIds
+                    val pendingIds = pendingReadIds
+                    val attemptedIds = attemptedAutoReadIds
+                    val info = listState.layoutInfo
+                    val thresholdVisibleIds = info.visibleItemsInfo.mapNotNull { row ->
+                        val id = row.key as? Long ?: return@mapNotNull null
+                        if (row.size <= 0) return@mapNotNull null
+                        val visible = (minOf(row.offset + row.size, info.viewportEndOffset) -
+                            maxOf(row.offset, info.viewportStartOffset)).coerceAtLeast(0)
+                        if (visible.toFloat() / row.size >= 0.6f) id else null
+                    }
+                    val eligibleIds = thresholdVisibleIds.filter { id ->
+                        id in unreadIds && id !in pendingIds && id !in attemptedIds
+                    }
+                    thresholdVisibleIds to eligibleIds
+                }.distinctUntilChanged().collect { eligibleIds ->
+                    val thresholdVisibleIds = eligibleIds.first
+                    val visibleSet = thresholdVisibleIds.toSet()
+                    val eligibleSet = eligibleIds.second.toSet()
+                    val retainedAttempts = attemptedAutoReadIds.intersect(visibleSet).intersect(unreadVisibleIds)
+                    if (retainedAttempts != attemptedAutoReadIds) attemptedAutoReadIds = retainedAttempts
+                    (visibilityTimers.keys - eligibleSet).forEach { id ->
+                        visibilityTimers.remove(id)?.cancel()
+                    }
+                    eligibleIds.second.forEach { id ->
+                        if (id !in visibilityTimers) {
+                            visibilityTimers[id] = launch {
+                                delay(700)
+                                val info = listState.layoutInfo
+                                val row = info.visibleItemsInfo.firstOrNull { it.key == id }
+                                val stillVisible = row != null && row.size > 0 &&
+                                    (minOf(row.offset + row.size, info.viewportEndOffset) -
+                                        maxOf(row.offset, info.viewportStartOffset)).coerceAtLeast(0).toFloat() / row.size >= 0.6f
+                                if (stillVisible && id in unreadVisibleIds && id !in pendingReadIds && id !in attemptedAutoReadIds) {
+                                    attemptedAutoReadIds = attemptedAutoReadIds + id
+                                    pendingReadIds = pendingReadIds + id
+                                    latestOnMarkRead(id)
+                                }
+                                visibilityTimers.remove(id)
+                            }
+                        }
+                    }
                 }
-                if (stillVisible && visibleItems.any { it.deliveryId == candidate && !it.isRead }) {
-                    onMarkRead(candidate)
-                }
+            } finally {
+                visibilityTimers.values.forEach { it.cancel() }
+                visibilityTimers.clear()
             }
         }
     }
@@ -143,9 +199,12 @@ internal fun NativeInboxContent(
     // controls after the list remain reachable and message rows stay lazy.
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).testTag("inbox-list"),
+        modifier = modifier.testTag("inbox-list"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        headerContent?.let { content ->
+            item(key = "inbox-account-header") { content() }
+        }
         item(key = "inbox-toolbar") {
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,7 +347,7 @@ internal fun NativeInboxContent(
                     item(key = "inbox-empty") { Text("Nenhuma mensagem para mostrar agora.", modifier = Modifier.testTag("inbox-empty")) }
                 } else {
                     items(visibleItems, key = { it.deliveryId }) { inboxItem ->
-                        InboxItemCard(inboxItem, onMarkRead, onSetFeedback)
+                        InboxItemCard(inboxItem, dispatchMarkRead, onSetFeedback)
                     }
                 }
                 if (state.isRefreshing) item(key = "inbox-refreshing") { Text("Atualizando…") }
@@ -307,6 +366,9 @@ internal fun NativeInboxContent(
                     }
                 }
             }
+        }
+        footerContent?.let { content ->
+            item(key = "inbox-account-footer") { content() }
         }
     }
 

@@ -196,52 +196,78 @@ internal fun AuthContent(
     )) {
         Scaffold { insets ->
             Box(modifier = Modifier.fillMaxSize().padding(insets).imePadding()) {
-                Column(
-                    modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxWidth()
-                        .verticalScroll(rememberScrollState()).padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                Text("Notifique-me", style = MaterialTheme.typography.headlineLarge)
-                when (val screen = state) {
-                    AuthScreenState.Loading -> { CircularProgressIndicator(); Text("Verificando sessão…") }
-                    AuthScreenState.Unconfigured -> Text("Este APK de desenvolvimento não possui servidor configurado.")
-                    is AuthScreenState.Login -> LoginForm(screen.error, onLogin)
-                    is AuthScreenState.Challenge -> ChallengeForm(screen, onAuthorize, onCancel)
-                    is AuthScreenState.SignedIn -> {
-                        Text("Olá, ${screen.name}", style = MaterialTheme.typography.titleLarge)
-                        Text(when (screen.role) {
-                            "owner" -> "Área do proprietário"
-                            "reseller" -> "Área do revendedor"
-                            "admin" -> "Área administrativa"
-                            else -> "Área do usuário"
-                        })
-                        if (screen.role == "user") {
-                            NativeInboxContent(
-                                inboxState, onInboxRefresh, onInboxMarkRead, onInboxLoadMore,
-                                onInboxCreateReferral, onInboxReferralConsumed,
-                                onInboxMarkAllRead, onInboxClearAll, onLogout, onInboxSetFeedback,
-                            )
-                        } else if (screen.role == "admin") {
-                            var adminSection by remember(screen.role) { mutableStateOf("dashboard") }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (adminSection == "dashboard") Button(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
-                                else OutlinedButton(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
-                                if (adminSection == "messages") Button(onClick = { adminSection = "messages" }) { Text("Mensagens") }
-                                else OutlinedButton(onClick = { adminSection = "messages" }) { Text("Mensagens") }
+                val userScreen = state as? AuthScreenState.SignedIn
+                if (userScreen != null && userScreen.role == "user") {
+                    NativeInboxContent(
+                        state = inboxState,
+                        onRefresh = onInboxRefresh,
+                        onMarkRead = onInboxMarkRead,
+                        onLoadMore = onInboxLoadMore,
+                        onCreateReferral = onInboxCreateReferral,
+                        onReferralConsumed = onInboxReferralConsumed,
+                        onMarkAllRead = onInboxMarkAllRead,
+                        onClearAll = onInboxClearAll,
+                        onLogout = onLogout,
+                        onSetFeedback = onInboxSetFeedback,
+                        modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxSize().padding(24.dp),
+                        headerContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Notifique-me", style = MaterialTheme.typography.headlineLarge)
+                                Text("Olá, ${userScreen.name}", style = MaterialTheme.typography.titleLarge)
+                                Text("Área do usuário")
                             }
-                            if (adminSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
-                            else NativeMessagesContent(messagesState, onMessagesRefresh, onMessageDetails, onCloseMessageDetails)
-                        } else {
-                            NativeDashboardContent(dashboardState, onDashboardRefresh)
+                        },
+                        footerContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                notificationSettings(!userScreen.installationRevoked, userScreen.installationRegistered)
+                                userScreen.installationStatus?.let { Text(it) }
+                                OutlinedButton(onClick = onLogout) { Text("Sair") }
+                            }
+                        },
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxWidth()
+                            .verticalScroll(rememberScrollState()).padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Text("Notifique-me", style = MaterialTheme.typography.headlineLarge)
+                        when (val screen = state) {
+                            AuthScreenState.Loading -> { CircularProgressIndicator(); Text("Verificando sessão…") }
+                            AuthScreenState.Unconfigured -> Text("Este APK de desenvolvimento não possui servidor configurado.")
+                            is AuthScreenState.Login -> LoginForm(screen.error, onLogin)
+                            is AuthScreenState.Challenge -> ChallengeForm(screen, onAuthorize, onCancel)
+                            is AuthScreenState.SignedIn -> {
+                                Text("Olá, ${screen.name}", style = MaterialTheme.typography.titleLarge)
+                                Text(when (screen.role) {
+                                    "owner" -> "Área do proprietário"
+                                    "reseller" -> "Área do revendedor"
+                                    "admin" -> "Área administrativa"
+                                    else -> "Área do usuário"
+                                })
+                                if (screen.role == "admin") {
+                                    var adminSection by remember(screen.role) { mutableStateOf("dashboard") }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (adminSection == "dashboard") Button(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
+                                        else OutlinedButton(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
+                                        if (adminSection == "messages") Button(onClick = { adminSection = "messages" }) { Text("Mensagens") }
+                                        else OutlinedButton(onClick = { adminSection = "messages" }) { Text("Mensagens") }
+                                    }
+                                    if (adminSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
+                                    else NativeMessagesContent(messagesState, onMessagesRefresh, onMessageDetails, onCloseMessageDetails)
+                                } else {
+                                    NativeDashboardContent(dashboardState, onDashboardRefresh)
+                                }
+                                notificationSettings(!screen.installationRevoked, screen.installationRegistered)
+                                screen.installationStatus?.let { Text(it) }
+                                OutlinedButton(onClick = onLogout) { Text("Sair") }
+                            }
+                            is AuthScreenState.Blocked -> {
+                                Text(screen.message, color = MaterialTheme.colorScheme.error)
+                                Button(onClick = onRetry) { Text("Tentar novamente") }
+                                if (!screen.logoutPending) OutlinedButton(onClick = onLogout) { Text("Sair") }
+                            }
                         }
-                        notificationSettings(!screen.installationRevoked, screen.installationRegistered)
-                        screen.installationStatus?.let { Text(it) }
-                        OutlinedButton(onClick = onLogout) { Text("Sair") }
-                    }
-                    is AuthScreenState.Blocked -> {
-                        Text(screen.message, color = MaterialTheme.colorScheme.error)
-                        Button(onClick = onRetry) { Text("Tentar novamente") }
-                        if (!screen.logoutPending) OutlinedButton(onClick = onLogout) { Text("Sair") }
                     }
                 }
             }

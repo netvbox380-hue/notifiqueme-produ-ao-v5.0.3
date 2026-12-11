@@ -33,12 +33,37 @@ class NativeInboxPageTest {
             ]
           }]
         }""")
-        val page = NativeInboxPage.parseTrpc(inbox, JSONObject("""{"count":3}"""), limit = 50, offset = 0)
+        val page = NativeInboxPage.parseTrpc(inbox, JSONObject("""{"count":3}"""), limit = 20, offset = 0)
         assertEquals(1, page.items.size)
         assertEquals(3, page.unreadCount)
         assertNull(page.nextOffset)
         assertEquals("streaming", page.items.single().feedbackSegment)
         assertEquals(listOf("liked", "problem"), page.items.single().feedbackOptions.map { it.key })
+    }
+
+    @Test fun advancesOffsetByTwentyForAFullInboxPage() {
+        val rows = org.json.JSONArray()
+        (1L..20L).forEach { id ->
+            rows.put(JSONObject()
+                .put("deliveryId", id)
+                .put("notificationId", id + 100)
+                .put("title", "Aviso $id")
+                .put("content", "Conteúdo")
+                .put("priority", "normal")
+                .put("createdAt", "2026-12-10T12:00:00.000Z")
+                .put("isRead", false)
+                .put("readAt", JSONObject.NULL))
+        }
+
+        val page = NativeInboxPage.parseTrpc(
+            JSONObject().put("data", rows),
+            JSONObject().put("count", 20),
+            limit = 20,
+            offset = 20,
+        )
+
+        assertEquals(20, page.items.size)
+        assertEquals(40, page.nextOffset)
     }
 
     @Test fun acceptsMaximumSupportedNotificationContentLargerThanAuthResponseBudget() {
