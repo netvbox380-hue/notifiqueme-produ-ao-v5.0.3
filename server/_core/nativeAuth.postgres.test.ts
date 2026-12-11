@@ -186,6 +186,31 @@ pgDescribe("Native authentication HTTP on PostgreSQL", () => {
     }
   }, 30000);
 
+  it("registers owner and reseller installations with trusted-device binding across refresh rotation", async () => {
+    for (const index of [3, 4]) {
+      const challenge = await login(index);
+      expect(challenge.status).toBe(200);
+      expect(challenge.body.requiresDeviceAuthorization).toBe(true);
+      const issued = await call("authorize-device", {
+        challengeToken: challenge.body.challengeToken,
+        authorizationKey: challenge.body.authorizationKey,
+      });
+      expect(issued.status).toBe(200);
+      expect((await call("installation/register", {}, issued.body.accessToken)).status).toBe(401);
+      const first = await call("installation/register", {}, issued.body.accessToken, issued.body.deviceToken);
+      expect(first.status).toBe(200);
+      expect(first.body.transportEnabled).toBe(false);
+
+      const rotated = await call("refresh", { refreshToken: issued.body.refreshToken }, undefined, issued.body.deviceToken);
+      expect(rotated.status).toBe(200);
+      const second = await call("installation/register", {}, rotated.body.accessToken, issued.body.deviceToken);
+      expect(second.status).toBe(200);
+      expect(second.body.installationId).toBe(first.body.installationId);
+      expect((await call("logout", { refreshToken: rotated.body.refreshToken })).status).toBe(200);
+      expect((await call("installation/register", {}, rotated.body.accessToken, issued.body.deviceToken)).status).toBe(401);
+    }
+  }, 30000);
+
   it("does not promote an unbound session into administrative access", async () => {
     const issued = await login(5);
     expect(issued.status).toBe(200);
