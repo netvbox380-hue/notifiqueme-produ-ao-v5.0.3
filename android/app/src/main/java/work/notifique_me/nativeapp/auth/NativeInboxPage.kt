@@ -35,6 +35,12 @@ internal data class NativeInboxItem(
     val feedbackOptions: List<NativeInboxFeedbackOption> = emptyList(),
 )
 
+internal data class NativeInboxAttachment(
+    val id: Long,
+    val filename: String,
+    val mediaUrl: String?,
+)
+
 internal data class NativeInboxPage(
     val items: List<NativeInboxItem>,
     val unreadCount: Int,

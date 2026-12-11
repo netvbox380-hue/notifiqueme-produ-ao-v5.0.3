@@ -51,6 +51,7 @@ import work.notifique_me.nativeapp.auth.NativeInboxItem
 import work.notifique_me.nativeapp.auth.NATIVE_LEGACY_FEEDBACK_OPTIONS
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import work.notifique_me.nativeapp.auth.NativePersonalAnnouncement
+import work.notifique_me.nativeapp.api.NativeMediaClient
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -66,6 +67,11 @@ internal fun NativeInboxContent(
     onClearAll: () -> Unit = {},
     onLogout: () -> Unit = {},
     onSetFeedback: (Long, String) -> Unit = { _, _ -> },
+    onLoadImagePreview: (Long) -> Unit = {},
+    onLoadAttachments: (Long) -> Unit = {},
+    onCloseAttachments: () -> Unit = {},
+    onLoadAttachmentPreview: (Long, String, String) -> Unit = { _, _, _ -> },
+    onCloseImagePreview: () -> Unit = {},
     modifier: Modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
     headerContent: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
@@ -347,7 +353,14 @@ internal fun NativeInboxContent(
                     item(key = "inbox-empty") { Text("Nenhuma mensagem para mostrar agora.", modifier = Modifier.testTag("inbox-empty")) }
                 } else {
                     items(visibleItems, key = { it.deliveryId }) { inboxItem ->
-                        InboxItemCard(inboxItem, dispatchMarkRead, onSetFeedback)
+                        InboxItemCard(
+                            inboxItem,
+                            dispatchMarkRead,
+                            onSetFeedback,
+                            onLoadImagePreview,
+                            onLoadAttachments,
+                            state.previewDeliveryId == inboxItem.deliveryId && state.isLoadingImage,
+                        )
                     }
                 }
                 if (state.isRefreshing) item(key = "inbox-refreshing") { Text("Atualizando…") }
@@ -385,6 +398,94 @@ internal fun NativeInboxContent(
             },
         )
     }
+
+    loaded?.takeIf { it.previewDeliveryId != null }?.let { previewState ->
+        val previewId = previewState.previewDeliveryId!!
+        val previewItem = previewState.items.firstOrNull { it.deliveryId == previewId }
+        AlertDialog(
+            onDismissRequest = onCloseImagePreview,
+            title = { Text(previewState.previewTitle ?: previewItem?.title ?: "Imagem") },
+            text = {
+                when {
+                    previewState.isLoadingImage -> CircularProgressIndicator(modifier = Modifier.testTag("inbox-image-loading"))
+                    previewState.previewImageBytes != null -> AsyncImage(
+                        model = previewState.previewImageBytes,
+                        contentDescription = previewItem?.title ?: "Imagem do aviso",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("inbox-image-preview"),
+                    )
+                    previewState.imagePreviewError != null -> Text(previewState.imagePreviewError, color = MaterialTheme.colorScheme.error)
+                    else -> Text("Imagem indisponível.")
+                }
+            },
+            confirmButton = { TextButton(onClick = onCloseImagePreview) { Text("Fechar") } },
+        )
+    }
+
+    loaded?.takeIf { it.attachmentsDeliveryId != null }?.let { attachmentsState ->
+        val deliveryId = attachmentsState.attachmentsDeliveryId!!
+        AlertDialog(
+            onDismissRequest = onCloseAttachments,
+            title = { Text(attachmentsState.attachmentsTitle ?: "Anexos") },
+            text = {
+                when {
+                    attachmentsState.isLoadingAttachments -> CircularProgressIndicator(
+                        modifier = Modifier.testTag("inbox-attachments-loading"),
+                    )
+                    attachmentsState.attachmentsError != null -> Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(attachmentsState.attachmentsError, color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = { onLoadAttachments(deliveryId) }) {
+                            Text("Tentar novamente")
+                        }
+                    }
+                    attachmentsState.attachments.isEmpty() -> Text("Nenhum anexo encontrado.")
+                    else -> LazyColumn(
+                        modifier = Modifier.heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(attachmentsState.attachments, key = { it.id }) { attachment ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(attachment.filename, style = MaterialTheme.typography.bodyMedium)
+                                    when {
+                                        NativeMediaClient.isLikelyVideoUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) -> Text(
+                                            "A reprodução de vídeo ainda não está disponível no Android.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.testTag("inbox-attachment-video-${attachment.id}"),
+                                        )
+                                        NativeMediaClient.fileKeyFromImageUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) != null -> OutlinedButton(
+                                            onClick = {
+                                                attachment.mediaUrl?.let {
+                                                    onLoadAttachmentPreview(deliveryId, it, attachment.filename)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("inbox-attachment-preview-${attachment.id}"),
+                                        ) { Text("Ver imagem") }
+                                        NativeMediaClient.isExternalHttpsImageUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) -> AsyncImage(
+                                            model = attachment.mediaUrl,
+                                            contentDescription = attachment.filename,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                                        )
+                                        else -> Text(
+                                            "A pré-visualização deste formato ainda não está disponível no Android.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = onCloseAttachments) { Text("Fechar") } },
+        )
+    }
 }
 
 @Composable
@@ -411,6 +512,9 @@ private fun InboxItemCard(
     item: NativeInboxItem,
     onMarkRead: (Long) -> Unit,
     onSetFeedback: (Long, String) -> Unit,
+    onLoadImagePreview: (Long) -> Unit,
+    onLoadAttachments: (Long) -> Unit,
+    imageIsLoading: Boolean,
 ) {
     val formattedDate = remember(item.createdAt.time) { formatInboxDate(item.createdAt.time) }
     Card(
@@ -424,6 +528,34 @@ private fun InboxItemCard(
                 Text(if (item.isRead) "Lida" else "Não lida", style = MaterialTheme.typography.labelMedium)
             }
             Text(item.content, style = MaterialTheme.typography.bodyMedium)
+            val uploadKey = NativeMediaClient.fileKeyFromImageUrl(item.imageUrl, BuildConfig.API_ORIGIN)
+            when {
+                NativeMediaClient.isLikelyVideoUrl(item.imageUrl, BuildConfig.API_ORIGIN) -> Text(
+                    "A reprodução de vídeo ainda não está disponível no Android.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("inbox-video-pending-${item.deliveryId}"),
+                )
+                uploadKey != null -> OutlinedButton(
+                    onClick = { onLoadImagePreview(item.deliveryId) },
+                    enabled = !imageIsLoading,
+                    modifier = Modifier.testTag("inbox-image-load-${item.deliveryId}"),
+                ) {
+                    if (imageIsLoading) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("Ver imagem")
+                }
+                NativeMediaClient.isExternalHttpsImageUrl(item.imageUrl, BuildConfig.API_ORIGIN) -> AsyncImage(
+                    model = item.imageUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                )
+            }
+            if (item.imageUrl != null) {
+                OutlinedButton(
+                    onClick = { onLoadAttachments(item.deliveryId) },
+                    modifier = Modifier.testTag("inbox-attachments-open-${item.deliveryId}"),
+                ) { Text("Ver anexos") }
+            }
             val options = item.feedbackOptions.ifEmpty { NATIVE_LEGACY_FEEDBACK_OPTIONS }
             if (options.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {

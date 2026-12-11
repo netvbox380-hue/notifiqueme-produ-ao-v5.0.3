@@ -19,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import work.notifique_me.nativeapp.auth.AuthScreenState
+import work.notifique_me.nativeapp.auth.NativeInboxAttachment
 import work.notifique_me.nativeapp.auth.NativeInboxItem
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import work.notifique_me.nativeapp.auth.NativePersonalAnnouncement
@@ -33,12 +34,13 @@ class NativeInboxContentTest {
         title: String,
         read: Boolean = false,
         content: String = "Conteúdo privado de teste",
+        imageUrl: String? = null,
     ) = NativeInboxItem(
         deliveryId = id,
         notificationId = id + 100,
         title = title,
         content = content,
-        imageUrl = null,
+        imageUrl = imageUrl,
         priority = "normal",
         createdAt = Date(1_797_000_000_000),
         isRead = read,
@@ -351,6 +353,107 @@ class NativeInboxContentTest {
             assertEquals(41L, deliveryId)
             assertEquals("liked", feedbackKey)
         }
+    }
+
+    @Test fun imagePreviewActionIsAvailableForAuthenticatedUploadsAndDoesNotMarkRead() {
+        compose.mainClock.autoAdvance = true
+        var previewId = 0L
+        var markReadCalls = 0
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(
+                    listOf(item(51, "Aviso com imagem", imageUrl = "uploads/7/12/foto.png")),
+                    unreadCount = 1,
+                    nextOffset = null,
+                ),
+                onRefresh = {},
+                onMarkRead = { markReadCalls++ },
+                onLoadMore = {},
+                onLoadImagePreview = { previewId = it },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            )
+        }
+        compose.onNodeWithText("Todas (1)").performClick()
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-image-load-51"))
+        compose.onNodeWithTag("inbox-image-load-51").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(51L, previewId)
+            assertEquals(0, markReadCalls)
+        }
+    }
+
+    @Test fun attachmentsActionUsesDeliveryIdAndDoesNotMarkRead() {
+        compose.mainClock.autoAdvance = true
+        var attachmentDeliveryId = 0L
+        var markReadCalls = 0
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(
+                    listOf(item(53, "Aviso com anexos", imageUrl = "uploads/7/12/foto.png")),
+                    unreadCount = 1,
+                    nextOffset = null,
+                ),
+                onRefresh = {},
+                onMarkRead = { markReadCalls++ },
+                onLoadMore = {},
+                onLoadAttachments = { attachmentDeliveryId = it },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            )
+        }
+        compose.onNodeWithText("Todas (1)").performClick()
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-attachments-open-53"))
+        compose.onNodeWithTag("inbox-attachments-open-53").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(53L, attachmentDeliveryId)
+            assertEquals(0, markReadCalls)
+        }
+    }
+
+    @Test fun listedAttachmentOffersAuthenticatedImagePreview() {
+        var previewDeliveryId = 0L
+        var previewUrl = ""
+        var previewTitle = ""
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(
+                    items = listOf(item(54, "Aviso", read = true, imageUrl = "uploads/7/12/foto.png")),
+                    unreadCount = 0,
+                    nextOffset = null,
+                    attachmentsDeliveryId = 54,
+                    attachmentsTitle = "Aviso",
+                    attachments = listOf(NativeInboxAttachment(700L, "foto.png", "uploads/7/12/foto.png")),
+                    attachmentsLoaded = true,
+                ),
+                onRefresh = {}, onMarkRead = {}, onLoadMore = {},
+                onLoadAttachmentPreview = { id, url, title ->
+                    previewDeliveryId = id
+                    previewUrl = url
+                    previewTitle = title
+                },
+            )
+        }
+        compose.onNodeWithTag("inbox-attachment-preview-700").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(54L, previewDeliveryId)
+            assertEquals("uploads/7/12/foto.png", previewUrl)
+            assertEquals("foto.png", previewTitle)
+        }
+    }
+
+    @Test fun videoAttachmentIsNotPresentedAsAnImage() {
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(
+                    listOf(item(52, "Aviso com vídeo", read = true, imageUrl = "uploads/7/12/video.mp4")),
+                    unreadCount = 0,
+                    nextOffset = null,
+                ),
+                onRefresh = {}, onMarkRead = {}, onLoadMore = {},
+            )
+        }
+        compose.onNodeWithText("Todas (1)").performClick()
+        compose.onNodeWithTag("inbox-video-pending-52").assertIsDisplayed()
+        compose.onAllNodesWithTag("inbox-image-load-52").assertCountEquals(0)
     }
 
     @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {

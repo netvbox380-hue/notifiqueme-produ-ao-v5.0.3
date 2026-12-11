@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
 import work.notifique_me.nativeapp.api.ManagedTrpcSessions
+import work.notifique_me.nativeapp.api.NativeMediaClient
 import work.notifique_me.nativeapp.api.TrpcClient
 import work.notifique_me.nativeapp.api.TrpcException
 import org.json.JSONObject
@@ -51,6 +52,17 @@ internal sealed interface NativeInboxUiState {
         val isMarkingAllRead: Boolean = false,
         val isClearingAll: Boolean = false,
         val messageActionError: String? = null,
+        val previewDeliveryId: Long? = null,
+        val previewImageBytes: ByteArray? = null,
+        val isLoadingImage: Boolean = false,
+        val imagePreviewError: String? = null,
+        val previewTitle: String? = null,
+        val attachmentsDeliveryId: Long? = null,
+        val attachmentsTitle: String? = null,
+        val attachments: List<NativeInboxAttachment> = emptyList(),
+        val attachmentsLoaded: Boolean = false,
+        val isLoadingAttachments: Boolean = false,
+        val attachmentsError: String? = null,
     ) : NativeInboxUiState
 }
 
@@ -59,6 +71,9 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private val api = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let(::NativeAuthApi)
     private val store = KeystoreSessionStore(application)
     private val manager = api?.let { NativeSessionManager(it, store) }
+    private val mediaClient = manager?.let {
+        NativeMediaClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(it))
+    }
     private val mutableState = MutableStateFlow<NativeInboxUiState>(NativeInboxUiState.Hidden)
     val state = mutableState.asStateFlow()
     private var busy = false
@@ -66,6 +81,10 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private var generation = 0
     private var requestJob: Job? = null
     private var referralJob: Job? = null
+    private var mediaJob: Job? = null
+    private var mediaGeneration = 0
+    private var attachmentsJob: Job? = null
+    private var attachmentsGeneration = 0
 
     fun clear() {
         generation++
@@ -73,6 +92,12 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         requestJob = null
         referralJob?.cancel()
         referralJob = null
+        mediaGeneration++
+        mediaJob?.cancel()
+        mediaJob = null
+        attachmentsGeneration++
+        attachmentsJob?.cancel()
+        attachmentsJob = null
         busy = false
         markReadQueue.clear()
         mutableState.value = NativeInboxUiState.Hidden
@@ -409,6 +434,195 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         if (current.referralInvite != null) mutableState.value = current.copy(referralInvite = null)
     }
 
+    fun loadImagePreview(deliveryId: Long) {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        val item = current.items.firstOrNull { it.deliveryId == deliveryId } ?: return
+        val imageUrl = item.imageUrl ?: return
+        startImagePreview(deliveryId, imageUrl, item.title)
+    }
+
+    fun loadAttachmentPreview(deliveryId: Long, mediaUrl: String, title: String) {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        if (current.attachmentsDeliveryId != deliveryId ||
+            current.attachments.none { it.mediaUrl == mediaUrl }) return
+        startImagePreview(deliveryId, mediaUrl, title)
+        closeAttachments()
+    }
+
+    private fun startImagePreview(deliveryId: Long, rawMediaUrl: String, title: String) {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        val client = mediaClient ?: run {
+            mutableState.value = current.copy(
+                previewDeliveryId = deliveryId,
+                previewTitle = title,
+                isLoadingImage = false,
+                imagePreviewError = "Servidor não configurado nesta versão.",
+            )
+            return
+        }
+        val fileKey = NativeMediaClient.fileKeyFromImageUrl(rawMediaUrl, BuildConfig.API_ORIGIN)
+        if (fileKey == null) {
+            mutableState.value = current.copy(
+                previewDeliveryId = deliveryId,
+                previewTitle = title,
+                isLoadingImage = false,
+                imagePreviewError = "Esta imagem não usa o armazenamento autenticado do Notifique-me.",
+            )
+            return
+        }
+
+        mediaGeneration++
+        val requestGeneration = mediaGeneration
+        mediaJob?.cancel()
+        mutableState.value = current.copy(
+            previewDeliveryId = deliveryId,
+            previewTitle = title,
+            previewImageBytes = null,
+            isLoadingImage = true,
+            imagePreviewError = null,
+        )
+        mediaJob = viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    NativeInboxSyncCoordinator.runForeground { client.downloadImage(fileKey) }
+                }
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                if (latest.previewDeliveryId == deliveryId && requestGeneration == mediaGeneration) {
+                    mutableState.value = latest.copy(
+                        previewImageBytes = bytes,
+                        isLoadingImage = false,
+                        imagePreviewError = null,
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if ((error is NativeAuthException && error.httpStatus == 401) ||
+                    (error is TrpcException && error.isUnauthorized)) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                    if (latest.previewDeliveryId == deliveryId && requestGeneration == mediaGeneration) {
+                        mutableState.value = latest.copy(
+                            isLoadingImage = false,
+                            imagePreviewError = friendlyMediaMessage(error),
+                        )
+                    }
+                }
+            } finally {
+                if (requestGeneration == mediaGeneration) mediaJob = null
+            }
+        }
+    }
+
+    fun closeImagePreview() {
+        mediaGeneration++
+        mediaJob?.cancel()
+        mediaJob = null
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        mutableState.value = current.copy(
+            previewDeliveryId = null,
+            previewTitle = null,
+            previewImageBytes = null,
+            isLoadingImage = false,
+            imagePreviewError = null,
+        )
+    }
+
+    fun loadAttachments(deliveryId: Long) {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        val item = current.items.firstOrNull { it.deliveryId == deliveryId } ?: return
+        if (current.attachmentsDeliveryId == deliveryId &&
+            (current.isLoadingAttachments || current.attachmentsLoaded)) return
+
+        attachmentsGeneration++
+        val requestGeneration = attachmentsGeneration
+        attachmentsJob?.cancel()
+        mutableState.value = current.copy(
+            attachmentsDeliveryId = deliveryId,
+            attachmentsTitle = item.title,
+            attachments = emptyList(),
+            attachmentsLoaded = false,
+            isLoadingAttachments = true,
+            attachmentsError = null,
+        )
+        attachmentsJob = viewModelScope.launch {
+            try {
+                val attachments = withContext(Dispatchers.IO) {
+                    NativeInboxSyncCoordinator.runForeground {
+                        val client = TrpcClient(
+                            BuildConfig.API_ORIGIN,
+                            ManagedTrpcSessions(manager ?: throw NativeAuthException(401, "Sessão ausente")),
+                        )
+                        val response = client.query(
+                            "files.listByNotificationId",
+                            JSONObject().put("notificationId", item.notificationId),
+                        ) as? JSONObject ?: throw IllegalStateException("Resposta inválida para os anexos.")
+                        if (!response.optBoolean("success")) {
+                            throw IllegalStateException("Não foi possível consultar os anexos.")
+                        }
+                        val rows = response.optJSONArray("data")
+                            ?: throw IllegalStateException("Resposta inválida para os anexos.")
+                        (0 until rows.length()).map { index ->
+                            val row = rows.getJSONObject(index)
+                            val id = row.getLong("id")
+                            require(id > 0)
+                            val filename = row.optString("filename").takeUnless {
+                                it.isBlank() || it == "null"
+                            } ?: "Anexo $id"
+                            val fileKey = row.optString("fileKey").takeUnless {
+                                it.isBlank() || it == "null"
+                            }
+                            val url = row.optString("url").takeUnless {
+                                it.isBlank() || it == "null"
+                            }
+                            NativeInboxAttachment(id, filename, fileKey ?: url)
+                        }
+                    }
+                }
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                if (latest.attachmentsDeliveryId == deliveryId && requestGeneration == attachmentsGeneration) {
+                    mutableState.value = latest.copy(
+                        attachments = attachments,
+                        attachmentsLoaded = true,
+                        isLoadingAttachments = false,
+                        attachmentsError = null,
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if ((error is NativeAuthException && error.httpStatus == 401) ||
+                    (error is TrpcException && error.isUnauthorized)) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                    if (latest.attachmentsDeliveryId == deliveryId && requestGeneration == attachmentsGeneration) {
+                        mutableState.value = latest.copy(
+                            isLoadingAttachments = false,
+                            attachmentsError = friendlyMessage(error),
+                        )
+                    }
+                }
+            } finally {
+                if (requestGeneration == attachmentsGeneration) attachmentsJob = null
+            }
+        }
+    }
+
+    fun closeAttachments() {
+        attachmentsGeneration++
+        attachmentsJob?.cancel()
+        attachmentsJob = null
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        mutableState.value = current.copy(
+            attachmentsDeliveryId = null,
+            attachmentsTitle = null,
+            attachments = emptyList(),
+            attachmentsLoaded = false,
+            isLoadingAttachments = false,
+            attachmentsError = null,
+        )
+    }
+
     private fun resolveTenantLogo(raw: String?): String? {
         val value = raw?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
         return runCatching {
@@ -460,6 +674,20 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         }
         is IOException -> "Sem conexão. Verifique a internet e tente novamente."
         else -> "Não foi possível atualizar seus avisos com segurança."
+    }
+
+    private fun friendlyMediaMessage(error: Exception): String = when (error) {
+        is NativeAuthException -> when (error.httpStatus) {
+            403 -> "Sem acesso a esta imagem."
+            404 -> "Imagem não encontrada."
+            413 -> "A imagem é grande demais para a visualização."
+            415 -> "Este arquivo não é uma imagem compatível."
+            429 -> "Muitas tentativas. Aguarde e tente novamente."
+            in 500..599 -> "Serviço temporariamente indisponível. Tente novamente."
+            else -> "Não foi possível carregar a imagem."
+        }
+        is IOException -> "Sem conexão. Verifique a internet e tente novamente."
+        else -> "Não foi possível carregar a imagem com segurança."
     }
 
     private companion object {

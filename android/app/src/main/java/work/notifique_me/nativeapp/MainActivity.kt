@@ -162,6 +162,11 @@ private fun NotifiqueMeApp(
         onInboxMarkAllRead = inboxModel::markAllRead,
         onInboxClearAll = inboxModel::clearAll,
         onInboxSetFeedback = inboxModel::setFeedback,
+        onInboxLoadImagePreview = inboxModel::loadImagePreview,
+        onInboxLoadAttachments = inboxModel::loadAttachments,
+        onInboxCloseAttachments = inboxModel::closeAttachments,
+        onInboxLoadAttachmentPreview = inboxModel::loadAttachmentPreview,
+        onInboxCloseImagePreview = inboxModel::closeImagePreview,
     )
 }
 
@@ -190,6 +195,11 @@ internal fun AuthContent(
     onInboxMarkAllRead: () -> Unit = {},
     onInboxClearAll: () -> Unit = {},
     onInboxSetFeedback: (Long, String) -> Unit = { _, _ -> },
+    onInboxLoadImagePreview: (Long) -> Unit = {},
+    onInboxLoadAttachments: (Long) -> Unit = {},
+    onInboxCloseAttachments: () -> Unit = {},
+    onInboxLoadAttachmentPreview: (Long, String, String) -> Unit = { _, _, _ -> },
+    onInboxCloseImagePreview: () -> Unit = {},
 ) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
@@ -209,6 +219,11 @@ internal fun AuthContent(
                         onClearAll = onInboxClearAll,
                         onLogout = onLogout,
                         onSetFeedback = onInboxSetFeedback,
+                        onLoadImagePreview = onInboxLoadImagePreview,
+                        onLoadAttachments = onInboxLoadAttachments,
+                        onCloseAttachments = onInboxCloseAttachments,
+                        onLoadAttachmentPreview = onInboxLoadAttachmentPreview,
+                        onCloseImagePreview = onInboxCloseImagePreview,
                         modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxSize().padding(24.dp),
                         headerContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
