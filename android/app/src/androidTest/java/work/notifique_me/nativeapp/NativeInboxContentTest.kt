@@ -120,7 +120,7 @@ class NativeInboxContentTest {
                 NativeInboxUiState.Loaded(
                     items = emptyList(),
                     unreadCount = 0,
-                    nextBeforeDeliveryId = null,
+                    nextOffset = null,
                     branding = NativeInboxBranding("Empresa Exemplo", null, null),
                 ),
                 onRefresh = {}, onMarkRead = {}, onLoadMore = {},
