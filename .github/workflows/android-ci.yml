@@ -125,23 +125,12 @@ jobs:
           disable-spellchecker: true
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            cd android
-            set +e
-            timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain :app:connectedDebugAndroidTest
-            test_status=$?
-            {
-              echo "=== emulator serial ==="
-              echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"
-              echo "=== adb devices ==="
-              adb devices -l
-              echo "=== boot state ==="
-              adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed
-              echo "=== recent emulator logcat ==="
-              adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000
-              echo "=== gradle processes ==="
-              ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true
-            } > ../android-emulator-diagnostics.txt 2>&1
+          script: >-
+            cd android &&
+            set +e &&
+            timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain :app:connectedDebugAndroidTest;
+            test_status=$?;
+            { echo "=== emulator serial ==="; echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"; echo "=== adb devices ==="; adb devices -l; echo "=== boot state ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed; echo "=== recent emulator logcat ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000; echo "=== gradle processes ==="; ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true; } > ../android-emulator-diagnostics.txt 2>&1;
             exit "$test_status"
       - name: Publish instrumentation reports
         if: always()
