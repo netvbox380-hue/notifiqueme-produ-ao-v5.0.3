@@ -57,7 +57,7 @@ internal class NativeMediaClient(
             setRequestProperty("Authorization", "Bearer ${session.accessToken}")
             session.deviceToken?.let { setRequestProperty("x-native-device", it) }
         }
-        try {
+        return try {
             val status = connection.responseCode
             if (status !in 200..299) {
                 val message = when (status) {
