@@ -86,7 +86,7 @@ class NativeInboxContentTest {
 
     @Test fun automaticallyMarksEachVisibleUnreadMessageAfter700Milliseconds() {
         compose.mainClock.autoAdvance = false
-        val marked = mutableListOf<Long>()
+        val marked = java.util.Collections.synchronizedList(mutableListOf<Long>())
         compose.setContent {
             NativeInboxContent(
                 NativeInboxUiState.Loaded(
@@ -100,16 +100,17 @@ class NativeInboxContentTest {
             )
         }
 
-        compose.onNodeWithTag("inbox-item-41").performScrollTo().assertIsDisplayed()
+        // Avoid waitForIdle-based UI interactions while the virtual clock is held
+        // and the 700 ms visibility coroutines are intentionally pending.
         compose.mainClock.advanceTimeByFrame()
         compose.mainClock.advanceTimeBy(600)
-        compose.runOnIdle { assertEquals(emptySet<Long>(), marked.toSet()) }
+        val beforeThreshold = synchronized(marked) { marked.toList() }
+        assertEquals(emptySet<Long>(), beforeThreshold.toSet())
 
         compose.mainClock.advanceTimeBy(150)
-        compose.runOnIdle {
-            assertEquals(setOf(41L, 42L), marked.toSet())
-            assertEquals(2, marked.size)
-        }
+        val afterThreshold = synchronized(marked) { marked.toList() }
+        assertEquals(setOf(41L, 42L), afterThreshold.toSet())
+        assertEquals(2, afterThreshold.size)
     }
 
     @Test fun automaticReadRetriesOnlyAfterMessageLeavesAndReentersVisibility() {
