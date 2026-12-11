@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -146,8 +145,7 @@ class NativeInboxContentTest {
         assertEquals(0, compose.onAllNodesWithText("Mensagem antiga").fetchSemanticsNodes().size)
         compose.onNodeWithText("Todas (2)").performClick()
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithTag("inbox-list").performScrollToIndex(1)
-        compose.onNodeWithText("Mensagem antiga").assertIsDisplayed()
+        compose.onNodeWithTag("inbox-item-40").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun rendersTenantBrandingAndDispatchesReferralCreation() {
@@ -232,7 +230,6 @@ class NativeInboxContentTest {
         }
         compose.onNodeWithTag("inbox-list").assertIsDisplayed()
         compose.onNodeWithTag("inbox-list").performScrollTo()
-        compose.onNodeWithTag("inbox-list").performScrollToIndex(119)
-        compose.onNodeWithTag("inbox-item-120").assertIsDisplayed()
+        compose.onNodeWithTag("inbox-item-120").performScrollTo().assertIsDisplayed()
     }
 }
