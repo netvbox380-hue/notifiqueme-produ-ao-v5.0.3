@@ -135,7 +135,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                if (error is NativeAuthException && error.httpStatus == 401) {
+                if ((error is NativeAuthException && error.httpStatus == 401) ||
+                    (error is TrpcException && error.isUnauthorized)) {
                     mutableState.value = NativeInboxUiState.SessionExpired
                 } else {
                     val message = friendlyMessage(error)
