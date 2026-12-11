@@ -10,6 +10,14 @@ internal data class NativeInboxFeedbackOption(
     val emoji: String,
 )
 
+internal val NATIVE_LEGACY_FEEDBACK_OPTIONS = listOf(
+    NativeInboxFeedbackOption("liked", "Gostei", "👍"),
+    NativeInboxFeedbackOption("disliked", "Não gostei", "👎"),
+    NativeInboxFeedbackOption("renew", "Vou renovar", "🔁"),
+    NativeInboxFeedbackOption("no_renew", "Não vou renovar", "⛔"),
+    NativeInboxFeedbackOption("problem", "Tive problema", "⚠️"),
+)
+
 /** Authenticated inbox data. Never constructed from an FCM payload. */
 internal data class NativeInboxItem(
     val deliveryId: Long,
