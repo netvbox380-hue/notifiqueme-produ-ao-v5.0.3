@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -62,6 +64,7 @@ internal fun NativeInboxContent(
     onClearAll: () -> Unit = {},
     onLogout: () -> Unit = {},
     onSetFeedback: (Long, String) -> Unit = { _, _ -> },
+    scrollContainer: Boolean = true,
 ) {
     val context = LocalContext.current
     val loaded = state as? NativeInboxUiState.Loaded
@@ -153,7 +156,11 @@ internal fun NativeInboxContent(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+    // Standalone inbox screens own their page scroll. AuthContent already owns the
+    // authenticated screen scroll, so it opts out to avoid competing scroll parents.
+    // The LazyColumn remains height-bounded inside this vertical scroll container.
+    val pageScroll = if (scrollContainer) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().then(pageScroll)) {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -302,7 +309,7 @@ internal fun NativeInboxContent(
                 if (state.isMarkingAllRead) Text("Marcando todas as mensagens como lidas…")
                 if (state.isClearingAll) Text("Apagando mensagens…")
                 if (state.nextOffset != null) {
-                    Button(onClick = onLoadMore, enabled = !state.isLoadingMore, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = onLoadMore, enabled = !state.isLoadingMore, modifier = Modifier.fillMaxWidth().testTag("inbox-load-more")) {
                         if (state.isLoadingMore) CircularProgressIndicator() else Text("Carregar mais avisos")
                     }
                 }
