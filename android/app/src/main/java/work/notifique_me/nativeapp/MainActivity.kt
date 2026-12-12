@@ -229,6 +229,9 @@ private fun NotifiqueMeApp(
         onCloseAttachmentPreview = messagesModel::closeAttachmentPreview,
         onDashboardRefresh = model::refreshDashboard,
         onManagementRefresh = { signedInRole?.let(managementModel::refresh) },
+        onManagementCreateTenant = { name, slug, plan, months -> signedInRole?.let { managementModel.createTenant(it, name, slug, plan, months) } },
+        onManagementRenewTenant = { tenantId, months -> signedInRole?.let { managementModel.renewTenant(it, tenantId, months) } },
+        onManagementDeleteTenant = { tenantId -> signedInRole?.let { managementModel.deleteTenant(it, tenantId) } },
         onAdminRefresh = adminModel::refresh,
         onAdminCreateUser = adminModel::createUser,
         onAdminUpdateUser = adminModel::updateUser,
@@ -322,6 +325,9 @@ internal fun AuthContent(
     onCloseAttachmentPreview: () -> Unit = {},
     onDashboardRefresh: () -> Unit = {},
     onManagementRefresh: () -> Unit = {},
+    onManagementCreateTenant: (String, String, String, Long) -> Unit = { _, _, _, _ -> },
+    onManagementRenewTenant: (Long, Long) -> Unit = { _, _ -> },
+    onManagementDeleteTenant: (Long) -> Unit = {},
     onAdminRefresh: () -> Unit = {},
     onAdminCreateUser: (String, String, String, String?, Long?) -> Unit = { _, _, _, _, _ -> },
     onAdminUpdateUser: (Long, String, String?) -> Unit = { _, _, _ -> },
@@ -541,7 +547,13 @@ internal fun AuthContent(
                                         else OutlinedButton(onClick = { managementSection = "management" }) { Text("Gestão") }
                                     }
                                     if (managementSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
-                                    else NativeManagementContent(managementState, onManagementRefresh)
+                                    else NativeManagementContent(
+                                        managementState,
+                                        onManagementRefresh,
+                                        onManagementCreateTenant,
+                                        onManagementRenewTenant,
+                                        onManagementDeleteTenant,
+                                    )
                                 } else {
                                     NativeDashboardContent(dashboardState, onDashboardRefresh)
                                 }
@@ -646,9 +658,54 @@ private fun NativeDashboardContent(
 private fun NativeManagementContent(
     state: NativeManagementUiState,
     onRefresh: () -> Unit,
+    onCreateTenant: (String, String, String, Long) -> Unit,
+    onRenewTenant: (Long, Long) -> Unit,
+    onDeleteTenant: (Long) -> Unit,
 ) {
+    var createOpen by remember { mutableStateOf(false) }
+    var createName by remember { mutableStateOf("") }
+    var createSlug by remember { mutableStateOf("") }
+    var createPlan by remember { mutableStateOf("basic") }
+    var createMonths by remember { mutableStateOf("1") }
+    var renewTenantId by remember { mutableStateOf<Long?>(null) }
+    var renewMonths by remember { mutableStateOf("1") }
+    var deleteTenantId by remember { mutableStateOf<Long?>(null) }
+
+    if (createOpen) AlertDialog(
+        onDismissRequest = { createOpen = false },
+        title = { Text("Novo cliente") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(createName, { createName = it }, label = { Text("Nome") }, singleLine = true)
+            OutlinedTextField(createSlug, { createSlug = it }, label = { Text("Slug") }, singleLine = true)
+            OutlinedTextField(createPlan, { createPlan = it }, label = { Text("Plano: basic, pro ou enterprise") }, singleLine = true)
+            OutlinedTextField(createMonths, { createMonths = it.filter(Char::isDigit) }, label = { Text("Meses") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        } },
+        confirmButton = { Button(onClick = {
+            val months = createMonths.toLongOrNull() ?: 0L
+            if (createName.isNotBlank() && createSlug.isNotBlank() && createPlan in setOf("basic", "pro", "enterprise") && months > 0) {
+                onCreateTenant(createName.trim(), createSlug.trim(), createPlan, months); createOpen = false
+            }
+        }) { Text("Criar") } },
+        dismissButton = { OutlinedButton(onClick = { createOpen = false }) { Text("Cancelar") } },
+    )
+    renewTenantId?.let { id -> AlertDialog(
+        onDismissRequest = { renewTenantId = null }, title = { Text("Renovar cliente") },
+        text = { OutlinedTextField(renewMonths, { renewMonths = it.filter(Char::isDigit) }, label = { Text("Meses") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
+        confirmButton = { Button(onClick = { renewMonths.toLongOrNull()?.takeIf { it > 0 }?.let { onRenewTenant(id, it); renewTenantId = null } }) { Text("Renovar") } },
+        dismissButton = { OutlinedButton(onClick = { renewTenantId = null }) { Text("Cancelar") } },
+    ) }
+    deleteTenantId?.let { id -> AlertDialog(
+        onDismissRequest = { deleteTenantId = null }, title = { Text("Remover cliente?") },
+        text = { Text("A remoção rebaixa usuários vinculados e não pode ser desfeita pelo aplicativo.") },
+        confirmButton = { Button(onClick = { onDeleteTenant(id); deleteTenantId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Remover") } },
+        dismissButton = { OutlinedButton(onClick = { deleteTenantId = null }) { Text("Cancelar") } },
+    ) }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Gestão", style = MaterialTheme.typography.titleLarge)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Gestão", style = MaterialTheme.typography.titleLarge)
+            Button(onClick = { createOpen = true }) { Text("Novo cliente") }
+        }
         when (state) {
             NativeManagementUiState.Hidden -> Unit
             NativeManagementUiState.Loading -> {
@@ -677,6 +734,12 @@ private fun NativeManagementContent(
                                     Text(row.title, style = MaterialTheme.typography.titleSmall)
                                     Text(row.detail, style = MaterialTheme.typography.bodyMedium)
                                     row.meta?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                    if (section.title.startsWith("Clientes")) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { renewMonths = "1"; renewTenantId = row.id }) { Text("Renovar") }
+                                            OutlinedButton(onClick = { deleteTenantId = row.id }) { Text("Remover") }
+                                        }
+                                    }
                                 }
                             }
                         }

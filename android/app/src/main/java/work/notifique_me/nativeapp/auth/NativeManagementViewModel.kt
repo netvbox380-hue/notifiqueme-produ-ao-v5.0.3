@@ -61,6 +61,25 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         mutableState.value = NativeManagementUiState.Hidden
     }
 
+    fun createTenant(role: String, name: String, slug: String, plan: String, months: Long) = mutate(role, "create-tenant") { client ->
+        val input = JSONObject().put("name", name).put("slug", slug).put("plan", plan).put("months", months)
+        client.mutation(if (role == "owner") "superadmin.createTenant" else "reseller.createTenant", input)
+    }
+
+    fun renewTenant(role: String, tenantId: Long, months: Long) = mutate(role, "renew-tenant") { client ->
+        val input = JSONObject().put("tenantId", tenantId).put("months", months)
+        client.mutation(if (role == "owner") "tenant.renewSubscription" else "reseller.renewSubscription", input)
+    }
+
+    fun deleteTenant(role: String, tenantId: Long) = mutate(role, "delete-tenant") { client ->
+        client.mutation(if (role == "owner") "superadmin.deleteTenant" else "reseller.deleteTenant", tenantId)
+    }
+
+    fun updateTenant(role: String, tenantId: Long, name: String?, plan: String?, status: String?) = mutate(role, "update-tenant") { client ->
+        val input = JSONObject().put("id", tenantId).putOptional("name", name).putOptional("plan", plan).putOptional("status", status)
+        client.mutation(if (role == "owner") "superadmin.updateTenant" else "reseller.updateTenant", input)
+    }
+
     fun refresh(role: String) {
         if (role !in setOf("owner", "reseller")) {
             clear()
@@ -114,6 +133,39 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         )
     }
 
+    private fun mutate(role: String, action: String, request: (TrpcClient) -> Any?) {
+        val mgr = manager ?: run {
+            mutableState.value = NativeManagementUiState.Failed("Servidor não configurado.")
+            return
+        }
+        if (role !in setOf("owner", "reseller") || busy) return
+        busy = true
+        val requestGeneration = generation
+        val previous = mutableState.value as? NativeManagementUiState.Loaded
+        if (previous != null) mutableState.value = previous.copy(error = null)
+        viewModelScope.launch {
+            var refreshStarted = false
+            try {
+                withContext(Dispatchers.IO) { request(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))) }
+                if (requestGeneration == generation) {
+                    busy = false
+                    refreshStarted = true
+                    refresh(role)
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (requestGeneration == generation) {
+                    val message = friendlyMessage(error)
+                    mutableState.value = previous?.copy(error = "$action: $message")
+                        ?: NativeManagementUiState.Failed(message)
+                }
+            } finally {
+                if (requestGeneration == generation && !refreshStarted) busy = false
+            }
+        }
+    }
+
     private fun rows(value: Any?, kind: String): List<NativeManagementRow> {
         val array = when (value) {
             is JSONArray -> value
@@ -154,5 +206,9 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         }
         is IOException -> "Sem conexão. Verifique a internet e tente novamente."
         else -> "Não foi possível carregar a gestão com segurança."
+    }
+
+    private fun JSONObject.putOptional(key: String, value: String?): JSONObject = apply {
+        if (value.isNullOrBlank()) put(key, JSONObject.NULL) else put(key, value)
     }
 }
