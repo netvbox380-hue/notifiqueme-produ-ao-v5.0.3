@@ -10,6 +10,11 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
+internal data class NativeMediaPlayback(
+    val url: String,
+    val headers: Map<String, String>,
+)
+
 /** Downloads an already-authorized image through the existing private /api/media proxy. */
 internal class NativeMediaClient(
     baseUrl: String,
@@ -40,6 +45,25 @@ internal class NativeMediaClient(
             }
             execute(fileKey, rotated)
         }
+    }
+
+    /**
+     * Returns a protected media URL plus in-memory request headers. MediaPlayer/VideoView
+     * issues metadata and byte-range requests with these headers. Tokens never enter the URL
+     * or persistent storage.
+     */
+    fun authenticatedPlayback(fileKey: String): NativeMediaPlayback {
+        require(isValidUploadKey(fileKey)) { "Chave de arquivo inválida" }
+        val session = sessions.current(null)
+        val encoded = URLEncoder.encode(fileKey, StandardCharsets.UTF_8.name())
+        val url = "${origin}/api/media?fileKey=$encoded"
+        val headers = buildMap {
+            put("Authorization", "Bearer ${session.accessToken}")
+            put("Cache-Control", "no-store")
+            put("Accept", "audio/*,video/*")
+            session.deviceToken?.let { put("x-native-device", it) }
+        }
+        return NativeMediaPlayback(url, headers)
     }
 
     private fun execute(fileKey: String, session: NativeSession): ByteArray {
@@ -105,6 +129,7 @@ internal class NativeMediaClient(
         private val ALLOWED_IMAGE_TYPES = setOf("image/jpeg", "image/png", "image/gif", "image/webp")
         private val FILE_KEY_PATTERN = Regex("^uploads/[A-Za-z0-9._/-]{1,480}$")
         private val VIDEO_SUFFIXES = listOf(".mp4", ".webm", ".ogg", ".mov", ".m4v")
+        private val AUDIO_SUFFIXES = listOf(".mp3", ".wav", ".ogg", ".m4a", ".aac", ".webm")
 
         fun isValidUploadKey(fileKey: String): Boolean =
             fileKey.length <= 488 && FILE_KEY_PATTERN.matches(fileKey) &&
@@ -155,6 +180,13 @@ internal class NativeMediaClient(
             val path = fileKeyFromImageUrl(value, baseUrl) ?: runCatching { URI(value).path }.getOrNull() ?: value
             val normalized = path.lowercase()
             return VIDEO_SUFFIXES.any { suffix -> normalized.endsWith(suffix) }
+        }
+
+        fun isLikelyAudioUrl(raw: String?, baseUrl: String): Boolean {
+            val value = raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 } ?: return false
+            val path = fileKeyFromImageUrl(value, baseUrl) ?: runCatching { URI(value).path }.getOrNull() ?: value
+            val normalized = path.lowercase()
+            return AUDIO_SUFFIXES.any { suffix -> normalized.endsWith(suffix) }
         }
 
         private fun effectivePort(uri: URI): Int = when {

@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
 import work.notifique_me.nativeapp.api.ManagedTrpcSessions
 import work.notifique_me.nativeapp.api.NativeMediaClient
+import work.notifique_me.nativeapp.api.NativeMediaPlayback
 import work.notifique_me.nativeapp.api.TrpcClient
 import work.notifique_me.nativeapp.api.TrpcException
 import org.json.JSONObject
@@ -63,6 +64,12 @@ internal sealed interface NativeInboxUiState {
         val attachmentsLoaded: Boolean = false,
         val isLoadingAttachments: Boolean = false,
         val attachmentsError: String? = null,
+        val playbackDeliveryId: Long? = null,
+        val playbackRawUrl: String? = null,
+        val playbackTitle: String? = null,
+        val playback: NativeMediaPlayback? = null,
+        val playbackIsAudio: Boolean = false,
+        val playbackError: String? = null,
     ) : NativeInboxUiState
 }
 
@@ -85,6 +92,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private var mediaGeneration = 0
     private var attachmentsJob: Job? = null
     private var attachmentsGeneration = 0
+    private var playbackJob: Job? = null
+    private var playbackGeneration = 0
 
     fun clear() {
         generation++
@@ -98,6 +107,9 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         attachmentsGeneration++
         attachmentsJob?.cancel()
         attachmentsJob = null
+        playbackGeneration++
+        playbackJob?.cancel()
+        playbackJob = null
         busy = false
         markReadQueue.clear()
         mutableState.value = NativeInboxUiState.Hidden
@@ -525,6 +537,85 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             previewImageBytes = null,
             isLoadingImage = false,
             imagePreviewError = null,
+        )
+    }
+
+    fun loadMediaPlayback(deliveryId: Long, rawMediaUrl: String, title: String) {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        val isVideo = NativeMediaClient.isLikelyVideoUrl(rawMediaUrl, BuildConfig.API_ORIGIN)
+        val isAudio = NativeMediaClient.isLikelyAudioUrl(rawMediaUrl, BuildConfig.API_ORIGIN) && !isVideo
+        if (!isVideo && !isAudio) return
+
+        val client = mediaClient
+        val fileKey = NativeMediaClient.fileKeyFromImageUrl(rawMediaUrl, BuildConfig.API_ORIGIN)
+        if (fileKey == null && !NativeMediaClient.isExternalHttpsImageUrl(rawMediaUrl, BuildConfig.API_ORIGIN)) {
+            mutableState.value = current.copy(
+                playbackDeliveryId = deliveryId,
+                playbackRawUrl = rawMediaUrl,
+                playbackTitle = title,
+                playback = null,
+                playbackIsAudio = isAudio,
+                playbackError = "Este arquivo não usa uma origem HTTPS permitida.",
+            )
+            return
+        }
+
+        playbackGeneration++
+        val requestGeneration = playbackGeneration
+        playbackJob?.cancel()
+        mutableState.value = current.copy(
+            playbackDeliveryId = deliveryId,
+            playbackRawUrl = rawMediaUrl,
+            playbackTitle = title,
+            playback = null,
+            playbackIsAudio = isAudio,
+            playbackError = null,
+        )
+        playbackJob = viewModelScope.launch {
+            try {
+                val source = withContext(Dispatchers.IO) {
+                    if (fileKey != null) {
+                        client?.authenticatedPlayback(fileKey)
+                            ?: throw NativeAuthException(503, "Servidor não configurado nesta versão.")
+                    } else {
+                        NativeMediaPlayback(rawMediaUrl, emptyMap())
+                    }
+                }
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                if (requestGeneration == playbackGeneration && latest.playbackRawUrl == rawMediaUrl) {
+                    mutableState.value = latest.copy(playback = source, playbackError = null)
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                if (requestGeneration == playbackGeneration && latest.playbackRawUrl == rawMediaUrl) {
+                    mutableState.value = latest.copy(playback = null, playbackError = friendlyMediaMessage(error))
+                }
+            } finally {
+                if (requestGeneration == playbackGeneration) playbackJob = null
+            }
+        }
+    }
+
+    fun retryMediaPlayback() {
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        val deliveryId = current.playbackDeliveryId ?: return
+        val rawUrl = current.playbackRawUrl ?: return
+        loadMediaPlayback(deliveryId, rawUrl, current.playbackTitle ?: "Mídia")
+    }
+
+    fun closeMediaPlayback() {
+        playbackGeneration++
+        playbackJob?.cancel()
+        playbackJob = null
+        val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
+        mutableState.value = current.copy(
+            playbackDeliveryId = null,
+            playbackRawUrl = null,
+            playbackTitle = null,
+            playback = null,
+            playbackIsAudio = false,
+            playbackError = null,
         )
     }
 

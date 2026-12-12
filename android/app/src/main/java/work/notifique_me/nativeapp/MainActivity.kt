@@ -180,6 +180,9 @@ private fun NotifiqueMeApp(
         onInboxCloseAttachments = inboxModel::closeAttachments,
         onInboxLoadAttachmentPreview = inboxModel::loadAttachmentPreview,
         onInboxCloseImagePreview = inboxModel::closeImagePreview,
+        onInboxPlayMedia = inboxModel::loadMediaPlayback,
+        onInboxRetryMedia = inboxModel::retryMediaPlayback,
+        onInboxCloseMedia = inboxModel::closeMediaPlayback,
     )
 }
 
@@ -215,6 +218,9 @@ internal fun AuthContent(
     onInboxCloseAttachments: () -> Unit = {},
     onInboxLoadAttachmentPreview: (Long, String, String) -> Unit = { _, _, _ -> },
     onInboxCloseImagePreview: () -> Unit = {},
+    onInboxPlayMedia: (Long, String, String) -> Unit = { _, _, _ -> },
+    onInboxRetryMedia: () -> Unit = {},
+    onInboxCloseMedia: () -> Unit = {},
 ) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
@@ -239,6 +245,9 @@ internal fun AuthContent(
                         onCloseAttachments = onInboxCloseAttachments,
                         onLoadAttachmentPreview = onInboxLoadAttachmentPreview,
                         onCloseImagePreview = onInboxCloseImagePreview,
+                        onPlayMedia = onInboxPlayMedia,
+                        onRetryMedia = onInboxRetryMedia,
+                        onCloseMedia = onInboxCloseMedia,
                         modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxSize().padding(24.dp),
                         headerContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

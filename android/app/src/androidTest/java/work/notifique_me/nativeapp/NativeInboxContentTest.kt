@@ -449,7 +449,7 @@ class NativeInboxContentTest {
         }
     }
 
-    @Test fun videoAttachmentIsNotPresentedAsAnImage() {
+    @Test fun videoAttachmentOffersNativePlaybackAndIsNotPresentedAsAnImage() {
         compose.setContent {
             NativeInboxContent(
                 NativeInboxUiState.Loaded(
@@ -463,7 +463,8 @@ class NativeInboxContentTest {
         compose.onNodeWithTag("inbox-list").performScrollToIndex(3)
         compose.onNodeWithText("Todas (1)").performClick()
         compose.onNodeWithTag("inbox-list").performScrollToIndex(4)
-        compose.onNodeWithTag("inbox-video-pending-52", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("inbox-media-open-52", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Reproduzir vídeo").assertIsDisplayed()
         compose.onAllNodesWithTag("inbox-image-load-52", useUnmergedTree = true).assertCountEquals(0)
     }
 

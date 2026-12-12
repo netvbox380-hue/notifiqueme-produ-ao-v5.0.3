@@ -155,4 +155,17 @@ class NativeMediaClientTest {
         assertThrows(IllegalArgumentException::class.java) { client.downloadImage("uploads/../x.png") }
         assertFalse(opened)
     }
+
+    @Test fun identifiesAudioAndBuildsAuthenticatedPlaybackWithoutUrlToken() {
+        assertTrue(NativeMediaClient.isLikelyAudioUrl("uploads/12/34/voice.mp3", "https://api.example.com"))
+        assertTrue(NativeMediaClient.isLikelyAudioUrl("/api/media?fileKey=uploads%2F12%2F34%2Fvoice.wav", "https://api.example.com"))
+        assertFalse(NativeMediaClient.isLikelyAudioUrl("uploads/12/34/clip.mp4", "https://api.example.com"))
+
+        val playback = NativeMediaClient("https://api.example.com", Provider(listOf(firstSession)))
+            .authenticatedPlayback("uploads/12/34/voice.mp3")
+        assertEquals("Bearer access-one", playback.headers["Authorization"])
+        assertEquals(nativeDeviceToken, playback.headers["x-native-device"])
+        assertTrue(playback.url.startsWith("https://api.example.com/api/media?fileKey="))
+        assertFalse(playback.url.contains("access-one"))
+    }
 }

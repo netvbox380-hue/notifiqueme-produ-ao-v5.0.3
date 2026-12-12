@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -52,6 +55,7 @@ import work.notifique_me.nativeapp.auth.NATIVE_LEGACY_FEEDBACK_OPTIONS
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import work.notifique_me.nativeapp.auth.NativePersonalAnnouncement
 import work.notifique_me.nativeapp.api.NativeMediaClient
+import work.notifique_me.nativeapp.api.NativeMediaPlayback
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -72,6 +76,9 @@ internal fun NativeInboxContent(
     onCloseAttachments: () -> Unit = {},
     onLoadAttachmentPreview: (Long, String, String) -> Unit = { _, _, _ -> },
     onCloseImagePreview: () -> Unit = {},
+    onPlayMedia: (Long, String, String) -> Unit = { _, _, _ -> },
+    onRetryMedia: () -> Unit = {},
+    onCloseMedia: () -> Unit = {},
     modifier: Modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
     headerContent: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
@@ -359,6 +366,7 @@ internal fun NativeInboxContent(
                             onSetFeedback,
                             onLoadImagePreview,
                             onLoadAttachments,
+                            onPlayMedia,
                             state.previewDeliveryId == inboxItem.deliveryId && state.isLoadingImage,
                         )
                     }
@@ -422,6 +430,27 @@ internal fun NativeInboxContent(
         )
     }
 
+    loaded?.takeIf { it.playbackDeliveryId != null }?.let { playbackState ->
+        AlertDialog(
+            onDismissRequest = onCloseMedia,
+            title = { Text(playbackState.playbackTitle ?: if (playbackState.playbackIsAudio) "Áudio" else "Vídeo") },
+            text = {
+                when {
+                    playbackState.playbackError != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(playbackState.playbackError, color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = onRetryMedia) { Text("Tentar novamente") }
+                    }
+                    playbackState.playback != null -> NativeMediaPlayer(
+                        playbackState.playback,
+                        playbackState.playbackIsAudio,
+                    )
+                    else -> CircularProgressIndicator(modifier = Modifier.testTag("inbox-media-loading"))
+                }
+            },
+            confirmButton = { TextButton(onClick = onCloseMedia) { Text("Fechar") } },
+        )
+    }
+
     loaded?.takeIf { it.attachmentsDeliveryId != null }?.let { attachmentsState ->
         val deliveryId = attachmentsState.attachmentsDeliveryId!!
         AlertDialog(
@@ -453,11 +482,19 @@ internal fun NativeInboxContent(
                                 ) {
                                     Text(attachment.filename, style = MaterialTheme.typography.bodyMedium)
                                     when {
-                                        NativeMediaClient.isLikelyVideoUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) -> Text(
-                                            "A reprodução de vídeo ainda não está disponível no Android.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.testTag("inbox-attachment-video-${attachment.id}"),
-                                        )
+                                        NativeMediaClient.isLikelyVideoUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) ||
+                                            NativeMediaClient.isLikelyAudioUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) ->
+                                            OutlinedButton(
+                                                onClick = {
+                                                    attachment.mediaUrl?.let { onPlayMedia(deliveryId, it, attachment.filename) }
+                                                },
+                                                modifier = Modifier.testTag("inbox-attachment-media-${attachment.id}"),
+                                            ) {
+                                                Text(
+                                                    if (NativeMediaClient.isLikelyAudioUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN))
+                                                        "Ouvir áudio" else "Reproduzir vídeo",
+                                                )
+                                            }
                                         NativeMediaClient.fileKeyFromImageUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) != null -> OutlinedButton(
                                             onClick = {
                                                 attachment.mediaUrl?.let {
@@ -514,6 +551,7 @@ private fun InboxItemCard(
     onSetFeedback: (Long, String) -> Unit,
     onLoadImagePreview: (Long) -> Unit,
     onLoadAttachments: (Long) -> Unit,
+    onPlayMedia: (Long, String, String) -> Unit,
     imageIsLoading: Boolean,
 ) {
     val formattedDate = remember(item.createdAt.time) { formatInboxDate(item.createdAt.time) }
@@ -530,11 +568,13 @@ private fun InboxItemCard(
             Text(item.content, style = MaterialTheme.typography.bodyMedium)
             val uploadKey = NativeMediaClient.fileKeyFromImageUrl(item.imageUrl, BuildConfig.API_ORIGIN)
             when {
-                NativeMediaClient.isLikelyVideoUrl(item.imageUrl, BuildConfig.API_ORIGIN) -> Text(
-                    "A reprodução de vídeo ainda não está disponível no Android.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("inbox-video-pending-${item.deliveryId}"),
-                )
+                NativeMediaClient.isLikelyVideoUrl(item.imageUrl, BuildConfig.API_ORIGIN) ||
+                    NativeMediaClient.isLikelyAudioUrl(item.imageUrl, BuildConfig.API_ORIGIN) -> OutlinedButton(
+                        onClick = { item.imageUrl?.let { onPlayMedia(item.deliveryId, it, item.title) } },
+                        modifier = Modifier.testTag("inbox-media-open-${item.deliveryId}"),
+                    ) {
+                        Text(if (NativeMediaClient.isLikelyAudioUrl(item.imageUrl, BuildConfig.API_ORIGIN)) "Ouvir áudio" else "Reproduzir vídeo")
+                    }
                 uploadKey != null -> OutlinedButton(
                     onClick = { onLoadImagePreview(item.deliveryId) },
                     enabled = !imageIsLoading,
@@ -587,3 +627,42 @@ private fun whatsappUri(phone: String?): Uri? {
 
 private fun formatInboxDate(epochMillis: Long): String =
     SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale.getDefault()).format(epochMillis)
+
+
+@Composable
+private fun NativeMediaPlayer(playback: NativeMediaPlayback, isAudio: Boolean) {
+    var videoView by remember(playback.url, playback.headers) { mutableStateOf<VideoView?>(null) }
+    var isPlaying by remember(playback.url) { mutableStateOf(false) }
+
+    DisposableEffect(playback.url) {
+        onDispose {
+            videoView?.stopPlayback()
+            videoView = null
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AndroidView(
+            factory = { context ->
+                VideoView(context).apply {
+                    setVideoURI(Uri.parse(playback.url), playback.headers)
+                    setOnPreparedListener { mediaPlayer ->
+                        mediaPlayer.setOnCompletionListener { isPlaying = false }
+                    }
+                    setOnCompletionListener { isPlaying = false }
+                    videoView = this
+                }
+            },
+            modifier = if (isAudio) Modifier.size(1.dp) else Modifier.fillMaxWidth().heightIn(max = 360.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = {
+                videoView?.let { view ->
+                    if (view.isPlaying) { view.pause(); isPlaying = false }
+                    else { view.start(); isPlaying = true }
+                }
+            }) { Text(if (isPlaying) "Pausar" else if (isAudio) "Ouvir" else "Reproduzir") }
+            Text(if (isAudio) "Áudio protegido" else "Vídeo protegido", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

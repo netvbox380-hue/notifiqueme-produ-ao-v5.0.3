@@ -73,3 +73,22 @@ Nenhuma pendência acima deve ser apresentada como concluída antes de integraç
 Classificação: **Implementado / Integrado / Testado localmente**.
 
 O procedimento `reseller.getStats` deixou de retornar `totalNotifications: 0`. A contagem agora usa `notifications INNER JOIN tenants` e filtra pelo `resellerId` da revenda autenticada, preservando isolamento entre revendas e tenants. A alteração foi validada com `npm run check` e Vitest: 145 testes aprovados e 59 ignorados, sem falhas. O CI geral `48897516546` também foi aprovado, incluindo typecheck, build, bootstrap/idempotência PostgreSQL e regressões de segurança, Inbox e mídia.
+
+
+## Atualização — auditoria e mídia nativa do perfil USER
+
+Checkpoint remoto criado antes das alterações: `backup/main-pre-user-native-media-20261211`, apontando para o SHA `837bec7a554c9c7693d431af63e0b5d66b3392fb`.
+
+A matriz comparativa oficial foi criada em `PARIDADE_FUNCIONAL.md`, baseada diretamente em `client/src/pages/UserNotifications.tsx`, `client/src/components/MediaViewer.tsx`, `NativeInboxContent.kt`, `NativeInboxViewModel.kt`, `NativeMediaClient.kt` e nos contratos do backend. Ela registra comportamento PWA, procedure, estado Android, arquivos, testes, homologação e lacunas, sem considerar botões decorativos como paridade.
+
+### Mídia autenticada Android
+
+Classificação: **Implementado / Integrado; aguardando Android CI e homologação de playback real**.
+
+Arquivos alterados: `NativeMediaClient.kt`, `NativeInboxViewModel.kt`, `NativeInboxContent.kt`, `MainActivity.kt`, `NativeMediaClientTest.kt` e `NativeInboxContentTest.kt`.
+
+Vídeo e áudio protegidos usam o endpoint já existente `/api/media?fileKey=...`, mantendo `Authorization` e `x-native-device` somente em memória. O `VideoView`/`MediaPlayer` nativo recebe headers sem token na URL e pode emitir requisições `Range`; o backend já preserva autorização de tenant/entrega e `206 Partial Content`. Mensagens e anexos agora oferecem `Reproduzir vídeo` ou `Ouvir áudio`; o diálogo tem carregamento, erro, retry e fechamento, sem WebView e sem endpoint novo. Formatos genéricos continuam explicitamente indisponíveis; não foram criadas operações simuladas.
+
+Testes unitários cobrem classificação de áudio e não exposição do token na URL; teste instrumentado cobre a ação real de vídeo e garante que não seja tratado como imagem. `git diff --check` foi aprovado. A compilação Android local não é possível neste sandbox porque `javac`, Gradle, Android SDK, Build Tools, ADB e emulador não estão disponíveis; o workflow oficial permanece obrigatório.
+
+Lacunas USER ainda abertas antes de avançar para ADMIN: homologar playback real em API 26/API 36, validar resposta Range com arquivos privados de vídeo/áudio e decidir/implementar linkificação segura de URLs no conteúdo, que existe na PWA e ainda não é clicável no Android.

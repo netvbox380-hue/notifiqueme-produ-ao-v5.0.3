@@ -1,0 +1,40 @@
+# Matriz de paridade funcional — Notifique-me
+
+Atualizada em 11/12/2026. A PWA do iPhone é a referência funcional; a coluna Android somente é considerada concluída após implementação real, integração, testes e homologação em CI/API 26/API 36.
+
+## Perfil USER — Inbox
+
+| Tela/comportamento PWA | Contrato/procedure | Estado Android atual | Arquivos e implementação | Testes/homologação | Lacuna ou decisão |
+|---|---|---|---|---|---|
+| Branding dinâmico: nome, logo e suporte | `tenant.getSubscription` | Integrado | `NativeInboxViewModel.refresh`; `NativeInboxContent` | Testes de Inbox existentes; CI Android aprovado no baseline | Logo aceita apenas origem HTTPS do próprio tenant; fallback textual é parcial em relação ao avatar da PWA |
+| Menu de ações | `notifications.markAllAsRead`, `notifications.clearAll` | Integrado | Dropdown nativo, confirmação de exclusão e logout | Instrumentação de Inbox e CI baseline | Sem ações decorativas |
+| Indique e Ganhe + compartilhamento nativo | `referrals.createInvite` | Integrado | Intent `ACTION_SEND`, URLs validadas como HTTPS | Testes baseline e CI aprovado | Sem FCM ou permissão adicional |
+| Abas Não lidas/Todas e contadores | `notifications.inboxList`, `notifications.inboxCount` | Integrado | Snapshot estável de não lidas, paginação e contadores | `NativeInboxContentTest`, `NativeInboxPageTest`, CI baseline | Comportamento de snapshot alinhado à PWA |
+| Carregamento, vazio e erro com retry | Inbox tRPC autenticada | Integrado | Estados `Loading`, `Failed`, `Loaded.error` e retry | Instrumentação existente | Mensagens são nativas, sem tela simulada |
+| Auto-leitura por visibilidade | `notifications.markAsRead` | Integrado | 60% visível por 700 ms, fila/deduplicação | Testes instrumentados de limiar, retry e snapshot; CI baseline | Alinhado ao comportamento PWA |
+| Suporte WhatsApp | `branding.supportPhone` | Integrado | URI `https://wa.me/...` com mensagem fixa | Coberto por fluxo de UI; CI baseline | Validação de dígitos e fallback de erro |
+| Informações da conta e logout | Sessão Keystore; logout existente | Integrado | Header/footer nativo, estado de instalação, `model.logout` | Auth/sessão CI baseline | Área da conta ainda não expõe todas as informações auxiliares da PWA, quando aplicável |
+| Texto, quebras de linha e metadados | Dados de `notifications.inboxList` | Integrado | Conteúdo, remetente/branding, status e data local | Inbox CI baseline | Links dentro do texto ainda não são clicáveis como no `linkifyText` da PWA |
+| Imagens privadas | `/api/media?fileKey=...` autenticado | Integrado | Download limitado e validado, preview em bytes, sem token na URL | `NativeMediaClientTest`, regressões de mídia e CI baseline | Imagens externas HTTPS continuam via Coil sem headers nativos, como política explícita |
+| Lista de anexos | `files.listByNotificationId` | Integrado | Consulta autenticada, autorização preservada e diálogo nativo | Testes de anexos e CI baseline | Formatos genéricos ainda só informam indisponibilidade |
+| Vídeo privado e externo | `/api/media` com `Range`; URL externa HTTPS | Implementado nesta etapa | `NativeMediaClient.authenticatedPlayback`; `VideoView`/`MediaPlayer` com headers em memória e proxy `/api/media`; botões nos cartões/anexos | Teste unitário de fonte/URL e instrumentação de ação adicionados; aguardando Android CI desta etapa | `VideoView` é player nativo; reprodução inicia por ação no diálogo, sem WebView |
+| Áudio privado e externo | Uploads `audio/mpeg`, `audio/wav`, `audio/ogg`; `/api/media` | Implementado nesta etapa | Detecção de extensões, mesma fonte autenticada e player nativo com controles Ouvir/Pausar | Teste unitário de detecção/headers adicionado; aguardando Android CI desta etapa | Não habilita captura, FCM ou novo endpoint |
+| Range/streaming | Proxy protegido repassa `Range`, `Content-Range`, `Accept-Ranges` | Integrado no caminho de reprodução | Backend existente em `server/_core/app.ts`; Android delega requisições de faixa ao `MediaPlayer` | Backend Range já coberto por `mediaAccess.postgres.test.ts`; CI geral baseline aprovado | Necessário homologar playback real em API 26 e API 36 |
+| Datas e metadados | `createdAt`, remetente, prioridade, feedback | Parcialmente integrado | Data `dd/MM/yyyy às HH:mm`, título/conteúdo/status e feedback nativos | Testes de Inbox baseline | Remetente explícito da PWA não está disponível no modelo nativo atual; não inventar valor |
+| Feedback da mensagem | `notifications.setFeedback` | Integrado | Opções do contrato, fallback legado, mutação autenticada | CI geral/baseline | Sem mudança de contrato |
+| Paginação e sincronização | `inboxList` limit/offset + scheduler autenticado | Integrado | `NativeInboxViewModel`, scheduler local e deduplicação | CI Android API 26/API 36 baseline | Estratégia sem FCM preservada |
+
+## Evidências de implementação desta etapa
+
+- Checkpoint remoto antes da alteração: `backup/main-pre-user-native-media-20261211`, SHA `837bec7a554c9c7693d431af63e0b5d66b3392fb`.
+- Cliente Android de mídia: `NativeMediaClient.authenticatedPlayback`, com `Authorization` e `x-native-device` somente em memória e sem credenciais na URL.
+- Player Android: `VideoView`/`MediaPlayer` nativo; o endpoint existente continua responsável por autorização de tenant/entrega e por `Range`.
+- Cobertura adicionada: detecção de áudio, headers da fonte autenticada e ação instrumentada de reprodução de vídeo.
+
+## Bloqueios e pendências USER antes de homologação final
+
+1. Executar o Android CI após esta alteração em API 26 e API 36 e corrigir qualquer incompatibilidade de `VideoView`/formato.
+2. Homologar playback com arquivos privados reais de vídeo e áudio, incluindo resposta `206 Partial Content`.
+3. Implementar linkificação/click seguro de URLs no conteúdo, se a PWA continuar oferecendo esse comportamento para USER.
+4. Completar a matriz ADMIN, OWNER e Reseller somente depois de fechar e homologar o conjunto USER.
+5. AAB/APK de produção permanece bloqueado até existir a keystore oficial; nenhuma keystore nova deve ser criada.
