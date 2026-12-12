@@ -64,18 +64,20 @@ class AuthContentTest {
         val template = NativeMarketingTemplate(7L, "Aviso", "Conteúdo", "personal", "generic", null)
         var removed: Long? = null
         compose.setContent {
-            AuthContent(
-                AuthScreenState.SignedIn("CI", "admin"),
-                { _, _ -> }, {}, {}, {}, {},
-                marketingState = NativeMarketingUiState.Loaded(
+            NativeMarketingContent(
+                state = NativeMarketingUiState.Loaded(
                     NativeMarketingData(templates = listOf(template), segments = listOf("generic"))
                 ),
-                onMarketingRemoveTemplate = { removed = it },
+                onRefresh = {},
+                onSelectSegment = {},
+                onCreateTemplate = { _, _, _, _, _ -> },
+                onDuplicateTemplate = {},
+                onRemoveTemplate = { removed = it },
+                onSaveFeedback = {},
             )
         }
-        compose.onNodeWithText("Marketing").performClick()
-        compose.onNodeWithText("Aviso").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Remover").performScrollTo().performClick()
+        compose.onNodeWithText("Aviso").assertIsDisplayed()
+        compose.onNodeWithText("Remover").performClick()
         compose.onNodeWithText("Remover modelo?").assertIsDisplayed()
         compose.onNodeWithText("Cancelar").performClick()
         compose.runOnIdle { assertEquals(null, removed) }
