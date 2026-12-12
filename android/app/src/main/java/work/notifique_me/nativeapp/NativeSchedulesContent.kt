@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import work.notifique_me.nativeapp.auth.NativeSchedule
 import work.notifique_me.nativeapp.auth.NativeScheduleTarget
@@ -47,7 +48,7 @@ internal fun NativeSchedulesContent(
     var editor by remember { mutableStateOf<NativeSchedule?>(null) }
     var createOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<NativeSchedule?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier = Modifier.testTag("admin-schedules-section"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Agendamentos", style = MaterialTheme.typography.titleLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedButton(onClick = onRefresh) { Text("Atualizar") }; Button(onClick = { createOpen = true }) { Text("Novo") } }

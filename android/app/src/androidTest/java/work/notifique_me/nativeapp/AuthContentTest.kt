@@ -273,7 +273,8 @@ class AuthContentTest {
             )
         }
         compose.onNodeWithText("Agendamentos").performScrollTo().performClick()
-        compose.onNodeWithText("Nenhum agendamento criado.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("admin-schedules-section").assertExists()
+        compose.onNodeWithText("Nenhum agendamento criado.").assertIsDisplayed()
         compose.onNodeWithText("Novo").assertIsDisplayed()
     }
 }
