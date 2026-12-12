@@ -39,6 +39,15 @@ internal data class NativeAdminGroup(
     val readRate: Int,
 )
 
+internal data class NativeAdminTemplate(
+    val id: Long,
+    val title: String,
+    val body: String,
+    val segment: String,
+    val category: String?,
+    val scope: String,
+)
+
 internal data class NativeAdminUiData(
     val users: List<NativeAdminUser> = emptyList(),
     val groups: List<NativeAdminGroup> = emptyList(),
@@ -49,6 +58,8 @@ internal data class NativeAdminUiData(
     val selectedMemberIds: Set<Long> = emptySet(),
     val pendingAction: String? = null,
     val error: String? = null,
+    val templates: List<NativeAdminTemplate> = emptyList(),
+    val feedbackSegments: List<String> = listOf("generic"),
 )
 
 internal sealed interface NativeAdminUiState {
@@ -116,7 +127,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         client.mutation("tenant.createUser", input)
     }
 
-    fun sendNotification(title: String, content: String, targetType: String, targetIds: Set<Long>) = mutate("send-notification") { client ->
+    fun sendNotification(title: String, content: String, targetType: String, targetIds: Set<Long>, feedbackSegment: String) = mutate("send-notification") { client ->
         val ids = JSONArray().apply { targetIds.forEach { put(it) } }
         client.mutation(
             "notifications.send",
@@ -125,6 +136,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                 .put("content", content)
                 .put("targetType", targetType)
                 .put("targetIds", ids)
+                .put("feedbackSegment", feedbackSegment)
                 .put("audience", "users"),
         )
     }
@@ -250,9 +262,13 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         val groupsResult = client.query("groups.list", JSONObject().put("limit", 200)) as? JSONObject
         val groups = groupsResult?.optJSONArray("data")?.objects().orEmpty().map(::parseGroup)
         val overview = client.query("groups.overview") as? JSONObject
+        val templates = (client.query("marketing.list") as? JSONArray)?.objects().orEmpty().map(::parseTemplate)
+        val feedbackSegments = (client.query("marketing.segmentsCatalog") as? JSONArray)?.toStringList().orEmpty().ifEmpty { listOf("generic") }
         return NativeAdminUiData(
             users = users,
             groups = groups,
+            templates = templates,
+            feedbackSegments = feedbackSegments,
             totalGroups = overview?.optInt("totalGroups", groups.size) ?: groups.size,
             groupedUsers = overview?.optInt("groupedUsers", 0) ?: 0,
             selectedGroupId = previous?.selectedGroupId,
@@ -280,6 +296,15 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         description = json.stringOrNull("description"),
         memberCount = json.optInt("memberCount"),
         readRate = json.optInt("readRate"),
+    )
+
+    private fun parseTemplate(json: JSONObject): NativeAdminTemplate = NativeAdminTemplate(
+        id = json.optLong("id"),
+        title = json.optString("title").ifBlank { "Modelo sem título" },
+        body = json.optString("body"),
+        segment = json.optString("segment").ifBlank { "generic" },
+        category = json.stringOrNull("category"),
+        scope = json.optString("scope").ifBlank { "personal" },
     )
 
     private fun setError(message: String) {

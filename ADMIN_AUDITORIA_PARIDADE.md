@@ -68,3 +68,9 @@ Também foi endurecido o contrato de `tenant.createUser` e `tenant.updateUser` p
 O CI `48916173479` executou com sucesso a suíte PostgreSQL de Usuários/Grupos no commit `3c1d908`, incluindo mutations reais, memberships, métricas, remoção, isolamento entre tenants/admins e ausência de `passwordHash` nos DTOs de criação/edição/listagem. A integração ao workflow e a correção de retorno seguro estão, portanto, validadas.
 
 A fronteira restante é operacional: sem staging/credenciais autorizados no sandbox, ainda não há evidência de uma sessão Android nativa instalada contra o serviço real. Essa confirmação permanece pendente antes de declarar paridade nativa total. A ordem seguinte é o compositor/envio ADMIN, com audiência, anexos, créditos e deliveries reais.
+
+## Atualização — compositor ADMIN em implementação incremental
+
+O compositor base foi integrado no commit `fbd3b67` com audiência `all/users/groups`, seleção de usuários/grupos reais e `notifications.send`. Nesta continuação, o Android passou a consultar `marketing.list` e `marketing.segmentsCatalog`, aplicar templates editáveis e transmitir `feedbackSegment` no payload existente. O teste instrumentado cobre a navegação, abertura da biblioteca e aplicação de modelo; o retry do Android CI `48916522991` também passou integralmente após uma falha transitória de teste preexistente.
+
+O estado permanece **parcial**: anexos nativos e lifecycle de upload, progresso/retry, retorno de sucesso mais rico e homologação operacional ainda estão pendentes. A linha da matriz de composição/envio não deve ser elevada a implementada/homologada até essas lacunas e a validação real de créditos, deliveries, escopos e isolamento.

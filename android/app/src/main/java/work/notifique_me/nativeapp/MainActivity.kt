@@ -239,7 +239,7 @@ internal fun AuthContent(
     onAdminLoadUserGroups: (Long) -> Unit = {},
     onAdminSaveUserGroups: (Long, Set<Long>) -> Unit = { _, _ -> },
     onAdminClearMembers: () -> Unit = {},
-    onAdminSendNotification: (String, String, String, Set<Long>) -> Unit = { _, _, _, _ -> },
+    onAdminSendNotification: (String, String, String, Set<Long>, String) -> Unit = { _, _, _, _, _ -> },
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},

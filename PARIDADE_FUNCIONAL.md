@@ -85,3 +85,11 @@ O typecheck local passou. A execução local foi necessariamente ignorada por au
 O CI geral `48916173479` aprovou a suíte de isolamento funcional em `server/routers/usersGroups.postgres.test.ts`, com dois tenants/admins, CRUD real, memberships, métricas, remoções, negativas cross-tenant/cross-admin e DTOs sem `passwordHash`. Portanto, os contratos backend estão **homologados no PostgreSQL isolado**.
 
 Isso não equivale, sozinho, a uma sessão Android nativa contra staging/aplicação implantada: esse ambiente autorizado e credenciais não estão disponíveis no sandbox. O estado de paridade do pacote Android permanece implementado/integrado/validado por CI, com homologação operacional nativa ainda pendente; nenhuma lacuna é mascarada por essa evidência backend.
+
+## Atualização — compositor ADMIN: templates e segmentos
+
+Antes desta alteração foi preservado o checkpoint remoto `backup/main-pre-composer-templates-segments-20261212`, apontando para o estado do compositor base no commit `fbd3b67`.
+
+O compositor Android agora consulta `marketing.list` e `marketing.segmentsCatalog` pelo `TrpcClient` autenticado, exibe busca e aplicação editável de modelos reais e permite selecionar o segmento de reações. O envio propaga `feedbackSegment` junto de `notifications.send`; destinatários, escopo, créditos, deliveries e fila continuam decididos pelo backend existente. Foi adicionada cobertura instrumentada para carregamento/aplicação de template e seleção de segmento.
+
+Esta fatia está implementada no código e integrada à navegação, mas permanece aguardando Android CI após a alteração, homologação operacional contra staging autorizado e as lacunas restantes do compositor: picker/upload nativo pelo lifecycle existente, estados ricos de progresso/retry, anexos reais e validação ponta a ponta de créditos/deliveries. Portanto composição/envio ainda não é paridade concluída.

@@ -150,3 +150,13 @@ O CI geral `48916173479` foi aprovado no commit `3c1d908`. O job PostgreSQL exec
 Com isso, os contratos e procedures de Usuários/Grupos estão **implementados, integrados, testados e homologados no backend PostgreSQL isolado**. A homologação de uma sessão Android nativa contra um ambiente de aplicação real continua separada e não é inferida pelo CI de caller; não há credenciais/staging autorizados disponíveis no sandbox. O pacote Android segue sem declaração de paridade total até essa confirmação operacional, quando disponível.
 
 O próximo conjunto funcional é o compositor/envio ADMIN, mantendo procedures existentes, anexos pelo lifecycle, créditos/deliveries e isolamento.
+
+## Atualização — compositor ADMIN: templates e segmentos
+
+Checkpoint remoto preservado antes da alteração: `backup/main-pre-composer-templates-segments-20261212`, no estado do commit `fbd3b67`.
+
+Foi integrada a segunda fatia nativa do compositor ADMIN. `NativeAdminViewModel` consulta `marketing.list` e `marketing.segmentsCatalog` usando a sessão protegida existente; `NativeAdminContent` oferece busca/aplicação editável de templates e seleção do segmento de reações; `notifications.send` recebe o `feedbackSegment` real sem mudança de contrato backend. Foi adicionada cobertura instrumentada para a renderização e aplicação desses dados.
+
+O Android CI anterior do compositor, `48916522991`, foi reexecutado de forma controlada após a falha transitória do teste preexistente `NativeInboxContentTest.largeInboxComposesRowsLazilyAndCanReachOlderItems`, que apresentou acesso multithread ao `SnapshotStateObserver`; o retry passou integralmente em API 26/API 36, debug, unit, lint, assemble e instrumentação. Esse resultado homologa o commit anterior `fbd3b67`, não esta nova alteração ainda.
+
+O pacote atual continua não concluído: ainda faltam anexos pelo picker/lifecycle `upload.createPutUrl`/PUT/`confirmPutUpload` ou fallback existente, progresso/retry/retorno de sucesso mais ricos e homologação operacional Android contra staging autorizado. FCM permanece desativado, nenhum endpoint fictício foi criado e nenhuma keystore/distribuição foi gerada.

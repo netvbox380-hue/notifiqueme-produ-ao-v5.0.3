@@ -9,6 +9,7 @@ import org.junit.Test
 import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.NativeLoginResult
 import work.notifique_me.nativeapp.auth.NativeAdminGroup
+import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
@@ -132,6 +133,32 @@ class AuthContentTest {
         compose.onNodeWithText("Enviar").performScrollTo().performClick()
         compose.onNodeWithText("Nova mensagem").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Enviar mensagem").assertIsNotEnabled()
+    }
+
+    @Test fun composerLoadsTemplateAndPassesSelectedFeedbackSegment() {
+        var sent: List<Any>? = null
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                adminState = NativeAdminUiState.Loaded(
+                    NativeAdminUiData(
+                        templates = listOf(NativeAdminTemplate(11, "Renovação", "Sua renovação vence hoje.", "streaming", "Avisos", "global")),
+                        feedbackSegments = listOf("generic", "streaming"),
+                    )
+                ),
+                onAdminSendNotification = { title, content, target, ids, segment -> sent = listOf(title, content, target, ids, segment) },
+            )
+        }
+
+        compose.onNodeWithText("Usuários/Grupos").performClick()
+        compose.onNodeWithText("Enviar").performScrollTo().performClick()
+        compose.onNodeWithText("Usar modelo").performScrollTo().performClick()
+        compose.onNodeWithText("Renovação").performScrollTo().performClick()
+        compose.onNodeWithText("streaming").performScrollTo().performClick()
+        compose.onNodeWithText("Nova mensagem").assertIsDisplayed()
+        compose.onNodeWithText("Enviar mensagem").assertIsNotEnabled()
+        compose.runOnIdle { assertNull(sent) }
     }
 
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {

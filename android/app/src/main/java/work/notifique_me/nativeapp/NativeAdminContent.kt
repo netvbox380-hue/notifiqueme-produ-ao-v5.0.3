@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import work.notifique_me.nativeapp.auth.NativeAdminGroup
+import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
@@ -50,7 +51,7 @@ internal fun NativeAdminContent(
     onLoadUserGroups: (Long) -> Unit,
     onSaveUserGroups: (Long, Set<Long>) -> Unit,
     onClearMembers: () -> Unit,
-    onSendNotification: (String, String, String, Set<Long>) -> Unit,
+    onSendNotification: (String, String, String, Set<Long>, String) -> Unit,
 ) {
     var tab by remember { mutableStateOf("users") }
     var search by remember { mutableStateOf("") }
@@ -237,13 +238,22 @@ private fun GroupsPanel(
 @Composable
 private fun SendPanel(
     data: NativeAdminUiData,
-    onSend: (String, String, String, Set<Long>) -> Unit,
+    onSend: (String, String, String, Set<Long>, String) -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var targetType by remember { mutableStateOf("all") }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var feedbackSegment by remember { mutableStateOf("generic") }
+    var templateSearch by remember { mutableStateOf("") }
+    var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+
+    val filteredTemplates = data.templates.filter { template ->
+        val query = templateSearch.trim().lowercase()
+        query.isBlank() || listOf(template.title, template.body, template.segment, template.category.orEmpty(), template.scope)
+            .joinToString(" ").lowercase().contains(query)
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Nova mensagem", style = MaterialTheme.typography.titleLarge)
@@ -251,6 +261,31 @@ private fun SendPanel(
             "O servidor valida escopo, créditos, deliveries e fila antes de aceitar o envio.",
             style = MaterialTheme.typography.bodySmall,
         )
+        OutlinedButton(onClick = { templateOpen = !templateOpen }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (templateOpen) "Ocultar modelos" else "Usar modelo")
+        }
+        if (templateOpen) {
+            OutlinedTextField(
+                value = templateSearch,
+                onValueChange = { templateSearch = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Buscar modelo") },
+                singleLine = true,
+            )
+            if (filteredTemplates.isEmpty()) {
+                Text("Nenhum modelo disponível no seu escopo.", style = MaterialTheme.typography.bodySmall)
+            } else {
+                filteredTemplates.forEach { template ->
+                    TemplateCard(template) {
+                        title = template.title
+                        content = template.body
+                        feedbackSegment = template.segment
+                        templateOpen = false
+                        templateSearch = ""
+                    }
+                }
+            }
+        }
         OutlinedTextField(
             value = title,
             onValueChange = { title = it },
@@ -273,6 +308,13 @@ private fun SendPanel(
             else OutlinedButton(onClick = { targetType = "users"; selectedIds = emptySet() }) { Text("Usuários") }
             if (targetType == "groups") Button(onClick = { targetType = "groups"; selectedIds = emptySet() }) { Text("Grupos") }
             else OutlinedButton(onClick = { targetType = "groups"; selectedIds = emptySet() }) { Text("Grupos") }
+        }
+        Text("Segmento de reações", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            data.feedbackSegments.forEach { segment ->
+                if (feedbackSegment == segment) Button(onClick = { feedbackSegment = segment }) { Text(segment) }
+                else OutlinedButton(onClick = { feedbackSegment = segment }) { Text(segment) }
+            }
         }
         if (targetType != "all") {
             val options = if (targetType == "users") data.users.map { it.id to it.name } else data.groups.map { it.id to it.name }
@@ -304,15 +346,31 @@ private fun SendPanel(
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    onSend(title.trim(), content.trim(), targetType, selectedIds)
+                    onSend(title.trim(), content.trim(), targetType, selectedIds, feedbackSegment)
                     title = ""
                     content = ""
                     targetType = "all"
                     selectedIds = emptySet()
+                    feedbackSegment = "generic"
                 }) { Text("Enviar") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
         )
+    }
+}
+
+@Composable
+private fun TemplateCard(template: NativeAdminTemplate, onApply: () -> Unit) {
+    Card(
+        onClick = onApply,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(template.title, style = MaterialTheme.typography.titleSmall)
+            Text(template.body, maxLines = 3, style = MaterialTheme.typography.bodySmall)
+            Text("${template.segment} • ${template.scope}${template.category?.let { " • $it" } ?: ""}", style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
