@@ -17,6 +17,7 @@ import {
 import { and, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { checkAndConsumeCredits } from "./credits";
+import { jsonbParam } from "./jsonb";
 import { getTenantStatusInfo } from "./tenantAccess";
 import { ENV } from "./env";
 import { enqueueJob, processJobs } from "./queue";
@@ -261,10 +262,10 @@ async function executeSchedules(limit: number) {
               priority: s.priority,
               createdBy: s.createdBy,
               targetType: s.targetType,
-              targetIds: s.targetIds,
+              targetIds: jsonbParam(s.targetIds),
               imageUrl: s.imageUrl,
               feedbackSegment: s.feedbackSegment || "generic",
-              feedbackOptions: Array.isArray(s.feedbackOptions) ? s.feedbackOptions : [],
+              feedbackOptions: jsonbParam(Array.isArray(s.feedbackOptions) ? s.feedbackOptions : []),
               scheduleId: s.id,
               isScheduled: true,
               createdAt: now as any,

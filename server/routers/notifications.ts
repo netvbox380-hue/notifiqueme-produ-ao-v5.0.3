@@ -19,6 +19,7 @@ import { checkAndConsumeCredits, getTenantPlanLimits } from "../_core/credits";
 import { storageGet } from "../storage";
 import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
+import { jsonbArrayExpr, jsonbParam } from "../_core/jsonb";
 import { enqueueJob, processJobs } from "../_core/queue";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
 import { confirmAuthorizedUploadBatch, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
@@ -216,6 +217,37 @@ function notificationScopeClause(ctx: any) {
   );
 }
 
+/**
+ * Outbox search: title/content plus the real recipient or group names.
+ * The term is always bound as a parameter; LIKE wildcards are escaped so a
+ * literal "%" or "_" never widens the caller's scope.
+ */
+export function notificationSearchClause(term: string) {
+  const pattern = `%${term.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
+  return sql`(
+    ${notifications.title} ILIKE ${pattern} ESCAPE '\\'
+    OR ${notifications.content} ILIKE ${pattern} ESCAPE '\\'
+    OR EXISTS (
+      SELECT 1
+      FROM jsonb_array_elements_text(${jsonbArrayExpr(notifications.targetIds)}) AS target_recipients(target_recipient_id)
+      JOIN users AS target_recipient ON target_recipient.id = target_recipient_id::int
+      WHERE target_recipient_id ~ '^[0-9]+$'
+        AND (
+          target_recipient.name ILIKE ${pattern} ESCAPE '\\'
+          OR target_recipient.email ILIKE ${pattern} ESCAPE '\\'
+          OR target_recipient."openId" ILIKE ${pattern} ESCAPE '\\'
+        )
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM jsonb_array_elements_text(${jsonbArrayExpr(notifications.targetIds)}) AS target_groups(target_group_id)
+      JOIN groups AS target_group ON target_group.id = target_group_id::int
+      WHERE target_group_id ~ '^[0-9]+$'
+        AND target_group.name ILIKE ${pattern} ESCAPE '\\'
+    )
+  )`;
+}
+
 export const notificationsRouter = router({
   list: protectedProcedure
     .input(
@@ -223,6 +255,7 @@ export const notificationsRouter = router({
         limit: z.number().min(1).max(200).default(100),
         offset: z.number().min(0).default(0),
         tenantId: z.number().optional().nullable(),
+        search: z.string().trim().max(120).optional(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -253,6 +286,9 @@ export const notificationsRouter = router({
         whereClauses.push(eq(notifications.tenantId, adminTenantId!));
         whereClauses.push(eq(notifications.createdBy, ctx.user.id));
       }
+
+      const searchTerm = input.search?.trim();
+      if (searchTerm) whereClauses.push(notificationSearchClause(searchTerm));
 
       const q = whereClauses.length ? base.where(and(...whereClauses)) : base;
 
@@ -908,10 +944,10 @@ export const notificationsRouter = router({
             targetType: input.targetType,
             // preserva a intenção original (IDs de usuários ou de grupos).
             // Os destinatários efetivos ficam em deliveries.
-            targetIds: input.targetType === "all" ? [] : input.targetIds,
+            targetIds: jsonbParam(input.targetType === "all" ? [] : input.targetIds),
             imageUrl: safeImage,
             feedbackSegment: feedbackSnapshot.segment,
-            feedbackOptions: feedbackSnapshot.options,
+            feedbackOptions: jsonbParam(feedbackSnapshot.options),
             isScheduled: false,
             scheduleId: null,
             isActive: true,

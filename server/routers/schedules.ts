@@ -8,6 +8,7 @@ import { assertPlanFeature } from "../_core/planFeatures";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
 import { resolveRecipientIds } from "../_core/recipientScope";
 import { confirmScheduleUpload, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
+import { jsonbParam } from "../_core/jsonb";
 
 /**
  * CRUD de schedules (executor do cron fica em system.runSchedules)
@@ -111,10 +112,10 @@ export const schedulesRouter = router({
           priority: input.priority,
           createdBy: ctx.user.id,
           targetType: input.targetType,
-          targetIds: input.targetIds,
+          targetIds: jsonbParam(input.targetIds),
           imageUrl: input.imageUrl,
           feedbackSegment: feedbackSnapshot.segment,
-          feedbackOptions: feedbackSnapshot.options,
+          feedbackOptions: jsonbParam(feedbackSnapshot.options),
           scheduledFor: input.scheduledFor,
           recurrence: input.recurrence,
           nextRunAt,
@@ -240,10 +241,10 @@ export const schedulesRouter = router({
           content: input.content,
           priority: input.priority,
           targetType: input.targetType,
-          targetIds: input.targetIds,
+          targetIds: jsonbParam(input.targetIds),
           imageUrl: input.imageUrl,
           feedbackSegment: feedbackSnapshot.segment,
-          feedbackOptions: feedbackSnapshot.options,
+          feedbackOptions: jsonbParam(feedbackSnapshot.options),
           scheduledFor: input.scheduledFor,
           recurrence: input.recurrence,
           nextRunAt,

@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { deliveries, notifications, schedules, users } from "../../drizzle/schema";
 import { sendPushToUsers } from "./push";
+import { jsonbParam } from "./jsonb";
 
 export type AdminAlertStatus = "sent" | "failed" | "partial" | "processing";
 
@@ -74,7 +75,7 @@ export async function createScheduleAdminAlert(params: {
       priority: params.status === "failed" || params.status === "partial" ? "important" : "normal",
       createdBy: creatorId,
       targetType: "users",
-      targetIds: [creatorId],
+      targetIds: jsonbParam([creatorId]),
       isScheduled: false,
       scheduledFor: null,
       recurrence: "none",

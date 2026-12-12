@@ -107,6 +107,7 @@ internal sealed interface NativeMessagesUiState {
         val purgeLoading: Boolean = false,
         val purgeMessage: String? = null,
         val error: String? = null,
+        val search: String = "",
     ) : NativeMessagesUiState
 }
 
@@ -139,13 +140,28 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
 
     fun refresh() = loadPage(0)
 
+    /**
+     * Global history search. The backend filters title, content, recipients and
+     * groups across every page; this client only forwards the term and keeps
+     * the authenticated admin/tenant scope decided by the server.
+     */
+    fun search(query: String) {
+        val normalized = query.trim().take(120)
+        val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
+        if (current.search == normalized) return
+        mutableState.value = current.copy(search = normalized, error = null)
+        loadPage(0)
+    }
+
     fun loadPage(requestedOffset: Int) {
         val mgr = manager ?: run {
             mutableState.value = NativeMessagesUiState.Failed("Servidor não configurado.")
             return
         }
         val offset = requestedOffset.coerceAtLeast(0)
-        val pageSize = (mutableState.value as? NativeMessagesUiState.Loaded)?.pageSize ?: 100
+        val previousLoaded = mutableState.value as? NativeMessagesUiState.Loaded
+        val pageSize = previousLoaded?.pageSize ?: 100
+        val searchTerm = previousLoaded?.search.orEmpty()
         if (busy) return
         busy = true
         val request = ++generation
@@ -156,10 +172,10 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             try {
                 val page = withContext(Dispatchers.IO) {
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
-                    val result = client.query(
-                        "notifications.list",
-                        JSONObject().put("limit", pageSize).put("offset", offset).put("tenantId", JSONObject.NULL),
-                    ) as? JSONObject ?: throw IllegalStateException("Resposta inválida do servidor.")
+                    val input = JSONObject().put("limit", pageSize).put("offset", offset).put("tenantId", JSONObject.NULL)
+                    if (searchTerm.isNotBlank()) input.put("search", searchTerm)
+                    val result = client.query("notifications.list", input)
+                        as? JSONObject ?: throw IllegalStateException("Resposta inválida do servidor.")
                     val rows = result.optJSONArray("data")?.objects().orEmpty().map(::parseMessage)
                     val feedback = if (rows.isEmpty()) emptyMap() else {
                         val response = client.query(
@@ -182,6 +198,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                         feedbackSummary = page.third,
                         pageLoading = false,
                         purgeMessage = (mutableState.value as? NativeMessagesUiState.Loaded)?.purgeMessage,
+                        search = searchTerm,
                     )
                     if (selectedId != null) loadDetails(selectedId)
                 }

@@ -105,12 +105,22 @@ export default function Notifications() {
   const tenantIdNum = isOwner ? (ownerTenantId ? Number(ownerTenantId) : null) : null;
   const ownerHasTenant = !isOwner || Boolean(tenantIdNum);
 
+  // Busca global do Histórico: o termo vai ao backend, que pesquisa título,
+  // conteúdo, destinatários e grupos em todo o escopo do usuário.
+  const [searchTerm, setSearchTerm] = useState("");
+  const [historySearch, setHistorySearch] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setHistorySearch(searchTerm.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
   // lista (enviadas)
   const listQuery = trpc.notifications.list.useQuery(
     {
       limit: 100,
       offset: 0,
       tenantId: isOwner ? (tenantIdNum ?? null) : null,
+      search: historySearch.length >= 2 ? historySearch : undefined,
     },
     {
       enabled: Boolean(userData) && ownerHasTenant,
@@ -167,7 +177,6 @@ export default function Notifications() {
   const [cleanupDays, setCleanupDays] = useState(30);
 
   // ✅ UI moderna: busca + expandir detalhes
-  const [searchTerm, setSearchTerm] = useState("");
   const [targetSearch, setTargetSearch] = useState("");
   const [targetPickerOpen, setTargetPickerOpen] = useState(false);
   const targetPickerRef = useRef<HTMLDivElement | null>(null);

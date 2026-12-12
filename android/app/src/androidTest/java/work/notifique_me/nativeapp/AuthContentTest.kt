@@ -332,14 +332,19 @@ class AuthContentTest {
         compose.runOnIdle { assertEquals(0, purgeCalls) }
     }
 
-    @Test fun adminHistorySearchFiltersLoadedPageLocally() {
+    @Test fun adminHistorySearchForwardsTermAndRendersServerResults() {
         val matching = NativeSentMessage(41, "Renovação", "Seu plano vence amanhã", null, "1 usuário", 1, 0, 0, 0)
         val other = NativeSentMessage(42, "Manutenção", "Janela neste domingo", null, "1 usuário", 1, 0, 0, 0)
+        val state = mutableStateOf<NativeMessagesUiState>(
+            NativeMessagesUiState.Loaded(messages = listOf(matching, other), total = 2),
+        )
+        val queries = mutableListOf<String>()
         compose.setContent {
             AuthContent(
                 state = AuthScreenState.SignedIn("Admin", "admin"),
                 onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
-                messagesState = NativeMessagesUiState.Loaded(messages = listOf(matching, other), total = 2),
+                messagesState = state.value,
+                onMessagesSearch = { queries += it },
             )
         }
 
@@ -347,10 +352,21 @@ class AuthContentTest {
         compose.onNodeWithText("Renovação").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Manutenção").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("admin-history-search").performTextInput("renovação")
+        compose.waitUntil(5_000) { queries.contains("renovação") }
+
+        compose.runOnIdle {
+            state.value = NativeMessagesUiState.Loaded(
+                messages = listOf(matching), total = 1, search = "renovação",
+            )
+        }
+        compose.waitForIdle()
         compose.onNodeWithText("Renovação").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Manutenção").assertDoesNotExist()
-        compose.onNodeWithTag("admin-history-search").performTextClearance()
-        compose.onNodeWithTag("admin-history-search").performTextInput("inexistente")
+
+        compose.runOnIdle {
+            state.value = NativeMessagesUiState.Loaded(messages = emptyList(), total = 0, search = "inexistente")
+        }
+        compose.waitForIdle()
         compose.onNodeWithText("Nenhuma mensagem corresponde à busca.").assertIsDisplayed()
     }
 

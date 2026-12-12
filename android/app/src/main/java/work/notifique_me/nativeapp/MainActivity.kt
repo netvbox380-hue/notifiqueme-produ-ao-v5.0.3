@@ -226,6 +226,7 @@ private fun NotifiqueMeApp(
         onMessagesPreviousPage = messagesModel::previousPage,
         onMessagesNextPage = messagesModel::nextPage,
         onMessagesPurge = messagesModel::purgeSent,
+        onMessagesSearch = messagesModel::search,
         onMessageDetails = messagesModel::openDetails,
         onCloseMessageDetails = messagesModel::closeDetails,
         onOpenAttachment = messagesModel::openAttachment,
@@ -329,6 +330,7 @@ internal fun AuthContent(
     onMessagesPreviousPage: () -> Unit = {},
     onMessagesNextPage: () -> Unit = {},
     onMessagesPurge: (String, String?, String?, Int?) -> Unit = { _, _, _, _ -> },
+    onMessagesSearch: (String) -> Unit = {},
     onMessageDetails: (Long) -> Unit = {},
     onCloseMessageDetails: () -> Unit = {},
     onOpenAttachment: (NativeInboxAttachment) -> Unit = {},
@@ -496,6 +498,7 @@ internal fun AuthContent(
                                             onCloseDetails = onCloseMessageDetails,
                                             onOpenAttachment = onOpenAttachment,
                                             onCloseAttachmentPreview = onCloseAttachmentPreview,
+                                            onHistorySearch = onMessagesSearch,
                                         )
                                         "schedules" -> NativeSchedulesContent(
                                             state = schedulesState,
@@ -949,6 +952,7 @@ private fun NativeMessagesContent(
     onCloseDetails: () -> Unit,
     onOpenAttachment: (NativeInboxAttachment) -> Unit,
     onCloseAttachmentPreview: () -> Unit,
+    onHistorySearch: (String) -> Unit = {},
 ) {
     var purgeOpen by remember { mutableStateOf(false) }
     var purgeMode by remember { mutableStateOf("all") }
@@ -958,6 +962,14 @@ private fun NativeMessagesContent(
     var purgeConfirmation by remember { mutableStateOf("") }
     var purgeValidationError by remember { mutableStateOf<String?>(null) }
     var historySearch by remember { mutableStateOf("") }
+    LaunchedEffect(historySearch) {
+        val term = historySearch.trim()
+        val applied = (state as? NativeMessagesUiState.Loaded)?.search.orEmpty()
+        if (term != applied) {
+            kotlinx.coroutines.delay(300)
+            onHistorySearch(term)
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Mensagens enviadas", style = MaterialTheme.typography.titleLarge)
         when (state) {
@@ -976,7 +988,7 @@ private fun NativeMessagesContent(
                 OutlinedTextField(
                     value = historySearch,
                     onValueChange = { historySearch = it.take(120) },
-                    label = { Text("Buscar nesta página") },
+                    label = { Text("Buscar em todo o histórico") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("admin-history-search"),
                 )
@@ -1104,13 +1116,10 @@ private fun NativeMessagesContent(
                         Text("Nenhuma entrega registrada para esta mensagem.")
                     }
                 } else {
-                    val normalizedSearch = historySearch.trim().lowercase()
-                    val visibleMessages = state.messages.filter { message ->
-                        normalizedSearch.isBlank() || listOf(message.title, message.content, message.recipientLabel)
-                            .any { it.lowercase().contains(normalizedSearch) }
-                    }
+                    // Results are already filtered by the backend across every page.
+                    val visibleMessages = state.messages
                     if (visibleMessages.isEmpty()) {
-                        Text(if (state.messages.isEmpty()) "Você ainda não enviou mensagens." else "Nenhuma mensagem corresponde à busca.")
+                        Text(if (state.search.isBlank()) "Você ainda não enviou mensagens." else "Nenhuma mensagem corresponde à busca.")
                     } else visibleMessages.forEach { message ->
                         NativeSentMessageCard(message, onOpenDetails, state.feedbackSummary[message.id])
                     }
