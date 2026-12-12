@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import work.notifique_me.nativeapp.auth.NativeBillingData
 import work.notifique_me.nativeapp.auth.NativeBillingUiState
+import java.util.Locale
 
 @Composable
 internal fun NativeBillingContent(
@@ -83,7 +84,7 @@ private fun BillingLoaded(data: NativeBillingData, onRefresh: () -> Unit, onPlan
             if (data.history.isEmpty()) Text("Nenhuma movimentação registrada.")
             else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 data.history.forEach { payment ->
-                    Text("${payment.kind.uppercase()} — R$ ${"%.2f".format(payment.amountCents / 100.0)} — ${payment.status}")
+                    Text("${payment.kind.uppercase()} — R$ ${String.format(Locale("pt", "BR"), "%.2f", payment.amountCents / 100.0)} — ${payment.status}")
                     payment.createdAt?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
