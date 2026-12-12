@@ -326,3 +326,10 @@ No commit `29bdfaf`, `NativeManagementViewModel` passou a usar os contratos reai
 O Android CI `49009776012` aprovou o commit `29bdfaf` em debug/unit/lint/assemble e instrumentação API 26/API 36. No commit `ab846ff`, debug e API 26 passaram, mas dois testes preexistentes de Inbox falharam transitoriamente no API 36 com `SnapshotStateObserver` multithread. O retry dos jobs falhos no mesmo workflow (`49010432490`, job API 36 `150749769876`) passou, assim como API 26/debug; o CI geral `49010432531` passou. A falha transitória não apontou para a alteração de gestão e não motivou mudança de teste/produção.
 
 Estado: tenants e admins OWNER/RESELLER estão **implementados, integrados e homologados por CI**. Continuam pendentes branding/logo, atualização completa de tenant (status/plano/nome), vencimento direto, métricas e homologação operacional com contas, staging e dados autorizados. O Android local continua sem Gradle/SDK/ADB/emulador; APK/AAB release segue bloqueado pela keystore oficial.
+
+
+## Atualização — edição e vencimento de tenants Owner/Reseller
+
+O commit `746c431` completou a fatia de edição básica e vencimento direto na gestão nativa. `NativeManagementViewModel` chama apenas `superadmin.updateTenant`/`superadmin.setExpiryDate` para OWNER e `reseller.updateTenant`/`reseller.setExpiryDate` para RESELLER; a UI valida formato básico de plano/status/data, sem substituir as validações server-side.
+
+O Android CI `49011627883` passou em debug/unit/lint/assemble, APK instrumentado e Compose API 26/API 36. O CI geral disparado para o estado de documentação anterior também permaneceu aprovado. Ainda faltam branding/logo e suporte, métricas equivalentes, atualização completa de admins e homologação operacional contra staging/contas autorizadas.

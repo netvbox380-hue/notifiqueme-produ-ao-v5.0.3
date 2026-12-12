@@ -155,3 +155,10 @@ A autorização de escopo não é replicada como segurança no Android: `assertT
 Evidência: Android CI `49009776012` passou no commit de tenants; o CI de admins `49010432490` passou após retry controlado da falha transitória de `SnapshotStateObserver` em dois testes preexistentes de Inbox API 36; CI geral `49010432531` também passou. Estado: **implementado/integrado/homologado por CI**, não homologado operacionalmente.
 
 Pendências OWNER/RESELLER: editar tenant completo (nome, plano, status), vencimento direto, branding/logo e campos de suporte, métricas/superfície equivalente, atualização de admins/email/tenant, e sessão contra staging com contas reais. A PWA continua preservada; nenhum endpoint fictício, WebView, FCM, token em URL ou permissão nova foi introduzido.
+
+
+## Atualização — edição básica e vencimento de tenants
+
+O commit `746c431` integrou à tela nativa de OWNER/RESELLER os contratos existentes `superadmin.updateTenant`, `reseller.updateTenant`, `superadmin.setExpiryDate` e `reseller.setExpiryDate`. A UI permite nome/plano/status e data UTC `AAAA-MM-DD`, inclusive limpar vencimento; não há regra de autorização duplicada no Android.
+
+O Android CI `49011627883` passou debug/unit/lint/assemble e instrumentação Compose API 26/API 36. Estado: **implementado, integrado, testado e homologado por CI**. Branding/logo, campos de suporte, métricas e homologação operacional real continuam pendentes.

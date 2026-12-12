@@ -212,3 +212,10 @@ O commit `29bdfaf` adicionou à gestão nativa de OWNER e RESELLER as operaçõe
 O commit `ab846ff` adicionou criação de admins, reset de senha e remoção/rebaixamento. OWNER chama `superadmin.createAdmin`, `superadmin.resetAdminPassword` e `superadmin.deleteAdmin`; RESELLER chama os equivalentes `reseller.*`. A senha não é persistida pelo cliente; a revogação de sessões/dispositivos permanece server-side. Billing não foi exposto a nenhum desses perfis.
 
 Android CI `49009776012` passou no primeiro commit em debug/unit/lint/assemble e instrumentação API 26/API 36. O commit de admins teve uma falha transitória somente em dois testes preexistentes de `NativeInboxContentTest` no API 36 (`SnapshotStateObserver` multithread); debug e API 26 passaram. O retry do mesmo workflow, `49010432490`, passou integralmente em API 26/API 36. CI geral `49010432531` também passou. Estado: **tenants e admins implementados, integrados e homologados por CI**. Ainda faltam branding/logo, atualização de tenants/status/plano, vencimento direto, métricas e homologação operacional com contas reais/staging; não se declara paridade total nem homologação operacional.
+
+
+## Atualização — edição e vencimento nativos de tenants
+
+O commit `746c431` adicionou os formulários nativos de edição básica (`name`, `plan`, `status`) e vencimento direto (`AAAA-MM-DD` UTC, inclusive remoção) para tenants Owner/Reseller. OWNER usa `superadmin.updateTenant`/`superadmin.setExpiryDate`; RESELLER usa `reseller.updateTenant`/`reseller.setExpiryDate`. A validação completa e o isolamento permanecem nos routers; o cliente não altera regras de status ou datas por conta própria.
+
+O Android CI `49011627883` passou integralmente em debug/unit/lint/assemble e Compose API 26/API 36. A fatia está **implementada, integrada, testada e homologada por CI**, mas ainda não há homologação operacional contra staging/contas reais. Branding, logo/storage, métricas e edição completa de admins continuam pendentes.
