@@ -1,4 +1,183 @@
+# Notifique-me — relatório cumulativo de finalização
 
+Atualizado em 11/12/2026.
+
+## Ponto de partida verificado
+
+- Repositório: `netvbox380-hue/notifiqueme-produ-ao-v5.0.3`.
+- Branch de trabalho: `main`.
+- SHA inicial remoto e local: `fb0b16d5f1012a9561d190e99c768ce4e69de06a`.
+- Estado inicial: branch sincronizada e working tree limpo.
+- Checkpoint remoto preservado: `backup/main-pre-finalization-audit-20261211` no SHA inicial.
+- CI do SHA inicial: workflows Web e Android aprovados.
+- Baseline local Web: `npm run check` aprovado; Vitest aprovado com 145 testes, 59 skips e 0 falhas.
+- Primeiro checkpoint pós-validação: `backup/main-pre-management-ci-approved-20261211` em `0536b82f672b40dbe4be15e343e71099736ccea9`.
+- Checkpoint pré-operações administrativas nativas: `backup/main-pre-admin-native-operations-20261211` em `b4ecb47a8129f8c2b5365f431b30669d8fdb1685`.
+
+## Ambiente
+
+Disponíveis: Git, GitHub CLI autenticado, Node.js 22.23.4, npm 10.9.9, Java runtime 21.
+
+Não disponíveis neste sandbox: `javac`, Gradle, Android SDK, Build Tools, ADB e emulador. A validação Android permanece delegada ao GitHub Actions, que instala JDK 17, Gradle 8.11.1, SDK e emuladores API 26/36.
+
+## Inventário funcional inicial
+
+### Web
+
+Rotas verificadas: login, Inbox do usuário, dashboard, usuários, grupos, mensagens/conversas, agendamentos, histórico, logs, segurança, marketing, indicações, assinatura e área Owner/SuperAdmin.
+
+Procedures backend verificadas incluem operações de tenant, usuários, grupos, notificações, uploads, schedules, marketing, segurança, reseller e superadmin.
+
+### Android existente
+
+Implementado e homologado no ponto de partida: autenticação nativa com sessão protegida, Inbox autenticada com paginação/auto-leitura, sincronização autenticada, notificações locais, preview de imagens/anexos, dashboard por perfil e consulta de mensagens enviadas/detalhes para admin.
+
+Lacuna principal confirmada: owner e reseller exibiam apenas um dashboard genérico, apesar de existirem consultas backend autorizadas para gestão. Não foi ativado FCM nem alterada a estratégia de entrega.
+
+## Alterações realizadas nesta etapa
+
+### Owner e reseller — gestão nativa
+
+Classificação: **Implementado / Integrado**; aguardando compilação Android no CI.
+
+Arquivos:
+
+- `android/app/src/main/java/work/notifique_me/nativeapp/auth/NativeManagementViewModel.kt`
+- `android/app/src/main/java/work/notifique_me/nativeapp/MainActivity.kt`
+- `FINALIZACAO_PROGRESSO.md`
+
+Implementação:
+
+- Owner consulta `superadmin.listTenants` e `superadmin.listAllUsers`.
+- Reseller consulta `reseller.listTenants` e `reseller.listAdmins`.
+- A Activity agora apresenta navegação nativa entre Dashboard e Gestão para esses perfis.
+- A UI possui estados de carregamento, erro, vazio e atualização explícita.
+- Nenhuma permissão foi ampliada; escopo, sessão e dispositivo continuam sendo validados pelo backend e pelo cliente tRPC existente.
+
+Testes desta etapa: Android CI `48896627051` aprovado. O job debug aprovou `testDebugUnitTest`, lint, assembleDebug, APK de instrumentação e verificação do applicationId; os testes instrumentados passaram em API 26 e API 36. A verificação local continua limitada pela ausência de Gradle/SDK neste sandbox.
+
+## Pendências prioritárias
+
+1. Adicionar operações de criação/edição/remoção e formulários nativos para tenant, usuários e admins, respeitando os contratos já existentes.
+2. Completar a experiência admin: usuários, grupos, composição/envio, agendamento, histórico, logs, marketing, segurança e assinatura.
+3. Implementar mídias de áudio/vídeo com streaming/Range e autenticação.
+4. Auditar e corrigir a divergência de logo no fluxo de criação de tenant por reseller.
+5. Investigar `reseller.getStats.totalNotifications` e a regra correta de contagem.
+6. Corrigir ou documentar a visibilidade Web de menus owner para handlers que exigem escopo de tenant.
+7. Executar CI Android e homologação ponta a ponta; gerar APK/AAB somente com keystore oficial disponível e autorização de distribuição.
+
+Nenhuma pendência acima deve ser apresentada como concluída antes de integração e validação.
+
+## Atualização — estatística do reseller
+
+Classificação: **Implementado / Integrado / Testado localmente**.
+
+O procedimento `reseller.getStats` deixou de retornar `totalNotifications: 0`. A contagem agora usa `notifications INNER JOIN tenants` e filtra pelo `resellerId` da revenda autenticada, preservando isolamento entre revendas e tenants. A alteração foi validada com `npm run check` e Vitest: 145 testes aprovados e 59 ignorados, sem falhas. O CI geral `48897516546` também foi aprovado, incluindo typecheck, build, bootstrap/idempotência PostgreSQL e regressões de segurança, Inbox e mídia.
+
+
+## Atualização — auditoria e mídia nativa do perfil USER
+
+Checkpoint remoto criado antes das alterações: `backup/main-pre-user-native-media-20261211`, apontando para o SHA `837bec7a554c9c7693d431af63e0b5d66b3392fb`.
+
+A matriz comparativa oficial foi criada em `PARIDADE_FUNCIONAL.md`, baseada diretamente em `client/src/pages/UserNotifications.tsx`, `client/src/components/MediaViewer.tsx`, `NativeInboxContent.kt`, `NativeInboxViewModel.kt`, `NativeMediaClient.kt` e nos contratos do backend. Ela registra comportamento PWA, procedure, estado Android, arquivos, testes, homologação e lacunas, sem considerar botões decorativos como paridade.
+
+### Mídia autenticada Android
+
+Classificação: **Implementado / Integrado; aguardando Android CI e homologação de playback real**.
+
+Arquivos alterados: `NativeMediaClient.kt`, `NativeInboxViewModel.kt`, `NativeInboxContent.kt`, `MainActivity.kt`, `NativeMediaClientTest.kt` e `NativeInboxContentTest.kt`.
+
+Vídeo e áudio protegidos usam o endpoint já existente `/api/media?fileKey=...`, mantendo `Authorization` e `x-native-device` somente em memória. O `VideoView`/`MediaPlayer` nativo recebe headers sem token na URL e pode emitir requisições `Range`; o backend já preserva autorização de tenant/entrega e `206 Partial Content`. Mensagens e anexos agora oferecem `Reproduzir vídeo` ou `Ouvir áudio`; o diálogo tem carregamento, erro, retry e fechamento, sem WebView e sem endpoint novo. Formatos genéricos continuam explicitamente indisponíveis; não foram criadas operações simuladas.
+
+Testes unitários cobrem classificação de áudio e não exposição do token na URL; teste instrumentado cobre a ação real de vídeo e garante que não seja tratado como imagem. `git diff --check` foi aprovado. A compilação Android local não é possível neste sandbox porque `javac`, Gradle, Android SDK, Build Tools, ADB e emulador não estão disponíveis; o workflow oficial permanece obrigatório.
+
+O Android CI `48908642875` foi aprovado integralmente: testes unitários, lint, `assembleDebug`, APK de instrumentação e instrumentação Compose em API 26 e API 36. As advertências do GitHub Actions sobre versões Node 20/setup-java v4 são avisos da infraestrutura e não falhas do produto.
+
+### Linkificação segura do conteúdo USER
+
+Após o checkpoint `backup/main-post-user-media-pre-linkify-20261211` no SHA `abd58cccece46c320cec33a53b856261269519a0`, o cartão Android passou a reproduzir a regra da PWA para URLs `http://`, `https://` e `www.`. A implementação preserva texto e pontuação, remove pontuação final comum da âncora, aceita somente esquemas HTTP(S) ao abrir o navegador e mantém o clique do link separado da ação de marcar a mensagem como lida.
+
+Esta alteração aguardava um novo Android CI antes de ser considerada homologada. Depois dela, as pendências USER ficam restritas à homologação de playback real com arquivos privados e `206 Partial Content`; a matriz ADMIN, OWNER e Reseller só deve avançar após essa confirmação.
+
+## Atualização — homologação da linkificação USER
+
+O checkpoint `backup/main-pre-linkify-test-fixture-20261211` preserva o estado anterior à correção da fixture instrumentada. O commit `199365ae38067198e3642d3f3f255c45b47e8742` tornou explícita a seleção da aba `Todas` e a rolagem até o cartão lido antes da asserção de URL; não houve alteração de produção nessa correção.
+
+O Android CI `48911011067` foi aprovado integralmente no commit `199365a`: compilação, testes unitários, lint, `assembleDebug`, APK instrumentado e testes Compose em API 26 e API 36. A linkificação segura do conteúdo USER está, portanto, **implementada, integrada, testada e homologada**. Os avisos de depreciação Node 20/setup-java v4 pertencem à infraestrutura do workflow e não reprovaram o produto.
+
+Com o conjunto USER fechado, permanecem como pendências funcionais reais: homologar playback de vídeo e áudio privados com arquivos reais e resposta `206 Partial Content`; confirmar essa reprodução em ambiente autenticado de homologação; e as lacunas explicitamente parciais da matriz, como remetente que não existe no modelo nativo atual, formatos genéricos de anexo e informações auxiliares de conta. A auditoria ADMIN passa a ser a próxima frente; OWNER e Reseller seguem depois da conclusão das operações administrativas aplicáveis.
+
+## Atualização — auditoria comparativa ADMIN
+
+Foi concluída a auditoria paralela das nove áreas administrativas da PWA: Usuários, Grupos, composição/envio, Histórico, Agendamentos, Logs, Marketing, Segurança e Assinatura/cobrança. O registro detalhado está em `ADMIN_AUDITORIA_PARIDADE.md`.
+
+Resultado: o Android possui somente uma fatia real de leitura de mensagens enviadas para `admin`, usando `notifications.list` e `notifications.deliveryMap`; owner/reseller possuem gestão read-only genérica. Não há paridade nativa completa nas demais áreas. Cards de dashboard, `getSubscription` incidental do Inbox e consultas genéricas de gestão não foram contados como telas equivalentes.
+
+A auditoria também identificou riscos que devem preceder novas telas: DTOs administrativos amplos potencialmente expondo `passwordHash`/segredos, divergências de escopo PWA/backend, procedures órfãs em `server/routers/users.ts`, validação de segmentos de Marketing, diferenças de escopo em schedules owner e inconsistências de UI para reseller. A ordem aprovada é corrigir contratos/DTOs e testes de isolamento, depois Usuários/Grupos, composição/envio e as demais áreas. O Android continuará sem WebView, sem FCM e usando a sessão protegida existente.
+
+## Atualização — minimização dos DTOs administrativos e CI geral
+
+O commit `173b58e59448d30fcf95058c02acc0bcd9c8f843` corrigiu os contratos de `tenant.listMyUsers`, `superadmin.listAdmins` e `superadmin.listAllUsers` para projeções explícitas. Os campos funcionais necessários foram preservados — IDs, tenant/creator IDs, login, nome, email, role, dados de anúncio e datas — e `passwordHash` deixou de fazer parte das três respostas. Nenhuma permissão, autenticação, sessão, estratégia de entrega ou contrato da PWA foi ampliado.
+
+O CI geral `48912993952` foi aprovado integralmente: typecheck, testes unitários/integrados, build de produção e regressões PostgreSQL de bootstrap/idempotência, rate limit, refresh nativo, autenticação HTTP, isolamento do Inbox, reset/revogação de sessão, controle de acesso de mídia e recuperação após indisponibilidade. O aviso de depreciação de Node 20 pertence à infraestrutura do workflow e não é falha do produto.
+
+Esta correção de segurança está implementada, integrada, testada e homologada no backend. A próxima frente funcional continua sendo Usuários e Grupos nativos para admin de tenant; playback privado real de áudio/vídeo com arquivos reais e `206 Partial Content` permanece uma pendência USER separada. As áreas administrativas ainda não implementadas não são consideradas concluídas.
+
+## Atualização — Usuários e Grupos nativos para ADMIN
+
+Checkpoint remoto preservado antes desta frente: `backup/main-pre-admin-users-groups-20261211`, apontando para o SHA `399ed081fe5343487544acf61adadedb6c95c05b`.
+
+O pacote nativo foi implementado e integrado nos commits `575bdfc` e `3fa80b3`. O Android agora possui navegação ADMIN entre Dashboard, Mensagens e Usuários/Grupos; lista, busca, criação, edição e remoção de usuários; criação, edição e remoção de grupos; vínculo de membros por grupo; e edição dos grupos de cada usuário. Todas as operações usam procedures existentes (`tenant.listMyUsers`, `tenant.createUser/updateUser/deleteUser`, `tenant.getUserGroups/setUserGroups`, `groups.list/overview/create/update/delete/getMembers/setMembers`), com sessão tRPC/Keystore e autorização/isolamento mantidos no backend.
+
+Não foi usado WebView, FCM, endpoint fictício ou permissão ampliada. Senhas de criação são enviadas somente na chamada autenticada e não são copiadas, exibidas novamente nem persistidas pelo Android. Uma revisão corrigiu o primeiro wiring do botão de grupos do usuário, que passou a usar os contratos `tenant.*` corretos, separado de `groups.*` para membros do grupo.
+
+O Android CI `48915159109` foi aprovado integralmente: debug/unit tests, lint, assembleDebug, APK instrumentado e instrumentação Compose em API 26 e API 36. O pacote está **implementado, integrado e validado pelo CI**; ainda não deve ser declarado paridade ADMIN concluída até a homologação funcional ponta a ponta com tenant/admin autenticados, dados isolados e mutations reais. Playback privado USER continua pendente separadamente.
+
+
+## Atualização — homologação automatizada de Usuários e Grupos
+
+Antes da alteração foram preservados os checkpoints remotos `backup/main-pre-users-groups-functional-homologation-20261212015506` e `backup/main-pre-users-groups-ci-integration-20261212015701`. Foi adicionada a suíte `server/routers/usersGroups.postgres.test.ts`, integrada ao job PostgreSQL oficial em `.github/workflows/ci.yml`.
+
+A suíte usa PostgreSQL isolado, dois tenants, dois admins, dispositivos confiáveis e mutations reais. Ela percorre criação/listagem/edição/remoção de usuários, criação/edição/remoção de grupos, vínculos pelos dois procedimentos (`tenant.setUserGroups` e `groups.setMembers`), leitura de membros, métricas e tentativas cruzadas entre tenants/admins, esperando `NOT_FOUND`/`BAD_REQUEST` sem vazamento.
+
+Durante essa frente também foi corrigido o retorno de `tenant.createUser` e `tenant.updateUser`: `passwordHash` é removido antes da resposta, mantendo os campos funcionais. `npm run check` passou localmente; a suíte foi coletada pelo Vitest, mas ficou skip no sandbox porque não há `DATABASE_URL`/PostgreSQL isolado. Portanto, Usuários/Grupos continuam **implementados, integrados e aguardando homologação funcional CI**, não concluídos para paridade total até o CI PostgreSQL executar essa suíte com sucesso.
+
+
+## Atualização — homologação PostgreSQL de Usuários e Grupos concluída
+
+O CI geral `48916173479` foi aprovado no commit `3c1d908`. O job PostgreSQL executou com sucesso a suíte `server/routers/usersGroups.postgres.test.ts`, cobrindo dois tenants, dois admins, CRUD real, memberships pelos dois caminhos, métricas, remoções, negativas cross-tenant/cross-admin e ausência de `passwordHash` nos retornos. Typecheck, testes unitários/integrados e build também passaram.
+
+Com isso, os contratos e procedures de Usuários/Grupos estão **implementados, integrados, testados e homologados no backend PostgreSQL isolado**. A homologação de uma sessão Android nativa contra um ambiente de aplicação real continua separada e não é inferida pelo CI de caller; não há credenciais/staging autorizados disponíveis no sandbox. O pacote Android segue sem declaração de paridade total até essa confirmação operacional, quando disponível.
+
+O próximo conjunto funcional é o compositor/envio ADMIN, mantendo procedures existentes, anexos pelo lifecycle, créditos/deliveries e isolamento.
+
+## Atualização — compositor ADMIN: templates e segmentos
+
+Checkpoint remoto preservado antes da alteração: `backup/main-pre-composer-templates-segments-20261212`, no estado do commit `fbd3b67`.
+
+Foi integrada a segunda fatia nativa do compositor ADMIN. `NativeAdminViewModel` consulta `marketing.list` e `marketing.segmentsCatalog` usando a sessão protegida existente; `NativeAdminContent` oferece busca/aplicação editável de templates e seleção do segmento de reações; `notifications.send` recebe o `feedbackSegment` real sem mudança de contrato backend. Foi adicionada cobertura instrumentada para a renderização e aplicação desses dados.
+
+O Android CI anterior do compositor, `48916522991`, foi reexecutado de forma controlada após a falha transitória do teste preexistente `NativeInboxContentTest.largeInboxComposesRowsLazilyAndCanReachOlderItems`, que apresentou acesso multithread ao `SnapshotStateObserver`; o retry passou integralmente em API 26/API 36, debug, unit, lint, assemble e instrumentação. Esse resultado homologa o commit anterior `fbd3b67`, não esta nova alteração ainda.
+
+O pacote atual continua não concluído: ainda faltam anexos pelo picker/lifecycle `upload.createPutUrl`/PUT/`confirmPutUpload` ou fallback existente, progresso/retry/retorno de sucesso mais ricos e homologação operacional Android contra staging autorizado. FCM permanece desativado, nenhum endpoint fictício foi criado e nenhuma keystore/distribuição foi gerada.
+
+## Atualização — anexos nativos do compositor
+
+Checkpoint remoto preservado antes da frente: `backup/main-pre-native-composer-attachments-20261212`. O compositor passou a usar o picker Android `OpenMultipleDocuments`, com até 20 itens, fila sequencial, estado de progresso, erro e remoção. O lifecycle preferencial é `upload.createPutUrl` → PUT na URL presignada com os headers exigidos → `upload.confirmPutUpload`; o fallback é a procedure existente `upload.upload` em base64 somente para erro `PRECONDITION_FAILED` e arquivos até 4 MB. Nenhum token é persistido fora da memória e os bytes são zerados após cada tentativa.
+
+`notifications.send` recebe as `attachmentFileKeys` reais e o primeiro arquivo em `imageUrl`, preservando validação server-side de tenant, tamanho, autoria, créditos e deliveries. Foi adicionado teste instrumentado para anexo visível e bloqueio durante upload. A implementação ainda aguarda o Android CI desta alteração e homologação contra armazenamento/staging autorizados; não deve ser declarada concluída antes dessas evidências.
+
+O estado de envio também foi endurecido: a UI mantém título, mensagem e anexos enquanto a mutation está pendente ou falha e só limpa o formulário após o backend confirmar que a mensagem foi aceita e encaminhada para a fila. A confirmação é visível no painel; não há alegação de entrega remota instantânea.
+
+
+## Atualização — CI final do compositor e detalhe de feedback no Histórico
+
+O commit `e7fd0b2` preservou o formulário até a aceitação explícita de `notifications.send`. Os workflows finais desse estado passaram integralmente: Android `48920134151` (debug/unit/lint/assemble, APK de instrumentação e Compose API 26/API 36) e CI geral `48920134155` (typecheck, testes, build, PostgreSQL, isolamento e recuperação). Os avisos de depreciação do GitHub Actions não são falhas do produto.
+
+Antes da próxima alteração relevante foi criado o checkpoint remoto `backup/main-pre-admin-history-20261212`. A leitura do `notifications.deliveryMap` nativo foi ampliada para exibir o `feedback` de cada destinatário, agrupar suas contagens no resumo e mostrar os grupos resolvidos pelo backend. A alteração reutiliza o contrato e o escopo existentes, sem ampliar permissões ou introduzir procedure fictícia. O purge permanece pendente porque o contrato exige `z.date` e o cliente nativo ainda não possui transporte de datas coberto por teste.
+
+
+Os CIs do commit `e454d89` também passaram integralmente: geral `48920899148` e Android `48920899156`, com typecheck/testes/build/PostgreSQL e debug/unit/lint/assemble/instrumentação API 26/API 36. Portanto, a exposição de feedback/grupos no detalhe do Histórico está compilada e homologada por CI; a homologação operacional com serviço/credenciais autorizados continua pendente.
 
 ## Atualização — homologação PostgreSQL do compositor ADMIN
 
