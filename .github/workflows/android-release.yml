@@ -104,6 +104,43 @@ jobs:
             exit 1
           fi
           echo "Certificado confere com a chave oficial (SHA-1 e SHA-256)."
+      - name: Configure and validate Firebase Release client
+        shell: bash
+        env:
+          FIREBASE_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_JSON: ${{ runner.temp }}/google-services-release.json
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "${FIREBASE_JSON_BASE64:-}" ]]; then
+            echo "Secret ANDROID_GOOGLE_SERVICES_JSON_BASE64 ausente." >&2
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_JSON_BASE64" | base64 --decode > "$FIREBASE_JSON"
+          python3 - "$FIREBASE_JSON" <<'PY'
+          import json, sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_text())
+          project = data.get("project_info") or {}
+          if not project.get("project_number") or not project.get("project_id"):
+              raise SystemExit("Firebase project_info incompleto")
+          clients = data.get("client") or []
+          packages = {c.get("client_info", {}).get("android_client_info", {}).get("package_name") for c in clients}
+          required = {"work.notifique_me.twa", "work.notifique_me.twa.native.debug"}
+          missing = sorted(required - packages)
+          if missing:
+              raise SystemExit("Clientes Android ausentes no JSON: " + ", ".join(missing))
+          production = next(c for c in clients if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "work.notifique_me.twa")
+          if not (production.get("services") or {}).get("appinvite_service"):
+              raise SystemExit("Cliente de produção sem appinvite_service")
+          if not production.get("api_key"):
+              raise SystemExit("Cliente de produção sem api_key")
+          print("Firebase JSON válido: projeto e clientes debug/produção presentes; dados sensíveis não foram impressos.")
+          PY
+          mkdir -p app/src/release
+          cp "$FIREBASE_JSON" app/src/release/google-services.json
+          chmod 600 app/src/release/google-services.json
+          echo "Cliente Firebase Release configurado para work.notifique_me.twa."
       - name: Build signed release APK and AAB
         shell: bash
         env:
@@ -112,6 +149,20 @@ jobs:
           NOTIFIQUE_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           NOTIFIQUE_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle --no-daemon --console=plain :app:assembleRelease :app:bundleRelease
+      - name: Verify Firebase Release resources and BuildConfig
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f app/src/release/google-services.json
+          test -f app/build/generated/res/google-services/release/values/values.xml
+          test -f app/build/generated/source/buildConfig/release/work/notifique_me/twa/BuildConfig.java
+          grep -F '<string name="google_app_id"' app/build/generated/res/google-services/release/values/values.xml
+          grep -F 'FIREBASE_CONFIGURED = true' app/build/generated/source/buildConfig/release/work/notifique_me/twa/BuildConfig.java
+          if grep -RIl 'google-services.json' app/build/outputs/apk/release app/build/outputs/bundle/release 2>/dev/null | grep -q .; then
+            echo "JSON bruto do Firebase vazou nos artefatos." >&2
+            exit 1
+          fi
+          echo "Firebase Release: recursos gerados e FIREBASE_CONFIGURED=true."
       - name: Verify artifacts (signature, version, package, manifest)
         shell: bash
         run: |
@@ -161,6 +212,19 @@ jobs:
           fi
           ls -l "$KEYSTORE" 2>/dev/null && exit 1
           exit 0
+      - name: Remove Firebase Release secret files
+        if: always()
+        shell: bash
+        env:
+          FIREBASE_JSON: ${{ runner.temp }}/google-services-release.json
+        run: |
+          set +e
+          rm -f app/src/release/google-services.json
+          if [ -f "$FIREBASE_JSON" ]; then
+            shred -u "$FIREBASE_JSON" 2>/dev/null || rm -f "$FIREBASE_JSON"
+          fi
+          test ! -e app/src/release/google-services.json
+          test ! -e "$FIREBASE_JSON"
       - name: Publish signed release artifacts
         uses: actions/upload-artifact@v4
         with:
