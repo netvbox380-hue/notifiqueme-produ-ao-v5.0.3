@@ -59,10 +59,13 @@ internal sealed interface NativeMessagesUiState {
     data class Loaded(
         val messages: List<NativeSentMessage>,
         val total: Int,
+        val offset: Int = 0,
+        val pageSize: Int = 100,
         val selectedId: Long? = null,
         val summary: NativeDeliverySummary? = null,
         val deliveries: List<NativeDelivery> = emptyList(),
         val detailLoading: Boolean = false,
+        val pageLoading: Boolean = false,
         val error: String? = null,
     ) : NativeMessagesUiState
 }
@@ -87,24 +90,28 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
         mutableState.value = NativeMessagesUiState.Hidden
     }
 
-    fun refresh() {
+    fun refresh() = loadPage(0)
+
+    fun loadPage(requestedOffset: Int) {
         val mgr = manager ?: run {
             mutableState.value = NativeMessagesUiState.Failed("Servidor não configurado.")
             return
         }
+        val offset = requestedOffset.coerceAtLeast(0)
+        val pageSize = (mutableState.value as? NativeMessagesUiState.Loaded)?.pageSize ?: 100
         if (busy) return
         busy = true
         val request = ++generation
         val previous = mutableState.value as? NativeMessagesUiState.Loaded
         mutableState.value = if (previous == null) NativeMessagesUiState.Loading
-            else previous.copy(error = null)
+            else previous.copy(error = null, pageLoading = true)
         viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
                     val result = client.query(
                         "notifications.list",
-                        JSONObject().put("limit", 100).put("offset", 0).put("tenantId", JSONObject.NULL),
+                        JSONObject().put("limit", pageSize).put("offset", offset).put("tenantId", JSONObject.NULL),
                     ) as? JSONObject ?: throw IllegalStateException("Resposta inválida do servidor.")
                     val rows = result.optJSONArray("data")?.objects().orEmpty().map(::parseMessage)
                     rows to result.optInt("total", rows.size)
@@ -112,7 +119,14 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                 if (request == generation) {
                     val selectedId = (mutableState.value as? NativeMessagesUiState.Loaded)?.selectedId
                         ?.takeIf { id -> page.first.any { it.id == id } }
-                    mutableState.value = NativeMessagesUiState.Loaded(page.first, page.second, selectedId)
+                    mutableState.value = NativeMessagesUiState.Loaded(
+                        messages = page.first,
+                        total = page.second,
+                        offset = offset,
+                        pageSize = pageSize,
+                        selectedId = selectedId,
+                        pageLoading = false,
+                    )
                     if (selectedId != null) loadDetails(selectedId)
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -120,7 +134,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             } catch (error: Exception) {
                 if (request == generation) {
                     val message = friendlyMessage(error)
-                    mutableState.value = previous?.copy(error = message)
+                    mutableState.value = previous?.copy(error = message, pageLoading = false)
                         ?: NativeMessagesUiState.Failed(message)
                 }
             } finally {
@@ -145,6 +159,16 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     fun closeDetails() {
         val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
         mutableState.value = current.copy(selectedId = null, summary = null, deliveries = emptyList(), detailLoading = false)
+    }
+
+    fun nextPage() {
+        val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
+        if (current.offset + current.pageSize < current.total) loadPage(current.offset + current.pageSize)
+    }
+
+    fun previousPage() {
+        val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
+        if (current.offset > 0) loadPage((current.offset - current.pageSize).coerceAtLeast(0))
     }
 
     private fun loadDetails(notificationId: Long) {

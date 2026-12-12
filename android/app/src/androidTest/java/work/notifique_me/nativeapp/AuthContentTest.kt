@@ -14,6 +14,8 @@ import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
+import work.notifique_me.nativeapp.auth.NativeMessagesUiState
+import work.notifique_me.nativeapp.auth.NativeSentMessage
 
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
@@ -191,5 +193,28 @@ class AuthContentTest {
         compose.setContent { AuthContent(AuthScreenState.Unconfigured, { _, _ -> }, {}, {}, {}, {}) }
         compose.onNodeWithText("Este APK de desenvolvimento não possui servidor configurado.").assertIsDisplayed()
         compose.onNodeWithText("Entrar").assertDoesNotExist()
+    }
+
+    @Test fun adminHistoryPaginationShowsPageAndHonorsBoundaries() {
+        var previousCalls = 0
+        var nextCalls = 0
+        val message = NativeSentMessage(21, "Aviso", "Conteúdo", null, "1 usuário", 1, 0, 0, 0)
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                messagesState = NativeMessagesUiState.Loaded(
+                    messages = listOf(message), total = 101, offset = 0, pageSize = 100,
+                ),
+                onMessagesPreviousPage = { previousCalls++ },
+                onMessagesNextPage = { nextCalls++ },
+            )
+        }
+
+        compose.onNodeWithText("Mensagens").performClick()
+        compose.onNodeWithText("Página 1 de 2").assertIsDisplayed()
+        compose.onNodeWithText("Anterior").assertIsNotEnabled()
+        compose.onNodeWithText("Próxima").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(0, previousCalls); assertEquals(1, nextCalls) }
     }
 }

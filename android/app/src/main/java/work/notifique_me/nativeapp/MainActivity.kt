@@ -171,6 +171,8 @@ private fun NotifiqueMeApp(
         managementState = managementState,
         adminState = adminState,
         onMessagesRefresh = messagesModel::refresh,
+        onMessagesPreviousPage = messagesModel::previousPage,
+        onMessagesNextPage = messagesModel::nextPage,
         onMessageDetails = messagesModel::openDetails,
         onCloseMessageDetails = messagesModel::closeDetails,
         onDashboardRefresh = model::refreshDashboard,
@@ -225,6 +227,8 @@ internal fun AuthContent(
     managementState: NativeManagementUiState = NativeManagementUiState.Hidden,
     adminState: NativeAdminUiState = NativeAdminUiState.Hidden,
     onMessagesRefresh: () -> Unit = {},
+    onMessagesPreviousPage: () -> Unit = {},
+    onMessagesNextPage: () -> Unit = {},
     onMessageDetails: (Long) -> Unit = {},
     onCloseMessageDetails: () -> Unit = {},
     onDashboardRefresh: () -> Unit = {},
@@ -335,7 +339,14 @@ internal fun AuthContent(
                                     }
                                     when (adminSection) {
                                         "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
-                                        "messages" -> NativeMessagesContent(messagesState, onMessagesRefresh, onMessageDetails, onCloseMessageDetails)
+                                        "messages" -> NativeMessagesContent(
+                                            state = messagesState,
+                                            onRefresh = onMessagesRefresh,
+                                            onPreviousPage = onMessagesPreviousPage,
+                                            onNextPage = onMessagesNextPage,
+                                            onOpenDetails = onMessageDetails,
+                                            onCloseDetails = onCloseMessageDetails,
+                                        )
                                         else -> NativeAdminContent(
                                             state = adminState,
                                             onRefresh = onAdminRefresh,
@@ -515,6 +526,8 @@ private fun NativeManagementContent(
 private fun NativeMessagesContent(
     state: NativeMessagesUiState,
     onRefresh: () -> Unit,
+    onPreviousPage: () -> Unit,
+    onNextPage: () -> Unit,
     onOpenDetails: (Long) -> Unit,
     onCloseDetails: () -> Unit,
 ) {
@@ -537,6 +550,29 @@ private fun NativeMessagesContent(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("${state.total} mensagem(ns)")
                     OutlinedButton(onClick = onRefresh) { Text("Atualizar") }
+                }
+                val pageCount = if (state.total == 0) 1 else (state.total + state.pageSize - 1) / state.pageSize
+                val currentPage = if (state.total == 0) 1 else state.offset / state.pageSize + 1
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = onPreviousPage,
+                        enabled = !state.pageLoading && state.offset > 0,
+                    ) { Text("Anterior") }
+                    Text("Página $currentPage de $pageCount")
+                    OutlinedButton(
+                        onClick = onNextPage,
+                        enabled = !state.pageLoading && state.offset + state.pageSize < state.total,
+                    ) { Text("Próxima") }
+                }
+                if (state.pageLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Carregando página…")
+                    }
                 }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (state.selectedId != null) {
