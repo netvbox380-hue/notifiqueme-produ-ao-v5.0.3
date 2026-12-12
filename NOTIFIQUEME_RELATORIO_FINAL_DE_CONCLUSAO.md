@@ -264,3 +264,81 @@ gh workflow run "Notifique-me Android CI" --ref main
 O trabalho solicitado foi executado e comprovado: busca global de outbox nos três níveis (servidor, PWA e Android) com isolamento testado; validações de tenant de revenda sem afrouxar escopo; reprodução real de vídeo privado em Android com `Authorization`, `Range` e `206`; guardrails de billing; validação de release com manifesto de produção limpo. Os workflows finais estão verdes nas duas plataformas, com checkpoints remotos antes e depois das alterações.
 
 O que resta não é implementação pendente, e sim dependência externa ou decisão de produto: keystore oficial (artefatos de produção), credenciais de teste do Mercado Pago (billing ponta a ponta), aprovação do modelo de threads e homologação operacional com contas/storage reais. Nenhuma dessas pendências foi mascarada, simulada ou declarada concluída.
+
+---
+
+## 14. Etapa final — release assinado 7.0.0 (12/12/2026)
+
+Esta seção complementa e substitui a seção 8: os artefatos de produção **foram gerados e verificados** com a keystore oficial fornecida pelo proprietário via GitHub Actions Secrets.
+
+### 14.1 Estado preservado antes da alteração
+
+| Item | Valor |
+|---|---|
+| HEAD/origin/main | `d0247be8d649feb6277ab94f8649ed17b2f9d42f` |
+| Checkpoint de homologação | `backup/main-post-final-conclusion-20261212` = `d0247be8d649feb6277ab94f8649ed17b2f9d42f` |
+| Checkpoint pré-release | `backup/main-pre-release-v7-20261212` = `d0247be8d649feb6277ab94f8649ed17b2f9d42f` (criado sem sobrescrever os anteriores) |
+
+### 14.2 Alterações desta etapa (somente versionamento e CI)
+
+- `android/app/build.gradle.kts`: `versionCode = 7` e `versionName = "7.0.0"` (a versão 6 está publicada; 7 é a próxima, e o nome comercial segue a mesma sequência).
+- `.github/workflows/android-ci.yml`: verificação do manifesto release atualizada para versionCode 7 / versionName 7.0.0.
+- `.github/workflows/android-release.yml` (novo): workflow manual de release que confere presença dos quatro Secrets sem imprimir valores, decodifica o keystore em `$RUNNER_TEMP` com permissão `600`, valida integridade/alias `android`, compara SHA-1/SHA-256 com a chave oficial, compila `assembleRelease` + `bundleRelease`, verifica assinatura/versão/pacote/manifesto, apaga o keystore ao final e publica os artefatos.
+- Nenhuma funcionalidade homologada foi alterada; a integração Mercado Pago não foi tocada.
+
+Commits: `7ce89b9` (versão 7.0.0 + workflow), `a9c41af` (escopo de `runner.temp`), `ccedea8` (comparação do digest do `apksigner`).
+
+### 14.3 Assinatura — validação do certificado oficial
+
+O keystore foi decodificado apenas no runner, nunca versionado nem impresso. Resultado da checagem:
+
+| Verificação | Resultado |
+|---|---|
+| Alias `android` | presente |
+| Integridade do keystore | OK (`keytool -list`) |
+| Owner | `CN=fabio aquino, OU=notifiqueme, O=fabio aquino, C=br` |
+| SHA-1 | `B5:1E:35:99:B6:88:AC:F9:45:C2:8E:EC:70:E7:FB:4F:12:D9:49:63` — confere |
+| SHA-256 | `54:59:AA:99:E5:7F:27:21:8E:0D:CD:7A:2B:0F:AA:E2:8C:25:33:BE:C1:EE:16:D2:6F:BA:36:AA:EE:E9:35:E1` — confere |
+| Keystore removido do runner | sim (`shred`/`rm`, verificado) |
+
+### 14.4 Artefatos gerados (workflow `android-release.yml`, run `49039819060` ✅)
+
+| Artefato | Tamanho | SHA-256 |
+|---|---|---|
+| `notifique-me-7.0.0-release.apk` | 8.684.121 bytes | `ee332ddda32d2457a2d7921e34f447d9e7529c09e8148b4c19562b40da8fb9eb` |
+| `notifique-me-7.0.0-release.aab` | 8.285.107 bytes | `13bf3551bfb1f7874caada8589e424173e5c118961d25db6d4ece60222f804d9` |
+
+### 14.5 Verificações executadas (CI e conferência independente)
+
+- **APK:** `apksigner verify` → `Verifies`; esquema v2 ativo; 1 signatário; SHA-256 do certificado igual à chave oficial; `aapt dump badging` → `package: name='work.notifique_me.twa' versionCode='7' versionName='7.0.0'`; minSdk 26, targetSdk 36, compileSdk 36.
+- **Manifesto:** `usesCleartextTraffic=false`, `allowBackup=false`, sem `MediaPlaybackHostActivity`; permissões apenas INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS, WAKE_LOCK, RECEIVE_BOOT_COMPLETED, FOREGROUND_SERVICE, C2DM RECEIVE e a permissão dinâmica do próprio pacote.
+- **AAB:** `jarsigner -verify` → `jar verified.`; `keytool -printcert -jarfile` → SHA-1/SHA-256 oficiais; `bundletool validate` sem erros; `bundletool dump manifest` → versionCode 7, versionName 7.0.0, package `work.notifique_me.twa`.
+- **Legibilidade:** APK e AAB baixados, hashes recalculados localmente e idênticos aos do CI.
+
+### 14.6 Instalação e envio (sem publicação)
+
+- APK para instalação manual: `adb install -r notifique-me-7.0.0-release.apk` (aparelho com “instalar de fontes desconhecidas” habilitado para o gerenciador de arquivos) ou cópia direta ao aparelho e toque no arquivo.
+- AAB para a Play Console: upload manual do `.aab` na trilha desejada (produção só com autorização expressa). Nada foi publicado nesta etapa.
+
+### 14.7 Verificações recomendadas em aparelhos Android (a cargo do proprietário)
+
+1. Instalação limpa e atualização sobre a versão 6 (mesma assinatura).
+2. Login, sessão persistente e logout; bloqueio/desbloqueio sem perder sessão.
+3. Inbox: lista, detalhes, marcação de leitura, auto-leitura ao visualizar.
+4. Imagem e vídeo privados: reprodução, pausa, seek e proteção contra acesso sem autenticação.
+5. Anexos: download/abertura e rejeição de acesso cruzado entre tenants.
+6. ADMIN: envio imediato, fila/entrega, créditos, agendamento (data/fuso/recorrência) e histórico com busca global.
+7. OWNER/RESELLER: troca de tenant, admins, branding/logo e isolamento entre revendas.
+8. Notificações: permissão POST_NOTIFICATIONS, comportamento com app aberto/fechado.
+9. Verificação de que o APK instalado mostra versão 7.0.0 e package `work.notifique_me.twa`.
+
+### 14.8 Pendências reais desta etapa
+
+| Item | Situação |
+|---|---|
+| Homologação física em aparelhos | não executada aqui; será feita pelo proprietário |
+| Publicação na Play Store | não executada (fora da autorização) |
+| Config Firebase de release (`google-services.json`) | não existe secret de release no repositório; o build saiu com `FIREBASE_CONFIGURED=false`, coerente com `NATIVE_FCM_ENABLED=false` no backend. Se a versão publicada usar FCM, cadastrar `ANDROID_GOOGLE_SERVICES_JSON_RELEASE_BASE64` e reexecutar o workflow. |
+| Mercado Pago | integração inalterada; homologação ponta a ponta segue dependente de credenciais de teste |
+
+**Critério de conclusão atendido:** APK e AAB assinados com a chave oficial, `versionCode 7`, assinaturas verificadas por `apksigner`/`jarsigner`/`keytool`/`bundletool`.
