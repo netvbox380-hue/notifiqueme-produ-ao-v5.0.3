@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -360,7 +361,7 @@ internal fun AuthContent(
                                     else -> "Área do usuário"
                                 })
                                 if (screen.role == "admin") {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(modifier = Modifier.testTag("admin-navigation-row").horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (adminSection == "dashboard") Button(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
                                         else OutlinedButton(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
                                         if (adminSection == "messages") Button(onClick = { adminSection = "messages" }) { Text("Mensagens") }

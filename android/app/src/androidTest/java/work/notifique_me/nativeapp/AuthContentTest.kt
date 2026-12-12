@@ -274,6 +274,7 @@ class AuthContentTest {
                 onAdminSectionChanged = { selectedSection = it },
             )
         }
+        compose.onNodeWithTag("admin-navigation-row").performTouchInput { swipeLeft() }
         compose.onNodeWithTag("admin-schedules-navigation").performClick()
         compose.runOnIdle { assertEquals("schedules", selectedSection) }
 
