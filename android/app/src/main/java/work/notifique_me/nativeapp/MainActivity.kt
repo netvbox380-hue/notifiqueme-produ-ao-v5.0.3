@@ -366,8 +366,8 @@ internal fun AuthContent(
                                         else OutlinedButton(onClick = { adminSection = "messages" }) { Text("Mensagens") }
                                         if (adminSection == "admin") Button(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
                                         else OutlinedButton(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
-                                        if (adminSection == "schedules") Button(onClick = { adminSection = "schedules" }) { Text("Agendamentos") }
-                                        else OutlinedButton(onClick = { adminSection = "schedules" }) { Text("Agendamentos") }
+                                        if (adminSection == "schedules") Button(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules" }) { Text("Agendamentos") }
+                                        else OutlinedButton(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules" }) { Text("Agendamentos") }
                                     }
                                     when (adminSection) {
                                         "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
