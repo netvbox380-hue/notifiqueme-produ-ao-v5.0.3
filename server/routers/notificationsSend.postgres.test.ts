@@ -10,19 +10,22 @@ import {
   notifications,
   tenantDailyUsage,
   tenants,
+  trustedDevices,
   userGroups,
   users,
 } from "../../drizzle/schema";
+import { hashToken } from "../_core/deviceSecurity";
 import { notificationsRouter } from "./notifications";
 
 const pgDescribe = process.env.NOTIFIQUEME_TEST_PG_URL ? describe : describe.skip;
 
-function callerFor(user: typeof users.$inferSelect) {
+function callerFor(user: typeof users.$inferSelect, deviceToken: string) {
   return notificationsRouter.createCaller({
     user,
     req: {
       protocol: "https",
       headers: {
+        cookie: `nm_trusted_device=${deviceToken}`,
         "x-forwarded-for": `ci-${randomBytes(8).toString("hex")}`,
       },
     } as any,
@@ -40,6 +43,7 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
     const db = await getDb();
     const tenantIds: number[] = [];
     const userIds: number[] = [];
+    const deviceUserIds: number[] = [];
     const groupIds: number[] = [];
     const notificationIds: number[] = [];
     const deliveryIds: number[] = [];
@@ -70,6 +74,13 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
         role: "admin",
       }).returning();
       userIds.push(adminA.id, adminB.id);
+      const adminADeviceToken = randomBytes(32).toString("base64url");
+      const adminBDeviceToken = randomBytes(32).toString("base64url");
+      await db.insert(trustedDevices).values([
+        { userId: adminA.id, tokenHash: hashToken(adminADeviceToken), deviceName: "CI authorized device A" },
+        { userId: adminB.id, tokenHash: hashToken(adminBDeviceToken), deviceName: "CI authorized device B" },
+      ]);
+      deviceUserIds.push(adminA.id, adminB.id);
 
       const [recipientA1] = await db.insert(users).values({
         tenantId: tenantA.id,
@@ -124,7 +135,7 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
       }).returning();
       fileIds.push(attachment.id);
 
-      const callerA = callerFor(adminA);
+      const callerA = callerFor(adminA, adminADeviceToken);
       const result = await callerA.send({
         title: "Envio homologado",
         content: "Mensagem criada no teste PostgreSQL do compositor.",
@@ -175,7 +186,7 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
       expect(jobs[0].type).toBe("dispatch_notification");
       expect(JSON.parse(jobs[0].payload)).toMatchObject({ notificationId: result.notificationId });
 
-      await expect(callerFor(adminB).send({
+      await expect(callerFor(adminB, adminBDeviceToken).send({
         title: "Tentativa fora do escopo",
         content: "Não deve alcançar grupo de outro tenant.",
         targetType: "groups",
@@ -192,6 +203,7 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
       if (fileIds.length) await db.delete(files).where(inArray(files.id, fileIds));
       if (groupIds.length) await db.delete(userGroups).where(inArray(userGroups.groupId, groupIds));
       if (groupIds.length) await db.delete(groups).where(inArray(groups.id, groupIds));
+      if (deviceUserIds.length) await db.delete(trustedDevices).where(inArray(trustedDevices.userId, deviceUserIds));
       if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
       if (tenantIds.length) await db.delete(tenantDailyUsage).where(inArray(tenantDailyUsage.tenantId, tenantIds));
       if (tenantIds.length) await db.delete(tenants).where(inArray(tenants.id, tenantIds));
