@@ -167,3 +167,23 @@ A auditoria recursiva de `client/src/pages`, `components`, `hooks`, `lib` e dema
 O playback efetivamente acessível na PWA continua restrito ao vídeo do `MediaViewer.tsx`, usado em `UserNotifications.tsx` e `Notifications.tsx`, com `/api/media?fileKey=...`, controles, pausa, modal e proxy protegido com Range. O relatório de rastreamento completo está em `ETAPA6_HOMOLOGACAO_MIDIA.md`, atualizado no commit posterior `bb36876`.
 
 Status atual: **vídeo — implementado e CI aprovado, homologação operacional Android pendente; áudio — não oferecido pela PWA, portanto não existe paridade Web a homologar**. O player Android de áudio foi preservado por instrução, mas permanece classificado como funcionalidade exclusiva Android até eventual decisão de produto/Web.
+
+
+## Auditoria integral 2026-12-12 — status real por perfil
+
+A auditoria atualizada do checkout confirmou a seguinte classificação, sem transformar código existente ou workflows configurados em homologação operacional:
+
+| Perfil | PWA/backend | Android nativo | Estado real |
+|---|---|---|---|
+| USER | Login, sessão, Inbox, leitura, feedback, mídia, branding, suporte, indicações e conta amplamente implementados | Login, sessão, Inbox, sincronização, push, leitura, feedback, mídia e anexos; faltam ou não estão comprovados conta/indicações/segurança de aparelhos/recuperação/abas equivalentes | **Parcial** |
+| ADMIN | Dashboard, usuários/grupos, composição/envio, anexos, deliveries, purge, agendamentos, histórico, logs, segurança, marketing, assinatura e cobrança | Usuários/grupos, composição/envio, histórico, agendamentos, logs e segurança em fatias reais; Marketing, Billing/checkout, busca/threads e homologação de fila/storage permanecem incompletos | **Parcial** |
+| OWNER | Área do Dono com métricas, tenants, admins/usuários, CRUD, vencimento, branding, marketing e escopos protegidos | Gestão nativa somente leitura limitada; sem CRUD, branding/logo, planos, cobrança, marketing global e permissões equivalentes | **Parcial, lacuna nativa grande** |
+| RESELLER | Escopo por revenda, tenants, admins, contratos, métricas, branding e upload protegidos | Gestão nativa somente leitura; sem mutations, branding/logo, contratos ou superfície equivalente de métricas | **Parcial** |
+
+### Correção específica do fluxo RESELLER
+
+O formulário Web de criação de tenant já coletava uma logo inicial, mas o sucesso de `reseller.createTenant` não acionava `tenant.uploadLogo`. Em `client/src/pages/SuperAdmin.tsx`, o callback agora usa o `id` retornado pelo contrato real, executa o upload autenticado com `uploadLogoForTenant`, informa eventual falha parcial, invalida as consultas e limpa o estado do arquivo. A correção preserva o isolamento server-side e não altera a PWA para acomodar o Android.
+
+Evidência de validação local: `npm run check` aprovado; `npm test -- --reporter=dot` com 18 suítes/146 testes aprovados e 13 suítes PostgreSQL/63 testes ignorados por ausência de banco; `npm run build` client/server aprovado. A logo ainda requer homologação com storage real e tenant reseller real; portanto não é classificada como operacionalmente homologada.
+
+As lacunas de paridade Android, mídia privada real (`Range`/`206`), staging, credenciais, dispositivo físico, storage/FCM, Mercado Pago, assinatura oficial e release permanecem pendentes conforme suas evidências específicas. Áudio continua sendo funcionalidade adicional Android: não há playback de anexo de áudio acessível na PWA atual.

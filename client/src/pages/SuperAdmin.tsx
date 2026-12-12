@@ -102,12 +102,22 @@ export default function SuperAdmin() {
   });
 
   const resellerCreateTenant = trpc.reseller.createTenant.useMutation({
-    onSuccess: () => {
-      toast.success("Cliente cadastrado com sucesso!");
+    onSuccess: async (data) => {
+      let logoUploadFailed = false;
+      if (newTenantLogo && data.id) {
+        try {
+          await uploadLogoForTenant(data.id, newTenantLogo);
+        } catch (error: any) {
+          logoUploadFailed = true;
+          toast.error(error?.message || "Cliente criado, mas a logo falhou");
+        }
+      }
+      if (!logoUploadFailed) toast.success("Cliente cadastrado com sucesso!");
       utils.reseller.listTenants.invalidate();
       utils.reseller.getStats.invalidate();
       setIsCreateOpen(false);
       setNewTenant({ name: "", slug: "", plan: "basic", months: 1 });
+      setNewTenantLogo(null);
     },
     onError: (error) => {
       toast.error(error.message || "Erro ao criar cliente");

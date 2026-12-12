@@ -279,3 +279,14 @@ A PWA inteira foi pesquisada recursivamente por `<audio>`, `<video>`, `MediaSour
 `client/src/lib/notifySound.ts` usa `AudioContext` somente para dois tons sintéticos de alerta de nova mensagem; não é mídia de anexo, não usa `fileKey` e não acessa `/api/media`. `FileUploader.tsx` exibe áudio como arquivo genérico, enquanto `useFileUpload.ts` somente armazena e retorna a chave.
 
 O relatório foi ampliado em `ETAPA6_HOMOLOGACAO_MIDIA.md`. Estado do repositório verificado: `bb36876f0b45e95e75f3dc44836a7c25e5ca4653`, working tree limpo, CI geral `48997590924` aprovado e sem alterações de produção posteriores à investigação anterior. Nenhum código foi modificado nesta etapa. A conclusão permanece **APROVADO COM PENDÊNCIAS** para vídeo operacional; áudio Android é funcionalidade exclusiva da plataforma e não paridade PWA na implementação Web atual.
+
+
+## Auditoria integral de paridade — baseline d398963
+
+Antes desta frente, o SHA `d39896306e09e9d14881b4b6389e61e0559ffe88` estava sincronizado com `origin/main` e foi preservado no checkpoint remoto `backup/main-pre-finalization-20261212`. A auditoria atualizada cobriu USER, ADMIN, OWNER, RESELLER, segurança/contratos e release/testes, comparando a PWA, procedures registradas e Android nativo. O resultado consolidado permanece **parcial**: a PWA/backend têm cobertura ampla; Android ainda não possui paridade integral de conta USER, Marketing/Billing ADMIN, CRUD/branding OWNER e mutations/branding/contratos RESELLER.
+
+A auditoria confirmou uma falha objetiva no fluxo Web de criação de tenant por RESELLER: o formulário capturava `newTenantLogo`, mas o callback de `reseller.createTenant` não chamava `tenant.uploadLogo`. Essa correção foi implementada em `client/src/pages/SuperAdmin.tsx`: após o retorno real de `reseller.createTenant`, o cliente chama `uploadLogoForTenant(data.id, newTenantLogo)`, reporta falha parcial sem mascará-la, invalida as listas/estatísticas e limpa o arquivo pendente. Nenhum endpoint, procedure, permissão ou regra server-side foi criado ou ampliado.
+
+Validação local desta correção: `npm ci --ignore-scripts` concluído; `npm run check` aprovado; `npm test -- --reporter=dot` aprovado com 18 suítes e 146 testes, com 13 suítes/63 testes PostgreSQL ignorados por ausência de banco isolado; `npm run build` client/server aprovado. O build produziu apenas avisos não bloqueantes de chunk grande e importação dinâmica. A execução Android local continua bloqueada por ausência de Gradle/SDK/emulador; CI Android e homologação operacional ainda são necessários.
+
+O working tree de produção deve conter somente a correção Web e esta documentação após a limpeza dos artefatos de validação. A correção do logo passa a ser classificada como **implementada e validada por typecheck/testes/build Web**, não como homologada operacionalmente em storage real.
