@@ -14,7 +14,7 @@ function requireProtectedAdmin(ctx:any){
 export const securityRouter=router({
   devices: protectedProcedure.query(async({ctx})=>{
     const user=requireProtectedAdmin(ctx); const db=await getDb();
-    return db.select({id:trustedDevices.id,deviceName:trustedDevices.deviceName,userAgent:trustedDevices.userAgent,ipAddress:trustedDevices.ipAddress,createdAt:trustedDevices.createdAt,lastSeenAt:trustedDevices.lastSeenAt}).from(trustedDevices).where(and(eq(trustedDevices.userId,user.id),isNull(trustedDevices.revokedAt))).orderBy(desc(trustedDevices.lastSeenAt));
+    return db.select({id:trustedDevices.id,deviceName:trustedDevices.deviceName,userAgent:trustedDevices.userAgent,lastSeenAt:trustedDevices.lastSeenAt}).from(trustedDevices).where(and(eq(trustedDevices.userId,user.id),isNull(trustedDevices.revokedAt))).orderBy(desc(trustedDevices.lastSeenAt));
   }),
   revokeDevice: protectedProcedure.input(z.object({id:z.number().positive()})).mutation(async({ctx,input})=>{
     const user=requireProtectedAdmin(ctx); const db=await getDb();
@@ -35,6 +35,6 @@ export const securityRouter=router({
   }),
   events: protectedProcedure.query(async({ctx})=>{
     const user=requireProtectedAdmin(ctx); const db=await getDb();
-    return db.select().from(securityEvents).where(eq(securityEvents.userId,user.id)).orderBy(desc(securityEvents.createdAt)).limit(100);
+    return db.select({id:securityEvents.id,eventType:securityEvents.eventType,createdAt:securityEvents.createdAt}).from(securityEvents).where(eq(securityEvents.userId,user.id)).orderBy(desc(securityEvents.createdAt)).limit(100);
   }),
 });

@@ -55,6 +55,35 @@ function requireTenantAdmin(ctx: any) {
   return tenantId as number;
 }
 
+const SENSITIVE_LOG_KEYS = /^(?:password(?:Hash)?|token|accessToken|refreshToken|idToken|authorization|cookie|setCookie|secret|apiKey|privateKey|webhookSecret|vapid(?:Public|Private)Key|headers?)$/i;
+
+/**
+ * Audit details are free-form legacy text, so redact both structured values and
+ * common key/value forms before returning them to the PWA.
+ */
+export function sanitizeAuditLogDetails(details: string | null): string | null {
+  if (details == null) return null;
+
+  try {
+    const parsed = JSON.parse(details) as unknown;
+    const redact = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(redact);
+      if (value && typeof value === "object") {
+        return Object.fromEntries(Object.entries(value).map(([key, nested]) => [
+          key,
+          SENSITIVE_LOG_KEYS.test(key) ? "[REDACTED]" : redact(nested),
+        ]));
+      }
+      return value;
+    };
+    return JSON.stringify(redact(parsed));
+  } catch {
+    return details
+      .replace(/((?:password(?:Hash)?|token|accessToken|refreshToken|idToken|authorization|cookie|setCookie|secret|apiKey|privateKey|webhookSecret|vapid(?:Public|Private)Key|headers?)\s*[:=]\s*)(?:Bearer\s+)?([^,;\s}]+)/gi, "$1[REDACTED]")
+      .replace(/(Bearer\s+)[^\s"']+/gi, "$1[REDACTED]");
+  }
+}
+
 export const tenantRouter = router({
 
 /**
@@ -733,13 +762,28 @@ getPlanLimits: protectedProcedure
 
       const tenantId = requireTenantAdmin(ctx);
 
-      const data = await db
-        .select()
+      const rows = await db
+        .select({
+          id: logs.id,
+          tenantId: logs.tenantId,
+          createdByAdminId: logs.createdByAdminId,
+          userId: logs.userId,
+          action: logs.action,
+          entityType: logs.entityType,
+          entityId: logs.entityId,
+          details: logs.details,
+          createdAt: logs.createdAt,
+        })
         .from(logs)
         .where(and(eq(logs.tenantId, tenantId), eq(logs.createdByAdminId, Number(ctx.user.id))))
         .orderBy(sql`${logs.createdAt} DESC`)
         .limit(input.limit)
         .offset(input.offset);
+
+      const data = rows.map((row) => ({
+        ...row,
+        details: sanitizeAuditLogDetails(row.details),
+      }));
 
       const totalRows = await db
         .select({ value: count() })
