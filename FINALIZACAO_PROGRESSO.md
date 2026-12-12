@@ -290,3 +290,8 @@ A auditoria confirmou uma falha objetiva no fluxo Web de criação de tenant por
 Validação local desta correção: `npm ci --ignore-scripts` concluído; `npm run check` aprovado; `npm test -- --reporter=dot` aprovado com 18 suítes e 146 testes, com 13 suítes/63 testes PostgreSQL ignorados por ausência de banco isolado; `npm run build` client/server aprovado. O build produziu apenas avisos não bloqueantes de chunk grande e importação dinâmica. A execução Android local continua bloqueada por ausência de Gradle/SDK/emulador; CI Android e homologação operacional ainda são necessários.
 
 O working tree de produção deve conter somente a correção Web e esta documentação após a limpeza dos artefatos de validação. A correção do logo passa a ser classificada como **implementada e validada por typecheck/testes/build Web**, não como homologada operacionalmente em storage real.
+
+
+### CI da correção RESELLER
+
+O workflow geral `49000313113`, executado no commit `845cbe5`, foi aprovado integralmente. O job Web passou typecheck, testes unitários/integrados e build de produção; o job PostgreSQL passou bootstrap/idempotência, autenticação nativa, isolamento do Inbox, composição/purge, Usuários/Grupos, reset/revogação, mídia protegida, fila/agendamentos, recuperação e índices críticos. O Android CI não foi disparado porque este commit não alterou `android/**`. A anotação do workflow limita-se à obsolescência de ações que usam Node 20 e não é falha do produto. Esse resultado valida o código Web/backend no CI, mas não substitui storage real, tenant reseller real, dispositivo Android ou homologação operacional.
