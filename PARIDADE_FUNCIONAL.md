@@ -71,3 +71,10 @@ Esta correção não equivale à paridade total das telas ADMIN: Usuários e Gru
 - Estado nativo: navegação ADMIN, busca, CRUD de usuários e grupos, membros por grupo e grupos por usuário. O Android não usa WebView, não habilita FCM e não amplia permissões.
 - Android CI `48915159109`: aprovado em debug/unit/lint/assemble, APK instrumentado e instrumentação Compose API 26/API 36.
 - Status de paridade: **implementado, integrado e validado pelo CI; homologação funcional ponta a ponta pendente** para isolamento entre admins/tenants, mutations reais, atomicidade de membros e efeitos nos destinatários do compositor/agendamento.
+
+
+## Evidência adicionada — homologação funcional Usuários/Grupos
+
+Foi criada `server/routers/usersGroups.postgres.test.ts` e integrada ao workflow `.github/workflows/ci.yml`. A suíte usa dois tenants e dois admins reais no PostgreSQL isolado, percorre mutations de usuários/grupos, vínculos pelos dois caminhos, métricas, remoções e negativas cross-tenant/cross-admin. Também verifica que `passwordHash` não aparece em `createUser`, `updateUser` ou `listMyUsers`.
+
+O typecheck local passou. A execução local foi necessariamente ignorada por ausência de `DATABASE_URL` e do serviço PostgreSQL; a evidência funcional ainda depende do CI geral. O estado oficial permanece: **Android implementado/integrado/validado no CI Android; homologação funcional PostgreSQL pendente**. Compositor e destinatários ainda não devem ser iniciados como se esta etapa estivesse homologada.

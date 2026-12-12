@@ -54,3 +54,10 @@ O risco específico dessas três listagens está corrigido e homologado no backe
 Os commits `575bdfc` e `3fa80b3` implementaram a primeira superfície nativa real do admin de tenant: navegação, listagem/busca, CRUD de usuários, CRUD de grupos, membros por grupo e grupos por usuário. O Android chama os contratos existentes com sessão protegida; `tenant.getUserGroups/setUserGroups` e `groups.getMembers/setMembers` permanecem separados para evitar troca de identificadores e preservar o escopo `tenantId` + `createdByAdminId` do backend.
 
 O Android CI `48915159109` passou integralmente em debug/unit/lint/assemble e instrumentação API 26/API 36, incluindo o teste instrumentado da navegação ADMIN. Isso valida compilação, estados e renderização nativa, mas não substitui a homologação funcional com admin autenticado, mutations reais, isolamento entre admins/tenants, atomicidade de membros e efeitos nos destinatários de Notifications/Schedule. Portanto Usuários/Grupos estão implementados e integrados, mas permanecem **não concluídos para paridade total** até essa homologação.
+
+
+## Atualização — suíte de homologação funcional adicionada
+
+A lacuna de harness específico foi tratada com `server/routers/usersGroups.postgres.test.ts`, executado no PostgreSQL isolado do CI. O teste cobre admin autenticado por dispositivo confiável, CRUD real de usuários e grupos, composição de memberships, leitura de `tenant.getUserGroups`/`groups.getMembers`, métricas, limpeza e negativas entre tenants/admins. A nova etapa foi integrada ao job `postgres-schema` em `.github/workflows/ci.yml`.
+
+Também foi endurecido o contrato de `tenant.createUser` e `tenant.updateUser` para não retornar `passwordHash`. A validação local de typecheck passou; sem um PostgreSQL autorizado no sandbox, a suíte ficou skip localmente. Assim, a auditoria registra a homologação como **instrumentada e aguardando execução bem-sucedida no CI**, sem elevar Usuários/Grupos a paridade concluída antes da evidência real.

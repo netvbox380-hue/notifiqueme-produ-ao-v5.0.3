@@ -132,3 +132,12 @@ O pacote nativo foi implementado e integrado nos commits `575bdfc` e `3fa80b3`. 
 Não foi usado WebView, FCM, endpoint fictício ou permissão ampliada. Senhas de criação são enviadas somente na chamada autenticada e não são copiadas, exibidas novamente nem persistidas pelo Android. Uma revisão corrigiu o primeiro wiring do botão de grupos do usuário, que passou a usar os contratos `tenant.*` corretos, separado de `groups.*` para membros do grupo.
 
 O Android CI `48915159109` foi aprovado integralmente: debug/unit tests, lint, assembleDebug, APK instrumentado e instrumentação Compose em API 26 e API 36. O pacote está **implementado, integrado e validado pelo CI**; ainda não deve ser declarado paridade ADMIN concluída até a homologação funcional ponta a ponta com tenant/admin autenticados, dados isolados e mutations reais. Playback privado USER continua pendente separadamente.
+
+
+## Atualização — homologação automatizada de Usuários e Grupos
+
+Antes da alteração foram preservados os checkpoints remotos `backup/main-pre-users-groups-functional-homologation-20261212015506` e `backup/main-pre-users-groups-ci-integration-20261212015701`. Foi adicionada a suíte `server/routers/usersGroups.postgres.test.ts`, integrada ao job PostgreSQL oficial em `.github/workflows/ci.yml`.
+
+A suíte usa PostgreSQL isolado, dois tenants, dois admins, dispositivos confiáveis e mutations reais. Ela percorre criação/listagem/edição/remoção de usuários, criação/edição/remoção de grupos, vínculos pelos dois procedimentos (`tenant.setUserGroups` e `groups.setMembers`), leitura de membros, métricas e tentativas cruzadas entre tenants/admins, esperando `NOT_FOUND`/`BAD_REQUEST` sem vazamento.
+
+Durante essa frente também foi corrigido o retorno de `tenant.createUser` e `tenant.updateUser`: `passwordHash` é removido antes da resposta, mantendo os campos funcionais. `npm run check` passou localmente; a suíte foi coletada pelo Vitest, mas ficou skip no sandbox porque não há `DATABASE_URL`/PostgreSQL isolado. Portanto, Usuários/Grupos continuam **implementados, integrados e aguardando homologação funcional CI**, não concluídos para paridade total até o CI PostgreSQL executar essa suíte com sucesso.

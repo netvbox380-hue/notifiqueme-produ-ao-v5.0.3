@@ -115,6 +115,15 @@ jobs:
           SESSION_SECRET: ci-only-session-secret-not-for-production
           JWT_SECRET: ci-only-jwt-secret-not-for-production
           COOKIE_SECRET: ci-only-cookie-secret-not-for-production
+      - name: Users and groups functional isolation homologation
+        run: npm exec -- vitest run server/routers/usersGroups.postgres.test.ts
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
+          NOTIFIQUEME_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
+          SESSION_SECRET: ci-only-session-secret-not-for-production
+          JWT_SECRET: ci-only-jwt-secret-not-for-production
+          COOKIE_SECRET: ci-only-cookie-secret-not-for-production
       - name: Password reset and session revocation integration tests
         run: npm exec -- vitest run server/routers/passwordResets.postgres.test.ts
         env:

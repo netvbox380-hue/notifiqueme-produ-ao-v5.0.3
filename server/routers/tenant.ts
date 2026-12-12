@@ -836,7 +836,8 @@ getPlanLimits: protectedProcedure
         return newUser;
       });
 
-      return { success: true, user: created };
+      const { passwordHash: _passwordHash, ...safeUser } = created;
+      return { success: true, user: safeUser };
     }),
 
   /**
@@ -874,7 +875,8 @@ getPlanLimits: protectedProcedure
       if (input.announcementBody !== undefined) patch.announcementBody = input.announcementBody?.trim() || null;
 
       const updated = await db.update(users).set(patch).where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id)))).returning();
-      return { success: true, user: updated[0] };
+      const { passwordHash: _passwordHash, ...safeUser } = updated[0];
+      return { success: true, user: safeUser };
     }),
 
   /**
