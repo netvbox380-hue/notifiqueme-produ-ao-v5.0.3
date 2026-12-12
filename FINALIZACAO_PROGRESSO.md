@@ -97,4 +97,12 @@ O Android CI `48908642875` foi aprovado integralmente: testes unitários, lint, 
 
 Após o checkpoint `backup/main-post-user-media-pre-linkify-20261211` no SHA `abd58cccece46c320cec33a53b856261269519a0`, o cartão Android passou a reproduzir a regra da PWA para URLs `http://`, `https://` e `www.`. A implementação preserva texto e pontuação, remove pontuação final comum da âncora, aceita somente esquemas HTTP(S) ao abrir o navegador e mantém o clique do link separado da ação de marcar a mensagem como lida.
 
-Esta alteração ainda aguarda um novo Android CI antes de ser considerada homologada. Depois dela, as pendências USER ficam restritas à homologação de playback real com arquivos privados e `206 Partial Content`; a matriz ADMIN, OWNER e Reseller só deve avançar após essa confirmação.
+Esta alteração aguardava um novo Android CI antes de ser considerada homologada. Depois dela, as pendências USER ficam restritas à homologação de playback real com arquivos privados e `206 Partial Content`; a matriz ADMIN, OWNER e Reseller só deve avançar após essa confirmação.
+
+## Atualização — homologação da linkificação USER
+
+O checkpoint `backup/main-pre-linkify-test-fixture-20261211` preserva o estado anterior à correção da fixture instrumentada. O commit `199365ae38067198e3642d3f3f255c45b47e8742` tornou explícita a seleção da aba `Todas` e a rolagem até o cartão lido antes da asserção de URL; não houve alteração de produção nessa correção.
+
+O Android CI `48911011067` foi aprovado integralmente no commit `199365a`: compilação, testes unitários, lint, `assembleDebug`, APK instrumentado e testes Compose em API 26 e API 36. A linkificação segura do conteúdo USER está, portanto, **implementada, integrada, testada e homologada**. Os avisos de depreciação Node 20/setup-java v4 pertencem à infraestrutura do workflow e não reprovaram o produto.
+
+Com o conjunto USER fechado, permanecem como pendências funcionais reais: homologar playback de vídeo e áudio privados com arquivos reais e resposta `206 Partial Content`; confirmar essa reprodução em ambiente autenticado de homologação; e as lacunas explicitamente parciais da matriz, como remetente que não existe no modelo nativo atual, formatos genéricos de anexo e informações auxiliares de conta. A auditoria ADMIN passa a ser a próxima frente; OWNER e Reseller seguem depois da conclusão das operações administrativas aplicáveis.
