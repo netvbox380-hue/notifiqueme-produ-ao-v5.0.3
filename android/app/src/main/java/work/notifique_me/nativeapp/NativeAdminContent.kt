@@ -1,5 +1,8 @@
 package work.notifique_me.nativeapp
 
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,9 +31,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import work.notifique_me.nativeapp.auth.NativeAdminGroup
+import work.notifique_me.nativeapp.auth.NativeAdminAttachment
 import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
@@ -51,7 +56,9 @@ internal fun NativeAdminContent(
     onLoadUserGroups: (Long) -> Unit,
     onSaveUserGroups: (Long, Set<Long>) -> Unit,
     onClearMembers: () -> Unit,
-    onSendNotification: (String, String, String, Set<Long>, String) -> Unit,
+    onSendNotification: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
+    onUploadAttachment: (String, String, ByteArray) -> Unit,
+    onRemoveAttachment: (Long) -> Unit,
 ) {
     var tab by remember { mutableStateOf("users") }
     var search by remember { mutableStateOf("") }
@@ -91,7 +98,7 @@ internal fun NativeAdminContent(
                 } else if (tab == "groups") {
                     GroupsPanel(state.data, search, { search = it }, { createGroupOpen = true }, { editingGroup = it }, { deleteGroup = it }, onLoadMembers)
                 } else {
-                    SendPanel(state.data, onSendNotification)
+                    SendPanel(state.data, onSendNotification, onUploadAttachment, onRemoveAttachment)
                 }
             }
         }
@@ -238,7 +245,9 @@ private fun GroupsPanel(
 @Composable
 private fun SendPanel(
     data: NativeAdminUiData,
-    onSend: (String, String, String, Set<Long>, String) -> Unit,
+    onSend: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
+    onUpload: (String, String, ByteArray) -> Unit,
+    onRemoveAttachment: (Long) -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
@@ -248,6 +257,17 @@ private fun SendPanel(
     var templateSearch by remember { mutableStateOf("") }
     var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.take(20 - data.attachments.size).forEach { uri ->
+            val mime = context.contentResolver.getType(uri)
+            if (mime !in setOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm", "video/quicktime", "audio/mpeg", "audio/wav", "audio/ogg")) return@forEach
+            val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            } ?: "anexo"
+            context.contentResolver.openInputStream(uri)?.use { input -> onUpload(name, mime!!, input.readBytes()) }
+        }
+    }
 
     val filteredTemplates = data.templates.filter { template ->
         val query = templateSearch.trim().lowercase()
@@ -330,9 +350,32 @@ private fun SendPanel(
             }
             if (options.isEmpty()) Text("Nenhum destino disponível no seu escopo.")
         }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) }, enabled = !data.uploadPending && data.attachments.size < 20) {
+                Text("Adicionar arquivos")
+            }
+        }
+        if (data.uploadPending) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(modifier = Modifier.height(20.dp).width(20.dp), strokeWidth = 2.dp)
+                Text("Enviando anexo…")
+            }
+        }
+        data.attachments.forEach { attachment ->
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(attachment.filename, style = MaterialTheme.typography.bodyMedium)
+                        Text("${attachment.mimeType} • ${attachment.fileSize} bytes", style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = { onRemoveAttachment(attachment.fileId) }) { Text("Remover") }
+                }
+            }
+        }
         Button(
             onClick = { confirm = true },
-            enabled = title.trim().isNotEmpty() && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
+            enabled = !data.uploadPending && title.trim().isNotEmpty() && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Enviar mensagem") }
     }
@@ -346,7 +389,7 @@ private fun SendPanel(
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    onSend(title.trim(), content.trim(), targetType, selectedIds, feedbackSegment)
+                    onSend(title.trim(), content.trim(), targetType, selectedIds, feedbackSegment, data.attachments)
                     title = ""
                     content = ""
                     targetType = "all"

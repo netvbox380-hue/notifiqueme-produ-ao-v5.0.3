@@ -74,6 +74,29 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
 
     fun mutation(procedure: String, input: Any? = null): Any? = call("POST", procedure, input)
 
+    /** Uploada bytes para a URL presignada devolvida por upload.createPutUrl. */
+    fun putBytes(putUrl: String, bytes: ByteArray, headers: Map<String, String>) {
+        val parsed = URL(putUrl)
+        require(parsed.protocol.equals("https", true) && parsed.userInfo == null) { "URL de upload inválida" }
+        val connection = (parsed.openConnection() as HttpURLConnection).apply {
+            requestMethod = "PUT"
+            connectTimeout = 15_000
+            readTimeout = 60_000
+            instanceFollowRedirects = false
+            useCaches = false
+            doOutput = true
+            headers.forEach { (key, value) -> setRequestProperty(key, value) }
+        }
+        try {
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.outputStream.use { it.write(bytes) }
+            val status = connection.responseCode
+            if (status !in 200..299) throw IOException("Upload recusado pelo armazenamento ($status)")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /**
      * Executa a chamada e repete UMA única vez após 401, reutilizando a rotação serializada do
      * NativeSessionManager: chamadas concorrentes que recebem 401 convergem para a mesma rotação,

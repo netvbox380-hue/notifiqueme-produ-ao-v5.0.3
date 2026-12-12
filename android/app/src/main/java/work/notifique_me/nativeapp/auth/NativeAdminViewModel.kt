@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import work.notifique_me.nativeapp.BuildConfig
@@ -17,6 +18,7 @@ import work.notifique_me.nativeapp.api.TrpcException
 import work.notifique_me.nativeapp.api.objects
 import work.notifique_me.nativeapp.api.stringOrNull
 import java.io.IOException
+import java.util.ArrayDeque
 
 internal data class NativeAdminUser(
     val id: Long,
@@ -48,6 +50,14 @@ internal data class NativeAdminTemplate(
     val scope: String,
 )
 
+internal data class NativeAdminAttachment(
+    val fileId: Long,
+    val fileKey: String,
+    val filename: String,
+    val mimeType: String,
+    val fileSize: Long,
+)
+
 internal data class NativeAdminUiData(
     val users: List<NativeAdminUser> = emptyList(),
     val groups: List<NativeAdminGroup> = emptyList(),
@@ -60,6 +70,8 @@ internal data class NativeAdminUiData(
     val error: String? = null,
     val templates: List<NativeAdminTemplate> = emptyList(),
     val feedbackSegments: List<String> = listOf("generic"),
+    val attachments: List<NativeAdminAttachment> = emptyList(),
+    val uploadPending: Boolean = false,
 )
 
 internal sealed interface NativeAdminUiState {
@@ -82,10 +94,13 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     val state = mutableState.asStateFlow()
     private var busy = false
     private var generation = 0
+    private data class PendingUpload(val filename: String, val mimeType: String, val bytes: ByteArray)
+    private val pendingUploads = ArrayDeque<PendingUpload>()
 
     fun clear() {
         generation++
         busy = false
+        while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().bytes.fill(0)
         mutableState.value = NativeAdminUiState.Hidden
     }
 
@@ -127,8 +142,9 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         client.mutation("tenant.createUser", input)
     }
 
-    fun sendNotification(title: String, content: String, targetType: String, targetIds: Set<Long>, feedbackSegment: String) = mutate("send-notification") { client ->
+    fun sendNotification(title: String, content: String, targetType: String, targetIds: Set<Long>, feedbackSegment: String, attachments: List<NativeAdminAttachment>) = mutate("send-notification") { client ->
         val ids = JSONArray().apply { targetIds.forEach { put(it) } }
+        val attachmentKeys = JSONArray().apply { attachments.forEach { put(it.fileKey) } }
         client.mutation(
             "notifications.send",
             JSONObject()
@@ -137,8 +153,76 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                 .put("targetType", targetType)
                 .put("targetIds", ids)
                 .put("feedbackSegment", feedbackSegment)
+                .put("attachmentFileKeys", attachmentKeys)
+                .putOptional("imageUrl", attachments.firstOrNull()?.fileKey)
                 .put("audience", "users"),
         )
+    }
+
+    fun removeAttachment(fileId: Long) {
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
+        mutableState.value = NativeAdminUiState.Loaded(current.copy(attachments = current.attachments.filterNot { it.fileId == fileId }))
+    }
+
+    fun uploadAttachment(filename: String, mimeType: String, bytes: ByteArray) {
+        val mgr = manager ?: run { setError("Servidor não configurado."); return }
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
+        if (current.attachments.size + pendingUploads.size >= 20) return
+        if (current.uploadPending) {
+            pendingUploads.addLast(PendingUpload(filename, mimeType, bytes))
+            return
+        }
+        beginUpload(mgr, PendingUpload(filename, mimeType, bytes))
+    }
+
+    private fun beginUpload(mgr: NativeSessionManager, pending: PendingUpload) {
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { pending.bytes.fill(0); return }
+        mutableState.value = NativeAdminUiState.Loaded(current.copy(uploadPending = true, error = null))
+        val requestGeneration = generation
+        viewModelScope.launch {
+            try {
+                val uploaded = withContext(Dispatchers.IO) {
+                    val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
+                    uploadWithPutOrFallback(client, pending.filename, pending.mimeType, pending.bytes)
+                }
+                if (requestGeneration == generation) {
+                    val state = mutableState.value as? NativeAdminUiState.Loaded
+                    if (state != null) mutableState.value = NativeAdminUiState.Loaded(state.data.copy(attachments = state.data.attachments + uploaded, uploadPending = false))
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (requestGeneration == generation) {
+                    val state = mutableState.value as? NativeAdminUiState.Loaded
+                    if (state != null) mutableState.value = NativeAdminUiState.Loaded(state.data.copy(uploadPending = false, error = friendlyMessage(error)))
+                }
+            } finally {
+                pending.bytes.fill(0)
+                if (requestGeneration == generation && pendingUploads.isNotEmpty()) {
+                    val state = mutableState.value as? NativeAdminUiState.Loaded
+                    if (state != null && state.data.attachments.size < 20) beginUpload(mgr, pendingUploads.removeFirst())
+                    else while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().bytes.fill(0)
+                }
+            }
+        }
+    }
+
+    private fun uploadWithPutOrFallback(client: TrpcClient, filename: String, mimeType: String, bytes: ByteArray): NativeAdminAttachment {
+        try {
+            val created = client.mutation("upload.createPutUrl", JSONObject()
+                .put("filename", filename).put("mimeType", mimeType).put("fileSize", bytes.size)) as JSONObject
+            val headers = mutableMapOf<String, String>()
+            created.optJSONObject("requiredHeaders")?.keys()?.forEach { key -> headers[key] = created.optJSONObject("requiredHeaders")!!.optString(key) }
+            client.putBytes(created.getString("putUrl"), bytes, headers)
+            client.mutation("upload.confirmPutUpload", JSONObject().put("fileId", created.getLong("fileId")))
+            return NativeAdminAttachment(created.getLong("fileId"), created.getString("fileKey"), filename, mimeType, bytes.size.toLong())
+        } catch (error: TrpcException) {
+            if (error.code != "PRECONDITION_FAILED" || bytes.size > 4 * 1024 * 1024) throw error
+            val fallback = client.mutation("upload.upload", JSONObject()
+                .put("filename", filename).put("mimeType", mimeType)
+                .put("fileData", Base64.encodeToString(bytes, Base64.NO_WRAP))) as JSONObject
+            return NativeAdminAttachment(fallback.getLong("fileId"), fallback.getString("fileKey"), filename, mimeType, bytes.size.toLong())
+        }
     }
 
     fun updateUser(id: Long, name: String, email: String?) = mutate("update-user") { client ->
@@ -274,6 +358,8 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             selectedGroupId = previous?.selectedGroupId,
             selectedUserId = previous?.selectedUserId,
             selectedMemberIds = previous?.selectedMemberIds.orEmpty(),
+            attachments = previous?.attachments.orEmpty(),
+            uploadPending = previous?.uploadPending == true,
         )
     }
 

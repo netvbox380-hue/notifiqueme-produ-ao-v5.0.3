@@ -160,3 +160,9 @@ Foi integrada a segunda fatia nativa do compositor ADMIN. `NativeAdminViewModel`
 O Android CI anterior do compositor, `48916522991`, foi reexecutado de forma controlada após a falha transitória do teste preexistente `NativeInboxContentTest.largeInboxComposesRowsLazilyAndCanReachOlderItems`, que apresentou acesso multithread ao `SnapshotStateObserver`; o retry passou integralmente em API 26/API 36, debug, unit, lint, assemble e instrumentação. Esse resultado homologa o commit anterior `fbd3b67`, não esta nova alteração ainda.
 
 O pacote atual continua não concluído: ainda faltam anexos pelo picker/lifecycle `upload.createPutUrl`/PUT/`confirmPutUpload` ou fallback existente, progresso/retry/retorno de sucesso mais ricos e homologação operacional Android contra staging autorizado. FCM permanece desativado, nenhum endpoint fictício foi criado e nenhuma keystore/distribuição foi gerada.
+
+## Atualização — anexos nativos do compositor
+
+Checkpoint remoto preservado antes da frente: `backup/main-pre-native-composer-attachments-20261212`. O compositor passou a usar o picker Android `OpenMultipleDocuments`, com até 20 itens, fila sequencial, estado de progresso, erro e remoção. O lifecycle preferencial é `upload.createPutUrl` → PUT na URL presignada com os headers exigidos → `upload.confirmPutUpload`; o fallback é a procedure existente `upload.upload` em base64 somente para erro `PRECONDITION_FAILED` e arquivos até 4 MB. Nenhum token é persistido fora da memória e os bytes são zerados após cada tentativa.
+
+`notifications.send` recebe as `attachmentFileKeys` reais e o primeiro arquivo em `imageUrl`, preservando validação server-side de tenant, tamanho, autoria, créditos e deliveries. Foi adicionado teste instrumentado para anexo visível e bloqueio durante upload. A implementação ainda aguarda o Android CI desta alteração e homologação contra armazenamento/staging autorizados; não deve ser declarada concluída antes dessas evidências.

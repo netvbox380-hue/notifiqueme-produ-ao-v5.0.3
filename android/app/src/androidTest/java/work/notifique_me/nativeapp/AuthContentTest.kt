@@ -9,6 +9,7 @@ import org.junit.Test
 import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.NativeLoginResult
 import work.notifique_me.nativeapp.auth.NativeAdminGroup
+import work.notifique_me.nativeapp.auth.NativeAdminAttachment
 import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
@@ -155,6 +156,26 @@ class AuthContentTest {
         compose.onNodeWithText("Renovação").performScrollTo().performClick()
         compose.onNodeWithText("streaming").performScrollTo().assertExists()
         compose.onNodeWithText("Enviar mensagem").performScrollTo().assertIsEnabled()
+    }
+
+    @Test fun composerShowsUploadedAttachmentAndBlocksSendWhileAnotherUploadIsPending() {
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                adminState = NativeAdminUiState.Loaded(
+                    NativeAdminUiData(
+                        attachments = listOf(NativeAdminAttachment(9, "uploads/1/9/a.png", "a.png", "image/png", 128)),
+                        uploadPending = true,
+                    )
+                ),
+            )
+        }
+        compose.onNodeWithText("Usuários/Grupos").performClick()
+        compose.onNodeWithText("Enviar").performScrollTo().performClick()
+        compose.onNodeWithText("a.png").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Enviando anexo…").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Enviar mensagem").performScrollTo().assertIsNotEnabled()
     }
 
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {

@@ -188,6 +188,8 @@ private fun NotifiqueMeApp(
         onAdminSaveUserGroups = adminModel::saveUserGroups,
         onAdminClearMembers = adminModel::clearSelection,
         onAdminSendNotification = adminModel::sendNotification,
+        onAdminUploadAttachment = adminModel::uploadAttachment,
+        onAdminRemoveAttachment = adminModel::removeAttachment,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -239,7 +241,9 @@ internal fun AuthContent(
     onAdminLoadUserGroups: (Long) -> Unit = {},
     onAdminSaveUserGroups: (Long, Set<Long>) -> Unit = { _, _ -> },
     onAdminClearMembers: () -> Unit = {},
-    onAdminSendNotification: (String, String, String, Set<Long>, String) -> Unit = { _, _, _, _, _ -> },
+    onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>) -> Unit = { _, _, _, _, _, _ -> },
+    onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
+    onAdminRemoveAttachment: (Long) -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},
@@ -347,6 +351,8 @@ internal fun AuthContent(
                                             onSaveUserGroups = onAdminSaveUserGroups,
                                             onClearMembers = onAdminClearMembers,
                                             onSendNotification = onAdminSendNotification,
+                                            onUploadAttachment = onAdminUploadAttachment,
+                                            onRemoveAttachment = onAdminRemoveAttachment,
                                         )
                                     }
                                 } else if (screen.role == "owner" || screen.role == "reseller") {
