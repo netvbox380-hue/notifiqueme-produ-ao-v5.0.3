@@ -460,9 +460,9 @@ export const notificationsRouter = router({
               input.mode === "all"
                 ? sql`true`
                 : input.mode === "older_than_days" && cutoff
-                ? sql`${notifications.createdAt} < ${cutoff as any}`
+                ? sql`${notifications.createdAt} < ${cutoff.toISOString()}::timestamptz`
                 : input.mode === "range" && from && to
-                ? sql`${notifications.createdAt} >= ${from as any} AND ${notifications.createdAt} <= ${to as any}`
+                ? sql`${notifications.createdAt} >= ${from.toISOString()}::timestamptz AND ${notifications.createdAt} <= ${to.toISOString()}::timestamptz`
                 : sql`false`
             ) as any
           )
