@@ -45,6 +45,7 @@ internal data class NativeAdminUiData(
     val totalGroups: Int = 0,
     val groupedUsers: Int = 0,
     val selectedGroupId: Long? = null,
+    val selectedUserId: Long? = null,
     val selectedMemberIds: Set<Long> = emptySet(),
     val pendingAction: String? = null,
     val error: String? = null,
@@ -140,7 +141,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
 
     fun loadMembers(groupId: Long) {
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
-        mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedGroupId = groupId, selectedMemberIds = emptySet(), error = null))
+        mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedGroupId = groupId, selectedUserId = null, selectedMemberIds = emptySet(), error = null))
         val mgr = manager ?: return
         val request = generation
         viewModelScope.launch {
@@ -167,9 +168,38 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         client.mutation("groups.setMembers", JSONObject().put("groupId", groupId).put("memberUserIds", ids))
     }
 
+    fun loadUserGroups(userId: Long) {
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
+        mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedUserId = userId, selectedGroupId = null, selectedMemberIds = emptySet(), error = null))
+        val mgr = manager ?: return
+        val request = generation
+        viewModelScope.launch {
+            try {
+                val groupIds = withContext(Dispatchers.IO) {
+                    val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
+                    val result = client.query("tenant.getUserGroups", JSONObject().put("id", userId)) as? JSONObject
+                    result?.optJSONArray("groupIds")?.toLongSet() ?: emptySet()
+                }
+                val state = mutableState.value as? NativeAdminUiState.Loaded
+                if (request == generation && state != null && state.data.selectedUserId == userId) {
+                    mutableState.value = NativeAdminUiState.Loaded(state.data.copy(selectedMemberIds = groupIds, error = null))
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (request == generation) setError(friendlyMessage(error))
+            }
+        }
+    }
+
+    fun saveUserGroups(userId: Long, groupIds: Set<Long>) = mutate("save-user-groups") { client ->
+        val ids = JSONArray().apply { groupIds.forEach { put(it) } }
+        client.mutation("tenant.setUserGroups", JSONObject().put("userId", userId).put("groupIds", ids))
+    }
+
     fun clearSelection() {
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
-        mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedGroupId = null, selectedMemberIds = emptySet()))
+        mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedGroupId = null, selectedUserId = null, selectedMemberIds = emptySet()))
     }
 
     private fun mutate(action: String, request: suspend (TrpcClient) -> Any?) {
@@ -213,6 +243,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             totalGroups = overview?.optInt("totalGroups", groups.size) ?: groups.size,
             groupedUsers = overview?.optInt("groupedUsers", 0) ?: 0,
             selectedGroupId = previous?.selectedGroupId,
+            selectedUserId = previous?.selectedUserId,
             selectedMemberIds = previous?.selectedMemberIds.orEmpty(),
         )
     }

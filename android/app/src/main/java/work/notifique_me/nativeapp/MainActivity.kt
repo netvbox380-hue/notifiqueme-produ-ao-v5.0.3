@@ -184,6 +184,8 @@ private fun NotifiqueMeApp(
         onAdminDeleteGroup = adminModel::deleteGroup,
         onAdminLoadMembers = adminModel::loadMembers,
         onAdminSaveMembers = adminModel::saveMembers,
+        onAdminLoadUserGroups = adminModel::loadUserGroups,
+        onAdminSaveUserGroups = adminModel::saveUserGroups,
         onAdminClearMembers = adminModel::clearSelection,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
@@ -233,6 +235,8 @@ internal fun AuthContent(
     onAdminDeleteGroup: (Long) -> Unit = {},
     onAdminLoadMembers: (Long) -> Unit = {},
     onAdminSaveMembers: (Long, Set<Long>) -> Unit = { _, _ -> },
+    onAdminLoadUserGroups: (Long) -> Unit = {},
+    onAdminSaveUserGroups: (Long, Set<Long>) -> Unit = { _, _ -> },
     onAdminClearMembers: () -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
@@ -337,6 +341,8 @@ internal fun AuthContent(
                                             onDeleteGroup = onAdminDeleteGroup,
                                             onLoadMembers = onAdminLoadMembers,
                                             onSaveMembers = onAdminSaveMembers,
+                                            onLoadUserGroups = onAdminLoadUserGroups,
+                                            onSaveUserGroups = onAdminSaveUserGroups,
                                             onClearMembers = onAdminClearMembers,
                                         )
                                     }

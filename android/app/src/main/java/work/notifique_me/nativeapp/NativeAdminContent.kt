@@ -47,6 +47,8 @@ internal fun NativeAdminContent(
     onDeleteGroup: (Long) -> Unit,
     onLoadMembers: (Long) -> Unit,
     onSaveMembers: (Long, Set<Long>) -> Unit,
+    onLoadUserGroups: (Long) -> Unit,
+    onSaveUserGroups: (Long, Set<Long>) -> Unit,
     onClearMembers: () -> Unit,
 ) {
     var tab by remember { mutableStateOf("users") }
@@ -81,7 +83,7 @@ internal fun NativeAdminContent(
                 state.data.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 state.data.pendingAction?.let { Text("Salvando…", style = MaterialTheme.typography.bodySmall) }
                 if (tab == "users") {
-                    UsersPanel(state.data, search, { search = it }, { createUserOpen = true }, { editingUser = it }, { deleteUser = it }, onLoadMembers)
+                    UsersPanel(state.data, search, { search = it }, { createUserOpen = true }, { editingUser = it }, { deleteUser = it }, onLoadUserGroups)
                 } else {
                     GroupsPanel(state.data, search, { search = it }, { createGroupOpen = true }, { editingGroup = it }, { deleteGroup = it }, onLoadMembers)
                 }
@@ -127,6 +129,7 @@ internal fun NativeAdminContent(
 
     val loaded = state as? NativeAdminUiState.Loaded
     val selectedGroup = loaded?.data?.selectedGroupId
+    val selectedUser = loaded?.data?.selectedUserId
     if (selectedGroup != null) {
         val group = loaded.data.groups.firstOrNull { it.id == selectedGroup }
         MembersDialog(
@@ -137,6 +140,20 @@ internal fun NativeAdminContent(
                 val next = loaded.data.selectedMemberIds.toMutableSet()
                 if (!next.add(id)) next.remove(id)
                 onSaveMembers(selectedGroup, next)
+            },
+            onDismiss = onClearMembers,
+        )
+    }
+    if (selectedUser != null && loaded != null) {
+        val user = loaded.data.users.firstOrNull { it.id == selectedUser }
+        UserGroupsDialog(
+            user = user,
+            groups = loaded.data.groups,
+            selectedIds = loaded.data.selectedMemberIds,
+            onToggle = { id ->
+                val next = loaded.data.selectedMemberIds.toMutableSet()
+                if (!next.add(id)) next.remove(id)
+                onSaveUserGroups(selectedUser, next)
             },
             onDismiss = onClearMembers,
         )
@@ -313,6 +330,33 @@ private fun MembersDialog(
                     HorizontalDivider()
                 }
                 if (users.isEmpty()) Text("Nenhum usuário no tenant.")
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+    )
+}
+
+@Composable
+private fun UserGroupsDialog(
+    user: NativeAdminUser?,
+    groups: List<NativeAdminGroup>,
+    selectedIds: Set<Long>,
+    onToggle: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Grupos — ${user?.name ?: "Usuário"}") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                groups.forEach { group ->
+                    Row {
+                        Checkbox(checked = selectedIds.contains(group.id), onCheckedChange = { onToggle(group.id) })
+                        Text(group.name, modifier = Modifier.padding(top = 12.dp))
+                    }
+                    HorizontalDivider()
+                }
+                if (groups.isEmpty()) Text("Nenhum grupo criado.")
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
