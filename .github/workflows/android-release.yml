@@ -139,7 +139,7 @@ jobs:
           cat release-verification.txt
           grep -F "package: name='work.notifique_me.twa' versionCode='7' versionName='7.0.0'" release-verification.txt
           "$BT/apksigner" verify --print-certs "$APK" > apk-certs.txt
-          grep -F "Signer #1 certificate SHA-256 digest: 5459aa99e57f27218e0dcd7a2b0faa28c2533bec1ee16d26fba36aaeee935e1" apk-certs.txt
+          grep -F "Signer #1 certificate SHA-256 digest: ${EXPECTED_SHA256,,}" apk-certs.txt
           if grep -q "MediaPlaybackHostActivity" release-verification.txt; then
             echo "Componente exclusivo de debug presente no release." >&2
             exit 1
