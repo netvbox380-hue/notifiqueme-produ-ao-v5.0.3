@@ -211,10 +211,10 @@ class AuthContentTest {
             )
         }
 
-        compose.onNodeWithText("Mensagens").performClick()
-        compose.onNodeWithText("Página 1 de 2").assertIsDisplayed()
-        compose.onNodeWithText("Anterior").assertIsNotEnabled()
-        compose.onNodeWithText("Próxima").assertIsEnabled().performClick()
+        compose.onNodeWithText("Mensagens").performScrollTo().performClick()
+        compose.onNodeWithText("Página 1 de 2").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Anterior").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Próxima").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(0, previousCalls); assertEquals(1, nextCalls) }
     }
 }
