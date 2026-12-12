@@ -1,0 +1,171 @@
+name: Notifique-me Android Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notifiqueme-android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      EXPECTED_SHA1: "B51E3599B688ACF945C28EEC70E7FB4F12D94963"
+      EXPECTED_SHA256: "5459AA99E57F27218E0DCD7A2B0FAAE28C2533BEC1EE16D26FBA36AAEEE935E1"
+      EXPECTED_ALIAS: "android"
+      KEYSTORE: ${{ runner.temp }}/notifique-release.jks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_ROOT" || ! -d "$SDK_ROOT" ]]; then
+            echo "Android SDK não encontrado no runner." >&2
+            exit 1
+          fi
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo "sdkmanager não encontrado em $SDK_ROOT/cmdline-tools." >&2
+            exit 1
+          fi
+          set +e
+          yes | "$SDKMANAGER" --licenses
+          license_status=${PIPESTATUS[1]}
+          set -e
+          if [[ "$license_status" -ne 0 ]]; then
+            exit "$license_status"
+          fi
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Check signing secrets presence (values never printed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            value="${!name:-}"
+            if [[ -z "$value" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "Secrets ausentes: ${missing[*]}" >&2
+            exit 1
+          fi
+          echo "Quatro secrets de assinatura presentes."
+          echo "Tamanho Base64 (caracteres): ${#ANDROID_KEYSTORE_BASE64}"
+      - name: Decode and validate official keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          echo "Keystore decodificado ($(stat -c%s "$KEYSTORE") bytes)."
+          if [[ "$ANDROID_KEY_ALIAS" != "$EXPECTED_ALIAS" ]]; then
+            echo "Alias informado não é 'android'; interrompendo." >&2
+            exit 1
+          fi
+          keytool -list -v -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > keystore-info.txt 2>&1 || {
+            echo "Falha ao abrir o keystore ou localizar o alias." >&2
+            cat keystore-info.txt >&2
+            exit 1
+          }
+          grep -F "Alias name: android" keystore-info.txt
+          ACTUAL_SHA1="$(sed -n 's/.*SHA1: //p' keystore-info.txt | head -n 1 | tr -d ':' | tr -d ' ' | tr 'a-f' 'A-F')"
+          ACTUAL_SHA256="$(sed -n 's/.*SHA256: //p' keystore-info.txt | head -n 1 | tr -d ':' | tr -d ' ' | tr 'a-f' 'A-F')"
+          echo "SHA-1 do certificado:   ${ACTUAL_SHA1}"
+          echo "SHA-256 do certificado: ${ACTUAL_SHA256}"
+          if [[ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" || "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "O certificado do keystore não corresponde à chave oficial cadastrada." >&2
+            echo "Esperado SHA-1:   ${EXPECTED_SHA1}" >&2
+            echo "Esperado SHA-256: ${EXPECTED_SHA256}" >&2
+            exit 1
+          fi
+          echo "Certificado confere com a chave oficial (SHA-1 e SHA-256)."
+      - name: Build signed release APK and AAB
+        shell: bash
+        env:
+          NOTIFIQUE_RELEASE_STORE_FILE: ${{ runner.temp }}/notifique-release.jks
+          NOTIFIQUE_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NOTIFIQUE_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NOTIFIQUE_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle --no-daemon --console=plain :app:assembleRelease :app:bundleRelease
+      - name: Verify artifacts (signature, version, package, manifest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          APK=app/build/outputs/apk/release/app-release.apk
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          test -f "$APK"; test -f "$AAB"
+          {
+            echo "=== apksigner verify ==="
+            "$BT/apksigner" verify --verbose --print-certs "$APK"
+            echo "=== aapt badging ==="
+            "$BT/aapt" dump badging "$APK"
+            echo "=== aapt manifest ==="
+            "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml
+            echo "=== jarsigner AAB ==="
+            jarsigner -verify -verbose -certs "$AAB" | grep -E "jar verified|warning" | head -n 5
+            echo "=== AAB contents ==="
+            unzip -l "$AAB" | grep -E "base/manifest/AndroidManifest.xml|BundleConfig" | head -n 5
+            echo "=== sha256 ==="
+            sha256sum "$APK" "$AAB"
+            echo "=== sizes ==="
+            stat -c '%n %s bytes' "$APK" "$AAB"
+          } > release-verification.txt
+          cat release-verification.txt
+          grep -F "package: name='work.notifique_me.twa' versionCode='7' versionName='7.0.0'" release-verification.txt
+          "$BT/apksigner" verify --print-certs "$APK" > apk-certs.txt
+          grep -F "Signer #1 certificate SHA-256 digest: 5459aa99e57f27218e0dcd7a2b0faa28c2533bec1ee16d26fba36aaeee935e1" apk-certs.txt
+          if grep -q "MediaPlaybackHostActivity" release-verification.txt; then
+            echo "Componente exclusivo de debug presente no release." >&2
+            exit 1
+          fi
+          if ! grep -F "usesCleartextTraffic" release-verification.txt | grep -q "0x0"; then
+            echo "usesCleartextTraffic não está desativado no release." >&2
+            exit 1
+          fi
+          echo "Verificações de artefato aprovadas."
+      - name: Remove keystore from runner
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [ -f "$KEYSTORE" ]; then
+            shred -u "$KEYSTORE" 2>/dev/null || rm -f "$KEYSTORE"
+          fi
+          ls -l "$KEYSTORE" 2>/dev/null && exit 1
+          exit 0
+      - name: Publish signed release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: notifique-me-release-7
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/bundle/release/app-release.aab
+            android/release-verification.txt
+            android/apk-certs.txt
+          if-no-files-found: error
+          retention-days: 30

@@ -41,8 +41,8 @@ android {
         applicationId = "work.notifique_me.twa"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "5.0.0"
+        versionCode = 7
+        versionName = "7.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         val apiOrigin = providers.gradleProperty("notifiqueMeApiOrigin").orElse("").get()
