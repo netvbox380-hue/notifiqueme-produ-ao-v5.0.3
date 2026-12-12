@@ -4,16 +4,16 @@ Atualizada em 11/12/2026, após auditoria paralela das telas PWA e dos arquivos 
 
 ## Resumo executivo
 
-O Android atual possui autenticação nativa protegida, dashboard por perfil e uma fatia real de leitura de mensagens enviadas para `admin`, usando `notifications.list` e `notifications.deliveryMap`. Owner e reseller possuem somente gestão read-only genérica de tenants/usuários/admins (`NativeManagementViewModel`). Não há, ainda, CRUD administrativo nativo completo, composição/envio, grupos, agendamentos, logs, marketing, segurança ou assinatura/cobrança.
+O Android atual possui autenticação nativa protegida, dashboard por perfil, leitura real de mensagens enviadas para `admin` e a primeira superfície nativa de Usuários/Grupos do admin de tenant. Owner e reseller possuem somente gestão read-only genérica de tenants/usuários/admins (`NativeManagementViewModel`). Composição/envio, agendamentos, logs, marketing, segurança e assinatura/cobrança continuam ausentes; Usuários/Grupos aguardam homologação funcional ponta a ponta.
 
-A prioridade imediata é fechar segurança de contratos e escopos antes de ampliar a superfície nativa: DTOs explícitos sem `passwordHash`/segredos, confirmação dos papéis aplicáveis, correção de divergências PWA/backend observadas e testes de isolamento. A implementação Android deve continuar usando `TrpcClient`, `ManagedTrpcSessions`, Bearer, `x-native-device`, HTTPS e Keystore, sem WebView e sem FCM.
+A prioridade imediata é homologar Usuários/Grupos com mutations reais e dados isolados antes de conectá-los ao compositor, mantendo a segurança de contratos e escopos: DTOs explícitos sem `passwordHash`/segredos, confirmação dos papéis aplicáveis, correção das divergências PWA/backend observadas e testes de isolamento. A implementação Android deve continuar usando `TrpcClient`, `ManagedTrpcSessions`, Bearer, `x-native-device`, HTTPS e Keystore, sem WebView e sem FCM.
 
 ## Matriz comparativa
 
 | Área PWA | Procedures principais | Estado Android | Lacuna funcional principal | Prioridade | Homologação exigida |
 |---|---|---|---|---|---|
-| Usuários | `tenant.listMyUsers`, `tenant.createUser/updateUser/deleteUser/resetUserPassword`, `tenant.getUserGroups/setUserGroups`, `superadmin.listAdmins/listTenants` e mutations equivalentes, `reseller.listAdmins/listTenants` e mutations | Owner/reseller têm consulta genérica parcial; admin tenant não tem área nativa | Falta lista detalhada, busca, métricas, CRUD, grupos, anúncio persistente e diagnóstico | P0 segurança/DTO; P1 feature | Matriz owner/reseller/admin/user, isolamento por tenant e `createdByAdminId`, mutations reais e regressão de sessão |
-| Grupos | `groups.list/overview/create/update/delete/getMembers/setMembers`, `tenant.listMyUsers` | Ausente; card de dashboard não conta | Falta CRUD, membros, métricas e integração com destinatários | P0 | Testes de escopo, atomicidade de membros, CRUD Compose e impacto em Notifications/Schedule |
+| Usuários | `tenant.listMyUsers`, `tenant.createUser/updateUser/deleteUser/resetUserPassword`, `tenant.getUserGroups/setUserGroups`, `superadmin.listAdmins/listTenants` e mutations equivalentes, `reseller.listAdmins/listTenants` e mutations | Admin tenant: implementado/integrado; owner/reseller continuam consulta genérica parcial | Lista, busca, métricas, CRUD e edição de grupos nativos integrados; reset de senha, anúncio e diagnóstico ainda não expostos nesta tela | P0 segurança/DTO concluído; P1 homologação funcional | Android CI `48915159109` API 26/API 36; falta homologar mutations reais com isolamento |
+| Grupos | `groups.list/overview/create/update/delete/getMembers/setMembers`, `tenant.listMyUsers`, `tenant.getUserGroups/setUserGroups` | Admin tenant: implementado/integrado | CRUD, métricas, membros e grupos por usuário nativos; impacto em destinatários ainda precisa de homologação ponta a ponta | P0 contrato concluído; P1 homologação funcional | Android CI `48915159109` API 26/API 36; testes de escopo/atomicidade com dados reais ainda pendentes |
 | Composição/envio | `notifications.send`, `notifications.list/deliveryMap/purgeSent`, uploads, `marketing.list/segmentsCatalog`, usuários/grupos | Somente leitura parcial de outbox para admin | Falta compositor, audiência, templates, segmentos, anexos, confirmação, envio e limpeza | P0 | Admin envia para usuários/grupos; owner troca tenant; créditos, deliveries, anexos e reseller bloqueado corretamente |
 | Histórico | `notifications.list`, `deliveryMap`, `feedbackSummary`, `feedbackResponders`, `purgeSent` | Mensagens enviadas admin: leitura real, limitada a 100/offset 0 | Falta paginação equivalente, threads/busca, feedback, anexos, purge e escopo owner definido | Alta | Paginação, escopo por creator/tenant, delivery, feedback, volume >100 e purge |
 | Agendamentos | `schedules.list/create/update/toggle/timeline/delete/remove` e executor real | Ausente; dashboard mostra apenas métrica | Falta CRUD, destinatários, recorrência, pausa, timeline e estados | P0 contrato; P1 feature | Execução one-shot/recorrente, claims, deliveries, timezone, owner e isolamento |
@@ -34,7 +34,7 @@ A prioridade imediata é fechar segurança de contratos e escopos antes de ampli
 ## Ordem de execução aprovada para a continuidade
 
 1. Corrigir/confirmar DTOs e divergências de segurança/contrato no backend, com testes de isolamento; não expor novas telas antes disso.
-2. Implementar Usuários e Grupos para o admin de tenant, pois essas áreas são dependências reais de destinatários e do compositor.
+2. Homologar funcionalmente Usuários e Grupos para o admin de tenant com mutations reais e, em seguida, integrar seus efeitos aos destinatários do compositor.
 3. Implementar composição/envio para admin de tenant, com anexos somente pelo lifecycle existente e homologação de deliveries/créditos.
 4. Completar Histórico, Agendamentos e Logs, preservando as operações reais e seus escopos.
 5. Implementar Segurança nativa, incluindo revogação e chave de visualização única.
@@ -47,4 +47,10 @@ Cada item só pode mudar de “ausente/parcial” para “integrado” após imp
 
 O commit `173b58e59448d30fcf95058c02acc0bcd9c8f843` minimizou os DTOs de `tenant.listMyUsers`, `superadmin.listAdmins` e `superadmin.listAllUsers`. Foram preservados os campos funcionais usados pela gestão, sem ampliar escopo, role, tenant ou creator; `passwordHash` foi excluído das respostas. A alteração passou no CI geral `48912993952`, incluindo typecheck, testes unitários/integrados, build de produção e regressões PostgreSQL de isolamento, autenticação, sessões, mídia, rate limit e recuperação.
 
-O risco específico dessas três listagens está corrigido e homologado no backend. Isso não conclui a área ADMIN: criação/edição/remoção, Usuários/Grupos nativos, composição/envio, agendamentos, logs, marketing, segurança e cobrança continuam pendentes conforme a matriz acima.
+O risco específico dessas três listagens está corrigido e homologado no backend. Usuários/Grupos já possuem implementação nativa e CI aprovado, mas sua homologação funcional ponta a ponta ainda está pendente; composição/envio, agendamentos, logs, marketing, segurança e cobrança continuam pendentes conforme a matriz acima.
+
+## Atualização — Usuários e Grupos nativos
+
+Os commits `575bdfc` e `3fa80b3` implementaram a primeira superfície nativa real do admin de tenant: navegação, listagem/busca, CRUD de usuários, CRUD de grupos, membros por grupo e grupos por usuário. O Android chama os contratos existentes com sessão protegida; `tenant.getUserGroups/setUserGroups` e `groups.getMembers/setMembers` permanecem separados para evitar troca de identificadores e preservar o escopo `tenantId` + `createdByAdminId` do backend.
+
+O Android CI `48915159109` passou integralmente em debug/unit/lint/assemble e instrumentação API 26/API 36, incluindo o teste instrumentado da navegação ADMIN. Isso valida compilação, estados e renderização nativa, mas não substitui a homologação funcional com admin autenticado, mutations reais, isolamento entre admins/tenants, atomicidade de membros e efeitos nos destinatários de Notifications/Schedule. Portanto Usuários/Grupos estão implementados e integrados, mas permanecem **não concluídos para paridade total** até essa homologação.

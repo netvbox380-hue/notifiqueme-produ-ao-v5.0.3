@@ -52,7 +52,7 @@ A auditoria comparativa das áreas administrativas está registrada em `ADMIN_AU
 
 O resultado atual é: leitura parcial de mensagens enviadas para `admin` está integrada, mas composição/envio e as demais áreas administrativas continuam ausentes ou parciais no Android. Owner e Reseller têm apenas a gestão read-only já homologada anteriormente; isso não equivale à paridade funcional das telas PWA.
 
-Antes de novas telas, a matriz exige corrigir ou confirmar DTOs administrativos sem `passwordHash`/segredos, escopos por role/tenant/creator, divergências PWA/backend e testes de isolamento. A próxima implementação funcional será Usuários e Grupos do admin de tenant, seguida do compositor de notificações; cada pacote terá CI Android completo e homologação antes de ser marcado como integrado.
+Antes de novas telas, a matriz exige corrigir ou confirmar DTOs administrativos sem `passwordHash`/segredos, escopos por role/tenant/creator, divergências PWA/backend e testes de isolamento. Usuários e Grupos do admin de tenant foram implementados e integrados, mas aguardam homologação funcional com mutations reais; o compositor de notificações só deve começar após essa confirmação.
 
 ## Correção de contrato administrativo — homologada
 
@@ -62,4 +62,12 @@ Antes de novas telas, a matriz exige corrigir ou confirmar DTOs administrativos 
 | `superadmin.listAdmins` | Implementado e homologado no backend | Projeção explícita em `server/routers/superadmin.ts`; sem `passwordHash` ou campos secretos não necessários | CI geral `48912993952` aprovado |
 | `superadmin.listAllUsers` | Implementado e homologado no backend | Projeção explícita em `server/routers/superadmin.ts`; escopo e autorização existentes preservados | CI geral `48912993952` aprovado |
 
-Esta correção não equivale à paridade das telas ADMIN: Usuários, Grupos, composição/envio e as demais áreas continuam ausentes ou parciais no Android. A próxima implementação nativa deve usar esses contratos seguros sem ampliar permissões. Playback privado real USER continua pendente de homologação ponta a ponta com arquivos reais e `206 Partial Content`.
+Esta correção não equivale à paridade total das telas ADMIN: Usuários e Grupos já estão implementados/integrados no Android, mas aguardam homologação funcional ponta a ponta; composição/envio e as demais áreas continuam ausentes ou parciais. A próxima implementação nativa deve usar esses contratos seguros sem ampliar permissões. Playback privado real USER continua pendente de homologação ponta a ponta com arquivos reais e `206 Partial Content`.
+
+## Implementação nativa ADMIN — Usuários e Grupos
+
+- Commits: `575bdfc` e `3fa80b3`; checkpoint anterior preservado em `backup/main-pre-admin-users-groups-20261211`.
+- Procedures integradas: `tenant.listMyUsers`, `tenant.createUser/updateUser/deleteUser`, `tenant.getUserGroups/setUserGroups`, `groups.list/overview/create/update/delete/getMembers/setMembers`.
+- Estado nativo: navegação ADMIN, busca, CRUD de usuários e grupos, membros por grupo e grupos por usuário. O Android não usa WebView, não habilita FCM e não amplia permissões.
+- Android CI `48915159109`: aprovado em debug/unit/lint/assemble, APK instrumentado e instrumentação Compose API 26/API 36.
+- Status de paridade: **implementado, integrado e validado pelo CI; homologação funcional ponta a ponta pendente** para isolamento entre admins/tenants, mutations reais, atomicidade de membros e efeitos nos destinatários do compositor/agendamento.

@@ -122,3 +122,13 @@ O commit `173b58e59448d30fcf95058c02acc0bcd9c8f843` corrigiu os contratos de `te
 O CI geral `48912993952` foi aprovado integralmente: typecheck, testes unitários/integrados, build de produção e regressões PostgreSQL de bootstrap/idempotência, rate limit, refresh nativo, autenticação HTTP, isolamento do Inbox, reset/revogação de sessão, controle de acesso de mídia e recuperação após indisponibilidade. O aviso de depreciação de Node 20 pertence à infraestrutura do workflow e não é falha do produto.
 
 Esta correção de segurança está implementada, integrada, testada e homologada no backend. A próxima frente funcional continua sendo Usuários e Grupos nativos para admin de tenant; playback privado real de áudio/vídeo com arquivos reais e `206 Partial Content` permanece uma pendência USER separada. As áreas administrativas ainda não implementadas não são consideradas concluídas.
+
+## Atualização — Usuários e Grupos nativos para ADMIN
+
+Checkpoint remoto preservado antes desta frente: `backup/main-pre-admin-users-groups-20261211`, apontando para o SHA `399ed081fe5343487544acf61adadedb6c95c05b`.
+
+O pacote nativo foi implementado e integrado nos commits `575bdfc` e `3fa80b3`. O Android agora possui navegação ADMIN entre Dashboard, Mensagens e Usuários/Grupos; lista, busca, criação, edição e remoção de usuários; criação, edição e remoção de grupos; vínculo de membros por grupo; e edição dos grupos de cada usuário. Todas as operações usam procedures existentes (`tenant.listMyUsers`, `tenant.createUser/updateUser/deleteUser`, `tenant.getUserGroups/setUserGroups`, `groups.list/overview/create/update/delete/getMembers/setMembers`), com sessão tRPC/Keystore e autorização/isolamento mantidos no backend.
+
+Não foi usado WebView, FCM, endpoint fictício ou permissão ampliada. Senhas de criação são enviadas somente na chamada autenticada e não são copiadas, exibidas novamente nem persistidas pelo Android. Uma revisão corrigiu o primeiro wiring do botão de grupos do usuário, que passou a usar os contratos `tenant.*` corretos, separado de `groups.*` para membros do grupo.
+
+O Android CI `48915159109` foi aprovado integralmente: debug/unit tests, lint, assembleDebug, APK instrumentado e instrumentação Compose em API 26 e API 36. O pacote está **implementado, integrado e validado pelo CI**; ainda não deve ser declarado paridade ADMIN concluída até a homologação funcional ponta a ponta com tenant/admin autenticados, dados isolados e mutations reais. Playback privado USER continua pendente separadamente.
