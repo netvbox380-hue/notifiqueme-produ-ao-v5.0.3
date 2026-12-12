@@ -272,7 +272,7 @@ class AuthContentTest {
                 schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
             )
         }
-        compose.onNodeWithText("Agendamentos").performClick()
+        compose.onNodeWithText("Agendamentos").performScrollTo().performClick()
         compose.onNodeWithText("Nenhum agendamento criado.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Novo").assertIsDisplayed()
     }
