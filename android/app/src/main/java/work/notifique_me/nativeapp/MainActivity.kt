@@ -177,6 +177,8 @@ private fun NotifiqueMeApp(
         onMessagesPurge = messagesModel::purgeSent,
         onMessageDetails = messagesModel::openDetails,
         onCloseMessageDetails = messagesModel::closeDetails,
+        onOpenAttachment = messagesModel::openAttachment,
+        onCloseAttachmentPreview = messagesModel::closeAttachmentPreview,
         onDashboardRefresh = model::refreshDashboard,
         onManagementRefresh = { signedInRole?.let(managementModel::refresh) },
         onAdminRefresh = adminModel::refresh,
@@ -234,6 +236,8 @@ internal fun AuthContent(
     onMessagesPurge: (String, String?, String?, Int?) -> Unit = { _, _, _, _ -> },
     onMessageDetails: (Long) -> Unit = {},
     onCloseMessageDetails: () -> Unit = {},
+    onOpenAttachment: (NativeInboxAttachment) -> Unit = {},
+    onCloseAttachmentPreview: () -> Unit = {},
     onDashboardRefresh: () -> Unit = {},
     onManagementRefresh: () -> Unit = {},
     onAdminRefresh: () -> Unit = {},
@@ -350,6 +354,8 @@ internal fun AuthContent(
                                             onPurge = onMessagesPurge,
                                             onOpenDetails = onMessageDetails,
                                             onCloseDetails = onCloseMessageDetails,
+                                            onOpenAttachment = onOpenAttachment,
+                                            onCloseAttachmentPreview = onCloseAttachmentPreview,
                                         )
                                         else -> NativeAdminContent(
                                             state = adminState,
@@ -535,6 +541,8 @@ private fun NativeMessagesContent(
     onPurge: (String, String?, String?, Int?) -> Unit,
     onOpenDetails: (Long) -> Unit,
     onCloseDetails: () -> Unit,
+    onOpenAttachment: (NativeInboxAttachment) -> Unit,
+    onCloseAttachmentPreview: () -> Unit,
 ) {
     var purgeOpen by remember { mutableStateOf(false) }
     var purgeMode by remember { mutableStateOf("all") }
@@ -614,14 +622,37 @@ private fun NativeMessagesContent(
                         Text(state.attachmentsError, color = MaterialTheme.colorScheme.error)
                     } else if (state.attachments.isNotEmpty()) {
                         Text("Anexos", style = MaterialTheme.typography.titleSmall)
-                        state.attachments.forEach { attachment ->
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(attachment.filename)
-                                    attachment.mediaUrl?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                                state.attachments.forEach { attachment ->
+                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(attachment.filename)
+                                            attachment.mediaUrl?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                                            val isVideo = work.notifique_me.nativeapp.api.NativeMediaClient.isLikelyVideoUrl(
+                                                attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN,
+                                            )
+                                            val isAudio = work.notifique_me.nativeapp.api.NativeMediaClient.isLikelyAudioUrl(
+                                                attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN,
+                                            ) && !isVideo
+                                            val isImage = work.notifique_me.nativeapp.api.NativeMediaClient.fileKeyFromImageUrl(
+                                                attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN,
+                                            ) != null && !isVideo && !isAudio
+                                            if (isImage || isVideo || isAudio) {
+                                                OutlinedButton(
+                                                    onClick = { onOpenAttachment(attachment) },
+                                                    modifier = Modifier.testTag("admin-history-attachment-open-${attachment.id}"),
+                                                ) {
+                                                    Text(when {
+                                                        isImage -> "Ver imagem"
+                                                        isAudio -> "Ouvir áudio"
+                                                        else -> "Reproduzir vídeo"
+                                                    })
+                                                }
+                                            } else {
+                                                Text("Pré-visualização não disponível para este formato.", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
                     }
                     state.summary?.let { summary ->
                         Card(modifier = Modifier.fillMaxWidth()) {
@@ -702,6 +733,36 @@ private fun NativeMessagesContent(
                 ) { Text("Apagar") }
             },
             dismissButton = { TextButton(onClick = { purgeOpen = false }) { Text("Cancelar") } },
+        )
+    }
+
+    val loaded = state as? NativeMessagesUiState.Loaded
+    loaded?.takeIf { it.attachmentPreviewTitle != null }?.let { previewState ->
+        AlertDialog(
+            onDismissRequest = onCloseAttachmentPreview,
+            title = { Text(previewState.attachmentPreviewTitle ?: "Anexo") },
+            text = {
+                when {
+                    previewState.attachmentPreviewLoading -> CircularProgressIndicator(
+                        modifier = Modifier.testTag("admin-history-attachment-loading"),
+                    )
+                    previewState.attachmentPreviewBytes != null -> NativeImagePreview(
+                        previewState.attachmentPreviewBytes,
+                        previewState.attachmentPreviewTitle ?: "Imagem",
+                    )
+                    previewState.attachmentPlayback != null -> NativeMediaPlayer(
+                        previewState.attachmentPlayback,
+                        previewState.attachmentPlaybackIsAudio,
+                    )
+                    previewState.attachmentPreviewError != null -> Text(
+                        previewState.attachmentPreviewError,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("admin-history-attachment-error"),
+                    )
+                    else -> Text("Anexo indisponível.")
+                }
+            },
+            confirmButton = { TextButton(onClick = onCloseAttachmentPreview) { Text("Fechar") } },
         )
     }
 }

@@ -240,6 +240,7 @@ class AuthContentTest {
     }
 
     @Test fun adminHistoryDetailRendersAttachmentsLoadedFromServerContract() {
+        var openedAttachmentId = 0L
         val message = NativeSentMessage(31, "Aviso", "Conteúdo", null, "1 usuário", 1, 0, 0, 1)
         compose.setContent {
             AuthContent(
@@ -250,11 +251,14 @@ class AuthContentTest {
                     summary = NativeDeliverySummary(1, 1, 0, 0, 0),
                     attachments = listOf(NativeInboxAttachment(91, "relatorio.pdf", "uploads/1/91/relatorio.pdf")),
                 ),
+                onOpenAttachment = { openedAttachmentId = it.id },
             )
         }
 
         compose.onNodeWithText("Mensagens").performScrollTo().performClick()
         compose.onNodeWithText("relatorio.pdf").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("uploads/1/91/relatorio.pdf").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Ver imagem").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(91L, openedAttachmentId) }
     }
 }

@@ -12,6 +12,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import work.notifique_me.nativeapp.BuildConfig
 import work.notifique_me.nativeapp.api.ManagedTrpcSessions
+import work.notifique_me.nativeapp.api.NativeMediaClient
+import work.notifique_me.nativeapp.api.NativeMediaPlayback
 import work.notifique_me.nativeapp.api.TrpcClient
 import work.notifique_me.nativeapp.api.TrpcException
 import work.notifique_me.nativeapp.api.TrpcSuperJsonInput
@@ -71,6 +73,13 @@ internal sealed interface NativeMessagesUiState {
         val attachments: List<NativeInboxAttachment> = emptyList(),
         val attachmentsLoading: Boolean = false,
         val attachmentsError: String? = null,
+        val attachmentPreviewTitle: String? = null,
+        val attachmentPreviewBytes: ByteArray? = null,
+        val attachmentPreviewLoading: Boolean = false,
+        val attachmentPreviewError: String? = null,
+        val attachmentPlaybackTitle: String? = null,
+        val attachmentPlayback: NativeMediaPlayback? = null,
+        val attachmentPlaybackIsAudio: Boolean = false,
         val detailLoading: Boolean = false,
         val pageLoading: Boolean = false,
         val purgeLoading: Boolean = false,
@@ -93,11 +102,16 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     private var busy = false
     private var purgeBusy = false
     private var generation = 0
+    private var previewJob: kotlinx.coroutines.Job? = null
+    private var previewGeneration = 0
 
     fun clear() {
         generation++
         busy = false
         purgeBusy = false
+        previewGeneration++
+        previewJob?.cancel()
+        previewJob = null
         mutableState.value = NativeMessagesUiState.Hidden
     }
 
@@ -165,6 +179,13 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             attachments = emptyList(),
             attachmentsLoading = true,
             attachmentsError = null,
+            attachmentPreviewTitle = null,
+            attachmentPreviewBytes = null,
+            attachmentPreviewLoading = false,
+            attachmentPreviewError = null,
+            attachmentPlaybackTitle = null,
+            attachmentPlayback = null,
+            attachmentPlaybackIsAudio = false,
             detailLoading = true,
             error = null,
         )
@@ -180,7 +201,101 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             attachments = emptyList(),
             attachmentsLoading = false,
             attachmentsError = null,
+            attachmentPreviewTitle = null,
+            attachmentPreviewBytes = null,
+            attachmentPreviewLoading = false,
+            attachmentPreviewError = null,
+            attachmentPlaybackTitle = null,
+            attachmentPlayback = null,
+            attachmentPlaybackIsAudio = false,
             detailLoading = false,
+        )
+    }
+
+    fun openAttachment(attachment: NativeInboxAttachment) {
+        val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
+        if (current.selectedId == null || current.attachments.none { it.id == attachment.id }) return
+        val rawUrl = attachment.mediaUrl ?: run {
+            mutableState.value = current.copy(attachmentPreviewError = "Anexo sem arquivo disponível.")
+            return
+        }
+        val fileKey = NativeMediaClient.fileKeyFromImageUrl(rawUrl, apiOrigin)
+        if (fileKey == null) {
+            mutableState.value = current.copy(attachmentPreviewError = "Anexo inválido ou não autorizado.")
+            return
+        }
+        previewGeneration++
+        val request = previewGeneration
+        previewJob?.cancel()
+        mutableState.value = current.copy(
+            attachmentPreviewTitle = attachment.filename,
+            attachmentPreviewBytes = null,
+            attachmentPreviewLoading = true,
+            attachmentPreviewError = null,
+            attachmentPlaybackTitle = null,
+            attachmentPlayback = null,
+            attachmentPlaybackIsAudio = false,
+        )
+        val mgr = manager ?: run {
+            mutableState.value = current.copy(attachmentPreviewTitle = attachment.filename, attachmentPreviewLoading = false, attachmentPreviewError = "Servidor não configurado.")
+            return
+        }
+        val isVideo = NativeMediaClient.isLikelyVideoUrl(rawUrl, apiOrigin)
+        val isAudio = NativeMediaClient.isLikelyAudioUrl(rawUrl, apiOrigin) && !isVideo
+        previewJob = viewModelScope.launch {
+            try {
+                if (isVideo || isAudio) {
+                    val playback = withContext(Dispatchers.IO) {
+                        NativeMediaClient(apiOrigin, ManagedTrpcSessions(mgr)).authenticatedPlayback(fileKey)
+                    }
+                    val latest = mutableState.value as? NativeMessagesUiState.Loaded
+                    if (request == previewGeneration && latest?.selectedId == current.selectedId) {
+                        mutableState.value = latest.copy(
+                            attachmentPreviewLoading = false,
+                            attachmentPlaybackTitle = attachment.filename,
+                            attachmentPlayback = playback,
+                            attachmentPlaybackIsAudio = isAudio,
+                        )
+                    }
+                } else {
+                    val bytes = withContext(Dispatchers.IO) {
+                        NativeMediaClient(apiOrigin, ManagedTrpcSessions(mgr)).downloadImage(fileKey)
+                    }
+                    val latest = mutableState.value as? NativeMessagesUiState.Loaded
+                    if (request == previewGeneration && latest?.selectedId == current.selectedId) {
+                        mutableState.value = latest.copy(
+                            attachmentPreviewLoading = false,
+                            attachmentPreviewTitle = attachment.filename,
+                            attachmentPreviewBytes = bytes,
+                        )
+                    }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                val latest = mutableState.value as? NativeMessagesUiState.Loaded
+                if (request == previewGeneration && latest?.selectedId == current.selectedId) {
+                    mutableState.value = latest.copy(attachmentPreviewLoading = false, attachmentPreviewError = friendlyMessage(error))
+                }
+            } finally {
+                if (request == previewGeneration) previewJob = null
+            }
+        }
+    }
+
+    fun closeAttachmentPreview() {
+        previewGeneration++
+        previewJob?.cancel()
+        previewJob = null
+        val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
+        mutableState.value = current.copy(
+            attachmentPreviewTitle = null,
+            attachmentPreviewBytes = null,
+            attachmentPreviewLoading = false,
+            attachmentPreviewError = null,
+            attachmentPlaybackTitle = null,
+            attachmentPlayback = null,
+            attachmentPlaybackIsAudio = false,
         )
     }
 

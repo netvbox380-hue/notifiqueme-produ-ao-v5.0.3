@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
@@ -60,7 +57,6 @@ import work.notifique_me.nativeapp.auth.NATIVE_LEGACY_FEEDBACK_OPTIONS
 import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import work.notifique_me.nativeapp.auth.NativePersonalAnnouncement
 import work.notifique_me.nativeapp.api.NativeMediaClient
-import work.notifique_me.nativeapp.api.NativeMediaPlayback
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -677,42 +673,4 @@ private fun LinkifiedText(text: String) {
             }
         },
     )
-}
-
-@Composable
-private fun NativeMediaPlayer(playback: NativeMediaPlayback, isAudio: Boolean) {
-    var videoView by remember(playback.url, playback.headers) { mutableStateOf<VideoView?>(null) }
-    var isPlaying by remember(playback.url) { mutableStateOf(false) }
-
-    DisposableEffect(playback.url) {
-        onDispose {
-            videoView?.stopPlayback()
-            videoView = null
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AndroidView(
-            factory = { context ->
-                VideoView(context).apply {
-                    setVideoURI(Uri.parse(playback.url), playback.headers)
-                    setOnPreparedListener { mediaPlayer ->
-                        mediaPlayer.setOnCompletionListener { isPlaying = false }
-                    }
-                    setOnCompletionListener { isPlaying = false }
-                    videoView = this
-                }
-            },
-            modifier = if (isAudio) Modifier.size(1.dp) else Modifier.fillMaxWidth().heightIn(max = 360.dp),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = {
-                videoView?.let { view ->
-                    if (view.isPlaying) { view.pause(); isPlaying = false }
-                    else { view.start(); isPlaying = true }
-                }
-            }) { Text(if (isPlaying) "Pausar" else if (isAudio) "Ouvir" else "Reproduzir") }
-            Text(if (isAudio) "Áudio protegido" else "Vídeo protegido", style = MaterialTheme.typography.bodySmall)
-        }
-    }
 }
