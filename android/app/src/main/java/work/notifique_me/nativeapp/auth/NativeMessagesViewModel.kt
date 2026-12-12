@@ -50,6 +50,11 @@ internal data class NativeDelivery(
     val groupNames: List<String>,
 )
 
+internal data class NativeFeedbackSummary(
+    val counts: Map<String, Int>,
+    val total: Int,
+)
+
 internal data class NativeDeliverySummary(
     val total: Int,
     val sent: Int,
@@ -69,6 +74,7 @@ internal sealed interface NativeMessagesUiState {
         val pageSize: Int = 100,
         val selectedId: Long? = null,
         val summary: NativeDeliverySummary? = null,
+        val feedbackSummary: Map<Long, NativeFeedbackSummary> = emptyMap(),
         val deliveries: List<NativeDelivery> = emptyList(),
         val attachments: List<NativeInboxAttachment> = emptyList(),
         val attachmentsLoading: Boolean = false,
@@ -139,7 +145,14 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                         JSONObject().put("limit", pageSize).put("offset", offset).put("tenantId", JSONObject.NULL),
                     ) as? JSONObject ?: throw IllegalStateException("Resposta inválida do servidor.")
                     val rows = result.optJSONArray("data")?.objects().orEmpty().map(::parseMessage)
-                    rows to result.optInt("total", rows.size)
+                    val feedback = if (rows.isEmpty()) emptyMap() else {
+                        val response = client.query(
+                            "notifications.feedbackSummary",
+                            JSONObject().put("notificationIds", JSONArray().apply { rows.forEach { put(it.id) } }),
+                        ) as? JSONObject ?: throw IllegalStateException("Resposta inválida para feedback.")
+                        parseFeedbackSummary(response)
+                    }
+                    Triple(rows, result.optInt("total", rows.size), feedback)
                 }
                 if (request == generation) {
                     val selectedId = (mutableState.value as? NativeMessagesUiState.Loaded)?.selectedId
@@ -150,6 +163,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                         offset = offset,
                         pageSize = pageSize,
                         selectedId = selectedId,
+                        feedbackSummary = page.third,
                         pageLoading = false,
                         purgeMessage = (mutableState.value as? NativeMessagesUiState.Loaded)?.purgeMessage,
                     )
@@ -454,6 +468,24 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             failed = json.optInt("failed"),
             attachmentCount = attachments,
         )
+    }
+
+    private fun parseFeedbackSummary(json: JSONObject): Map<Long, NativeFeedbackSummary> {
+        val byId = json.optJSONObject("byId") ?: return emptyMap()
+        val result = mutableMapOf<Long, NativeFeedbackSummary>()
+        val keys = byId.keys()
+        while (keys.hasNext()) {
+            val id = keys.next().toLongOrNull() ?: continue
+            val row = byId.optJSONObject(id.toString()) ?: continue
+            val counts = mutableMapOf<String, Int>()
+            val countKeys = row.keys()
+            while (countKeys.hasNext()) {
+                val key = countKeys.next()
+                if (key != "total") counts[key] = row.optInt(key)
+            }
+            result[id] = NativeFeedbackSummary(counts, row.optInt("total"))
+        }
+        return result
     }
 
     private fun parseDelivery(json: JSONObject): NativeDelivery = NativeDelivery(

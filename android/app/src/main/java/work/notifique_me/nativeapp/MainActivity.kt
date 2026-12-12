@@ -683,7 +683,7 @@ private fun NativeMessagesContent(
                     Text("Você ainda não enviou mensagens.")
                 } else {
                     state.messages.forEach { message ->
-                        NativeSentMessageCard(message, onOpenDetails)
+                        NativeSentMessageCard(message, onOpenDetails, state.feedbackSummary[message.id])
                     }
                 }
             }
@@ -768,7 +768,11 @@ private fun NativeMessagesContent(
 }
 
 @Composable
-private fun NativeSentMessageCard(message: NativeSentMessage, onOpenDetails: (Long) -> Unit) {
+private fun NativeSentMessageCard(
+    message: NativeSentMessage,
+    onOpenDetails: (Long) -> Unit,
+    feedbackSummary: work.notifique_me.nativeapp.auth.NativeFeedbackSummary? = null,
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(message.title, style = MaterialTheme.typography.titleMedium)
@@ -777,6 +781,12 @@ private fun NativeSentMessageCard(message: NativeSentMessage, onOpenDetails: (Lo
             Text("Entregues: ${message.delivered} • Lidas: ${message.read} • Falhas: ${message.failed}",
                 style = MaterialTheme.typography.bodySmall)
             if (message.attachmentCount > 0) Text("Anexos: ${message.attachmentCount}", style = MaterialTheme.typography.bodySmall)
+            feedbackSummary?.takeIf { it.total > 0 }?.let { feedback ->
+                Text(
+                    "Feedback: " + feedback.counts.entries.joinToString(" • ") { "${it.key}: ${it.value}" },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             message.createdAt?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
             OutlinedButton(onClick = { onOpenDetails(message.id) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Ver entregas e destinatários")
