@@ -301,6 +301,7 @@ internal fun AuthContent(
         Scaffold { insets ->
             Box(modifier = Modifier.fillMaxSize().padding(insets).imePadding()) {
                 val userScreen = state as? AuthScreenState.SignedIn
+                var adminSection by remember(userScreen?.role) { mutableStateOf("dashboard") }
                 if (userScreen != null && userScreen.role == "user") {
                     NativeInboxContent(
                         state = inboxState,
@@ -358,7 +359,6 @@ internal fun AuthContent(
                                     else -> "Área do usuário"
                                 })
                                 if (screen.role == "admin") {
-                                    var adminSection by remember(screen.role) { mutableStateOf("dashboard") }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (adminSection == "dashboard") Button(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
                                         else OutlinedButton(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
