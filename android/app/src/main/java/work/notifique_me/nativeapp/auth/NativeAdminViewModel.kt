@@ -72,6 +72,7 @@ internal data class NativeAdminUiData(
     val feedbackSegments: List<String> = listOf("generic"),
     val attachments: List<NativeAdminAttachment> = emptyList(),
     val uploadPending: Boolean = false,
+    val successMessage: String? = null,
 )
 
 internal sealed interface NativeAdminUiState {
@@ -114,7 +115,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         val request = ++generation
         val previous = (mutableState.value as? NativeAdminUiState.Loaded)?.data
         mutableState.value = if (previous == null) NativeAdminUiState.Loading
-        else NativeAdminUiState.Loaded(previous.copy(error = null))
+        else NativeAdminUiState.Loaded(previous.copy(error = null, successMessage = null))
         viewModelScope.launch {
             try {
                 val data = withContext(Dispatchers.IO) {
@@ -320,13 +321,22 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         busy = true
         val requestGeneration = generation
         val previous = (mutableState.value as? NativeAdminUiState.Loaded)?.data
-        if (previous != null) mutableState.value = NativeAdminUiState.Loaded(previous.copy(pendingAction = action, error = null))
+        if (previous != null) mutableState.value = NativeAdminUiState.Loaded(previous.copy(pendingAction = action, error = null, successMessage = null))
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { request(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))) }
                 if (requestGeneration == generation) {
                     busy = false
-                    refresh()
+                    if (action == "send-notification") {
+                        val current = mutableState.value as? NativeAdminUiState.Loaded
+                        if (current != null) mutableState.value = NativeAdminUiState.Loaded(current.data.copy(
+                            pendingAction = null,
+                            error = null,
+                            successMessage = "Mensagem enviada e encaminhada para a fila.",
+                            attachments = emptyList(),
+                            uploadPending = false,
+                        ))
+                    } else refresh()
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel

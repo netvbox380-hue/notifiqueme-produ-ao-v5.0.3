@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,7 @@ internal fun NativeAdminContent(
             }
             is NativeAdminUiState.Loaded -> {
                 state.data.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.data.successMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 state.data.pendingAction?.let { Text("Salvando…", style = MaterialTheme.typography.bodySmall) }
                 if (tab == "users") {
                     UsersPanel(state.data, search, { search = it }, { createUserOpen = true }, { editingUser = it }, { deleteUser = it }, onLoadUserGroups)
@@ -275,6 +277,16 @@ private fun SendPanel(
             .joinToString(" ").lowercase().contains(query)
     }
 
+    LaunchedEffect(data.successMessage) {
+        if (data.successMessage != null) {
+            title = ""
+            content = ""
+            targetType = "all"
+            selectedIds = emptySet()
+            feedbackSegment = "generic"
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Nova mensagem", style = MaterialTheme.typography.titleLarge)
         Text(
@@ -390,11 +402,6 @@ private fun SendPanel(
                 TextButton(onClick = {
                     confirm = false
                     onSend(title.trim(), content.trim(), targetType, selectedIds, feedbackSegment, data.attachments)
-                    title = ""
-                    content = ""
-                    targetType = "all"
-                    selectedIds = emptySet()
-                    feedbackSegment = "generic"
                 }) { Text("Enviar") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
