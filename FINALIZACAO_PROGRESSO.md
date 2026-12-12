@@ -270,3 +270,12 @@ A PWA usa `fileKey` `uploads/...` e `/api/media?fileKey=...` para vídeo privado
 A PWA atual não possui player de áudio: o `MediaViewer` só diferencia vídeo; arquivos não-vídeo são resolvidos por `upload.getFileUrl` e renderizados como imagem. O Android possui um caminho nativo adicional para áudio, mas isso não pode ser chamado de paridade PWA sem decisão funcional explícita. Também não há staging, credenciais, dispositivo ou arquivos privados reais autorizados nesta sessão para capturar `206` e reprodução efetiva no Android.
 
 Resultado da etapa: **APROVADO COM PENDÊNCIAS / não homologado integralmente**. A pendência é operacional para vídeo e de definição de produto para áudio; nenhuma alteração de produção foi feita nesta etapa.
+
+
+## Etapa 6.1 — auditoria Web exaustiva da mídia
+
+A PWA inteira foi pesquisada recursivamente por `<audio>`, `<video>`, `MediaSource`, `AudioContext`, `HTMLMediaElement`, MIME types, extensões, `fileKey`, `getFileUrl`, `/api/media` e `uploads/`, incluindo todas as páginas, componentes, hooks e libs efetivamente presentes. A conclusão anterior foi confirmada: o único playback de arquivo é vídeo em `MediaViewer.tsx`, acessível pela Inbox do usuário e pelas telas de notificações/anexos. O upload aceita `audio/mpeg`, `audio/wav` e `audio/ogg`, mas não há `<audio>` nem ação de reprodução posterior.
+
+`client/src/lib/notifySound.ts` usa `AudioContext` somente para dois tons sintéticos de alerta de nova mensagem; não é mídia de anexo, não usa `fileKey` e não acessa `/api/media`. `FileUploader.tsx` exibe áudio como arquivo genérico, enquanto `useFileUpload.ts` somente armazena e retorna a chave.
+
+O relatório foi ampliado em `ETAPA6_HOMOLOGACAO_MIDIA.md`. Estado do repositório verificado: `bb36876f0b45e95e75f3dc44836a7c25e5ca4653`, working tree limpo, CI geral `48997590924` aprovado e sem alterações de produção posteriores à investigação anterior. Nenhum código foi modificado nesta etapa. A conclusão permanece **APROVADO COM PENDÊNCIAS** para vídeo operacional; áudio Android é funcionalidade exclusiva da plataforma e não paridade PWA na implementação Web atual.

@@ -158,3 +158,12 @@ A investigação direta da PWA confirmou que o vídeo privado usa `MediaViewer.t
 A mesma investigação não encontrou player de áudio na PWA atual. O `MediaViewer` resolve apenas uploads não-vídeo com `upload.getFileUrl` e os renderiza como imagem. Consequentemente, a capacidade Android adicional para áudio não deve ser apresentada como paridade funcional PWA sem uma decisão de produto que primeiro altere a referência Web. O fluxo Android de vídeo permanece compatível por contrato, mas ainda falta homologação operacional com arquivo privado real, captura de Range/206 no dispositivo e testes de autorização contra serviço implantado.
 
 O relatório completo, com matriz PWA × Android, arquivos, headers, escopos e pendências, está em `ETAPA6_HOMOLOGACAO_MIDIA.md`. Status: **vídeo implementado/CI aprovado, homologação operacional pendente; áudio não é paridade PWA na implementação Web atual**.
+
+
+## Etapa 6.1 — confirmação exaustiva da referência Web
+
+A auditoria recursiva de `client/src/pages`, `components`, `hooks`, `lib` e demais caminhos Web confirmou que não existe `<audio>` ou player de arquivo de áudio. As ocorrências de `audio/*` pertencem ao upload (`useFileUpload.ts`), e `AudioContext` pertence exclusivamente ao alerta sintético de nova mensagem (`notifySound.ts`). Não há caminho de UI que transforme um áudio enviado em reprodução privada.
+
+O playback efetivamente acessível na PWA continua restrito ao vídeo do `MediaViewer.tsx`, usado em `UserNotifications.tsx` e `Notifications.tsx`, com `/api/media?fileKey=...`, controles, pausa, modal e proxy protegido com Range. O relatório de rastreamento completo está em `ETAPA6_HOMOLOGACAO_MIDIA.md`, atualizado no commit posterior `bb36876`.
+
+Status atual: **vídeo — implementado e CI aprovado, homologação operacional Android pendente; áudio — não oferecido pela PWA, portanto não existe paridade Web a homologar**. O player Android de áudio foi preservado por instrução, mas permanece classificado como funcionalidade exclusiva Android até eventual decisão de produto/Web.
