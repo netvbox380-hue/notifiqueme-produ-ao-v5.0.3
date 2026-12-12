@@ -142,6 +142,7 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
         priority: "important",
         targetType: "groups",
         targetIds: [groupA.id],
+        imageUrl: attachment.fileKey,
         attachmentFileKeys: [attachment.fileKey],
         feedbackSegment: "generic",
       });
