@@ -133,3 +133,12 @@ A frente de Marketing ADMIN foi implementada nos commits `d6c1cac`, `3790dec` e 
 Os contratos utilizados são somente os registrados: `marketing.list`, `marketing.segmentsCatalog`, `marketing.feedbackPresets`, `marketing.create`, `marketing.duplicatePersonal`, `marketing.remove` e `marketing.saveFeedbackPresets`. A tela não expõe `global`, `listAdmins`, `getAdminSegments`, `setAdminSegments` ou `installDefaultFeedbackPresets` ao ADMIN: essas operações dependem de Owner/escopo global ou são explicitamente incompatíveis com Reseller. Plano, tenant, role, segmentos válidos, limites e autorização permanecem server-side.
 
 O Android CI `49004009093` passou em debug/unit/lint/assemble, APK de instrumentação e Compose API 26/API 36. Portanto, Marketing ADMIN está **implementado, integrado, testado e homologado por CI**. Isso não equivale à homologação operacional com ADMIN real em staging, mutations contra dados autorizados, plano white-label, armazenamento/fila/deliveries reais ou validação de snapshot no envio. Billing/Checkout, busca/threads e superfícies Owner/Reseller continuam pendentes; a matriz ADMIN permanece parcial.
+
+
+## Atualização — Billing/Checkout ADMIN nativo homologado por CI
+
+A superfície nativa de cobrança foi adicionada nos commits `3ecabf2` e `4ccd9db`, usando exclusivamente `tenant.getSubscription`, `tenant.getPlanCatalog`, `tenant.getUsageToday`, `billing.status`, `billing.history`, `billing.createPlanCheckout` e `billing.createCreditCheckout`. A autorização continua server-side: `billing.tenantUser` exige `role=admin` e `tenantId`; OWNER/RESELLER não foram autorizados por inferência.
+
+A UI mostra assinatura, limites, uso, saldo extra, catálogo e histórico. Checkout recorrente ou de créditos usa a URL real retornada por Mercado Pago e `Intent.ACTION_VIEW` externo HTTPS, sem WebView. Webhook assinado, idempotência, confirmação server-side e estados de refund/chargeback permanecem no backend; o Android só representa o estado consultado.
+
+O Android CI `49008873741` passou integralmente em debug/unit/lint/assemble e instrumentação API 26/API 36. Billing ADMIN está **implementado, integrado, testado e homologado por CI**. Homologação operacional com credenciais Mercado Pago, conta ADMIN real, webhook, refund/chargeback e staging permanece pendente e não é declarada pelo CI.

@@ -306,3 +306,12 @@ O Android agora possui `NativeMarketingViewModel` e `NativeMarketingContent` pr�
 A primeira execução `49002858467` compilou completamente, mas encontrou fragilidade nos testes de rolagem Compose. A segunda `49003518180` confirmou que a fragilidade estava no teste novo e na largura da navegação, não no compile ou backend. A correção isolou a tela Marketing no teste e preservou a rolagem explícita da navegação. O Android CI final `49004009093` foi aprovado integralmente em debug/unit/lint/assemble, APK de instrumentação e emuladores Compose API 26/API 36. Marketing ADMIN está **implementado, integrado, testado e homologado por CI**.
 
 O resultado não declara paridade administrativa integral nem homologação operacional: permanecem Billing/Checkout, busca/threads, escopos Owner/Reseller, staging/credenciais/storage/fila reais e playback privado real com `Range`/`206`. A PWA/iPhone foi preservada. Não foi criado APK/AAB de produção, não foi criada keystore substituta e não houve publicação na Play Store.
+
+
+## Atualização — Billing/Checkout ADMIN nativo
+
+Após a auditoria direta de `Subscription.tsx`, `server/routers/billing.ts`, `server/routers/tenant.ts`, `server/_core/mercadoPago.ts`, schema Drizzle e router principal, foi implementada a menor fatia nativa compatível para Billing ADMIN nos commits `3ecabf2` e `4ccd9db`.
+
+`NativeBillingViewModel` usa os contratos reais de assinatura, catálogo, uso, status, histórico e checkout. A UI Compose exibe plano, status, vencimento, limites, uso diário, carteira de créditos, catálogo e histórico. As mutations financeiras permanecem restritas pelo servidor a `admin` com tenant. URLs retornadas pelo Mercado Pago são validadas como HTTPS e abertas externamente por `Intent.ACTION_VIEW`; nenhum pagamento é confirmado pelo aplicativo.
+
+O primeiro CI `49008243459` passou debug/compile/lint, mas encontrou uma falha real na expectativa de locale da nova fixture de histórico em API 26/API 36. A correção `4ccd9db` usa formatação pt-BR determinística. O Android CI final `49008873741` passou: debug/unit/lint/assemble, APK instrumentado e instrumentação Compose API 26/API 36. Backend local: `npm run check` aprovado e Vitest `146 passed`, `63 skipped` por ausência de PostgreSQL no sandbox. Não há homologação operacional Mercado Pago/staging autorizada nesta sessão; APK/AAB de produção seguem dependentes da keystore oficial e das demais fases.
