@@ -468,6 +468,20 @@ class NativeInboxContentTest {
         compose.onAllNodesWithTag("inbox-image-load-52", useUnmergedTree = true).assertCountEquals(0)
     }
 
+    @Test fun messageUrlsAreRenderedAsLinkifiedText() {
+        compose.setContent {
+            NativeInboxContent(
+                NativeInboxUiState.Loaded(
+                    listOf(item(53, "Aviso com link", read = true, content = "Acesse www.example.com agora.")),
+                    unreadCount = 0,
+                    nextOffset = null,
+                ),
+                onRefresh = {}, onMarkRead = {}, onLoadMore = {},
+            )
+        }
+        compose.onNodeWithText("www.example.com").assertIsDisplayed()
+    }
+
     @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {
         val items = (1L..120L).map { item(it, "Aviso $it") }
         compose.setContent {

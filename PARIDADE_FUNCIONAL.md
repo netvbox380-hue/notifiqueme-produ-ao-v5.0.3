@@ -14,7 +14,7 @@ Atualizada em 11/12/2026. A PWA do iPhone é a referência funcional; a coluna A
 | Auto-leitura por visibilidade | `notifications.markAsRead` | Integrado | 60% visível por 700 ms, fila/deduplicação | Testes instrumentados de limiar, retry e snapshot; CI baseline | Alinhado ao comportamento PWA |
 | Suporte WhatsApp | `branding.supportPhone` | Integrado | URI `https://wa.me/...` com mensagem fixa | Coberto por fluxo de UI; CI baseline | Validação de dígitos e fallback de erro |
 | Informações da conta e logout | Sessão Keystore; logout existente | Integrado | Header/footer nativo, estado de instalação, `model.logout` | Auth/sessão CI baseline | Área da conta ainda não expõe todas as informações auxiliares da PWA, quando aplicável |
-| Texto, quebras de linha e metadados | Dados de `notifications.inboxList` | Integrado | Conteúdo, remetente/branding, status e data local | Inbox CI baseline | Links dentro do texto ainda não são clicáveis como no `linkifyText` da PWA |
+| Texto, quebras de linha e metadados | Dados de `notifications.inboxList` | Integrado | Conteúdo, quebras preservadas, linkificação `http/https/www` com sanitização e abertura externa segura, status e data local | Implementado após CI de mídia; aguarda novo CI Android | Remetente explícito da PWA não está disponível no modelo nativo atual; não inventar valor |
 | Imagens privadas | `/api/media?fileKey=...` autenticado | Integrado | Download limitado e validado, preview em bytes, sem token na URL | `NativeMediaClientTest`, regressões de mídia e CI baseline | Imagens externas HTTPS continuam via Coil sem headers nativos, como política explícita |
 | Lista de anexos | `files.listByNotificationId` | Integrado | Consulta autenticada, autorização preservada e diálogo nativo | Testes de anexos e CI baseline | Formatos genéricos ainda só informam indisponibilidade |
 | Vídeo privado e externo | `/api/media` com `Range`; URL externa HTTPS | Implementado nesta etapa | `NativeMediaClient.authenticatedPlayback`; `VideoView`/`MediaPlayer` com headers em memória e proxy `/api/media`; botões nos cartões/anexos | Teste unitário de fonte/URL e instrumentação de ação adicionados; aguardando Android CI desta etapa | `VideoView` é player nativo; reprodução inicia por ação no diálogo, sem WebView |
@@ -35,6 +35,5 @@ Atualizada em 11/12/2026. A PWA do iPhone é a referência funcional; a coluna A
 
 1. Executar o Android CI após esta alteração em API 26 e API 36 e corrigir qualquer incompatibilidade de `VideoView`/formato.
 2. Homologar playback com arquivos privados reais de vídeo e áudio, incluindo resposta `206 Partial Content`.
-3. Implementar linkificação/click seguro de URLs no conteúdo, se a PWA continuar oferecendo esse comportamento para USER.
-4. Completar a matriz ADMIN, OWNER e Reseller somente depois de fechar e homologar o conjunto USER.
-5. AAB/APK de produção permanece bloqueado até existir a keystore oficial; nenhuma keystore nova deve ser criada.
+3. Completar a matriz ADMIN, OWNER e Reseller somente depois de fechar e homologar o conjunto USER.
+4. AAB/APK de produção permanece bloqueado até existir a keystore oficial; nenhuma keystore nova deve ser criada.

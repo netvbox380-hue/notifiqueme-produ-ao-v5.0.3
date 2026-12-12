@@ -6,6 +6,7 @@ import android.net.Uri
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Job
@@ -565,7 +569,7 @@ private fun InboxItemCard(
                 Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Text(if (item.isRead) "Lida" else "Não lida", style = MaterialTheme.typography.labelMedium)
             }
-            Text(item.content, style = MaterialTheme.typography.bodyMedium)
+            LinkifiedText(item.content)
             val uploadKey = NativeMediaClient.fileKeyFromImageUrl(item.imageUrl, BuildConfig.API_ORIGIN)
             when {
                 NativeMediaClient.isLikelyVideoUrl(item.imageUrl, BuildConfig.API_ORIGIN) ||
@@ -628,6 +632,47 @@ private fun whatsappUri(phone: String?): Uri? {
 private fun formatInboxDate(epochMillis: Long): String =
     SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale.getDefault()).format(epochMillis)
 
+private val NATIVE_URL_REGEX = Regex("(https?://[^\\s]+|www\\.[^\\s]+)", RegexOption.IGNORE_CASE)
+
+@Composable
+private fun LinkifiedText(text: String) {
+    val context = LocalContext.current
+    val annotated = buildAnnotatedString {
+        var cursor = 0
+        NATIVE_URL_REGEX.findAll(text).forEach { match ->
+            append(text.substring(cursor, match.range.first))
+            val raw = match.value
+            val trailing = raw.takeLastWhile { it in ".,;:!?)]" }
+            val clean = if (trailing.isEmpty()) raw else raw.dropLast(trailing.length)
+            val href = if (clean.startsWith("http", ignoreCase = true)) clean else "https://$clean"
+            pushStringAnnotation("url", href)
+            withStyle(
+                SpanStyle(
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = TextDecoration.Underline,
+                ),
+            ) { append(clean) }
+            pop()
+            append(trailing)
+            cursor = match.range.last + 1
+        }
+        append(text.substring(cursor))
+    }
+
+    ClickableText(
+        text = annotated,
+        style = MaterialTheme.typography.bodyMedium,
+        onClick = { offset ->
+            annotated.getStringAnnotations("url", offset, offset).firstOrNull()?.item?.let { value ->
+                val uri = runCatching { Uri.parse(value) }.getOrNull()
+                if (uri?.scheme.equals("https", true) || uri?.scheme.equals("http", true)) {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                        .onFailure { Toast.makeText(context, "Não foi possível abrir este link.", Toast.LENGTH_LONG).show() }
+                }
+            }
+        },
+    )
+}
 
 @Composable
 private fun NativeMediaPlayer(playback: NativeMediaPlayback, isAudio: Boolean) {

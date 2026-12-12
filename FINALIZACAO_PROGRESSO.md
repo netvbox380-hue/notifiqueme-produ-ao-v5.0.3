@@ -91,4 +91,10 @@ Vídeo e áudio protegidos usam o endpoint já existente `/api/media?fileKey=...
 
 Testes unitários cobrem classificação de áudio e não exposição do token na URL; teste instrumentado cobre a ação real de vídeo e garante que não seja tratado como imagem. `git diff --check` foi aprovado. A compilação Android local não é possível neste sandbox porque `javac`, Gradle, Android SDK, Build Tools, ADB e emulador não estão disponíveis; o workflow oficial permanece obrigatório.
 
-Lacunas USER ainda abertas antes de avançar para ADMIN: homologar playback real em API 26/API 36, validar resposta Range com arquivos privados de vídeo/áudio e decidir/implementar linkificação segura de URLs no conteúdo, que existe na PWA e ainda não é clicável no Android.
+O Android CI `48908642875` foi aprovado integralmente: testes unitários, lint, `assembleDebug`, APK de instrumentação e instrumentação Compose em API 26 e API 36. As advertências do GitHub Actions sobre versões Node 20/setup-java v4 são avisos da infraestrutura e não falhas do produto.
+
+### Linkificação segura do conteúdo USER
+
+Após o checkpoint `backup/main-post-user-media-pre-linkify-20261211` no SHA `abd58cccece46c320cec33a53b856261269519a0`, o cartão Android passou a reproduzir a regra da PWA para URLs `http://`, `https://` e `www.`. A implementação preserva texto e pontuação, remove pontuação final comum da âncora, aceita somente esquemas HTTP(S) ao abrir o navegador e mantém o clique do link separado da ação de marcar a mensagem como lida.
+
+Esta alteração ainda aguarda um novo Android CI antes de ser considerada homologada. Depois dela, as pendências USER ficam restritas à homologação de playback real com arquivos privados e `206 Partial Content`; a matriz ADMIN, OWNER e Reseller só deve avançar após essa confirmação.
