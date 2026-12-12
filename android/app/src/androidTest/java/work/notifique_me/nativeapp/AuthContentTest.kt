@@ -316,10 +316,10 @@ class AuthContentTest {
         }
 
         compose.onNodeWithText("Mensagens").performScrollTo().performClick()
-        compose.onNodeWithText("Renovação").assertIsDisplayed()
-        compose.onNodeWithText("Manutenção").assertIsDisplayed()
+        compose.onNodeWithText("Renovação").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Manutenção").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("admin-history-search").performTextInput("renovação")
-        compose.onNodeWithText("Renovação").assertIsDisplayed()
+        compose.onNodeWithText("Renovação").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Manutenção").assertDoesNotExist()
         compose.onNodeWithTag("admin-history-search").performTextClearance()
         compose.onNodeWithTag("admin-history-search").performTextInput("inexistente")
