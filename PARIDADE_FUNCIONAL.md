@@ -45,3 +45,11 @@ Atualizada em 11/12/2026. A PWA do iPhone é a referência funcional; a coluna A
 - Android CI: `48911011067`, aprovado em debug/unit/lint/assemble e instrumentação Compose API 26/API 36.
 - A linkificação de `http://`, `https://` e `www.` está homologada; a correção do teste apenas revelou o item lido na aba `Todas` antes da asserção.
 - Pendência USER remanescente: homologação de playback privado real de áudio/vídeo com `Range` e `206 Partial Content`, além das lacunas parciais já descritas na matriz.
+
+## Auditoria ADMIN, Owner e Reseller
+
+A auditoria comparativa das áreas administrativas está registrada em `ADMIN_AUDITORIA_PARIDADE.md`, com tela PWA, procedures reais, estado Android, lacunas, riscos de segurança, plano de implementação e testes. Ela cobre Usuários, Grupos, composição/envio, Histórico, Agendamentos, Logs, Marketing, Segurança e Assinatura/cobrança.
+
+O resultado atual é: leitura parcial de mensagens enviadas para `admin` está integrada, mas composição/envio e as demais áreas administrativas continuam ausentes ou parciais no Android. Owner e Reseller têm apenas a gestão read-only já homologada anteriormente; isso não equivale à paridade funcional das telas PWA.
+
+Antes de novas telas, a matriz exige corrigir ou confirmar DTOs administrativos sem `passwordHash`/segredos, escopos por role/tenant/creator, divergências PWA/backend e testes de isolamento. A próxima implementação funcional será Usuários e Grupos do admin de tenant, seguida do compositor de notificações; cada pacote terá CI Android completo e homologação antes de ser marcado como integrado.

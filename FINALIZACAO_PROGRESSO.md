@@ -106,3 +106,11 @@ O checkpoint `backup/main-pre-linkify-test-fixture-20261211` preserva o estado a
 O Android CI `48911011067` foi aprovado integralmente no commit `199365a`: compilação, testes unitários, lint, `assembleDebug`, APK instrumentado e testes Compose em API 26 e API 36. A linkificação segura do conteúdo USER está, portanto, **implementada, integrada, testada e homologada**. Os avisos de depreciação Node 20/setup-java v4 pertencem à infraestrutura do workflow e não reprovaram o produto.
 
 Com o conjunto USER fechado, permanecem como pendências funcionais reais: homologar playback de vídeo e áudio privados com arquivos reais e resposta `206 Partial Content`; confirmar essa reprodução em ambiente autenticado de homologação; e as lacunas explicitamente parciais da matriz, como remetente que não existe no modelo nativo atual, formatos genéricos de anexo e informações auxiliares de conta. A auditoria ADMIN passa a ser a próxima frente; OWNER e Reseller seguem depois da conclusão das operações administrativas aplicáveis.
+
+## Atualização — auditoria comparativa ADMIN
+
+Foi concluída a auditoria paralela das nove áreas administrativas da PWA: Usuários, Grupos, composição/envio, Histórico, Agendamentos, Logs, Marketing, Segurança e Assinatura/cobrança. O registro detalhado está em `ADMIN_AUDITORIA_PARIDADE.md`.
+
+Resultado: o Android possui somente uma fatia real de leitura de mensagens enviadas para `admin`, usando `notifications.list` e `notifications.deliveryMap`; owner/reseller possuem gestão read-only genérica. Não há paridade nativa completa nas demais áreas. Cards de dashboard, `getSubscription` incidental do Inbox e consultas genéricas de gestão não foram contados como telas equivalentes.
+
+A auditoria também identificou riscos que devem preceder novas telas: DTOs administrativos amplos potencialmente expondo `passwordHash`/segredos, divergências de escopo PWA/backend, procedures órfãs em `server/routers/users.ts`, validação de segmentos de Marketing, diferenças de escopo em schedules owner e inconsistências de UI para reseller. A ordem aprovada é corrigir contratos/DTOs e testes de isolamento, depois Usuários/Grupos, composição/envio e as demais áreas. O Android continuará sem WebView, sem FCM e usando a sessão protegida existente.
