@@ -479,6 +479,8 @@ class NativeInboxContentTest {
                 onRefresh = {}, onMarkRead = {}, onLoadMore = {},
             )
         }
+        compose.onNodeWithText("Todas (1)").performClick()
+        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-53"))
         compose.onNodeWithText("Acesse www.example.com agora.", substring = true).assertIsDisplayed()
     }
 
