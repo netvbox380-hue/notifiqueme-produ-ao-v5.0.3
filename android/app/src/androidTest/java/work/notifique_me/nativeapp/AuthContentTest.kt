@@ -129,6 +129,9 @@ class AuthContentTest {
         compose.onAllNodesWithText("Grupos").onFirst().performClick()
         compose.onNodeWithText("Equipe").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Membros").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Enviar").performScrollTo().performClick()
+        compose.onNodeWithText("Nova mensagem").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Enviar mensagem").assertIsNotEnabled()
     }
 
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {

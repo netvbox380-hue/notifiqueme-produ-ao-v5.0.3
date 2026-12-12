@@ -50,6 +50,7 @@ internal fun NativeAdminContent(
     onLoadUserGroups: (Long) -> Unit,
     onSaveUserGroups: (Long, Set<Long>) -> Unit,
     onClearMembers: () -> Unit,
+    onSendNotification: (String, String, String, Set<Long>) -> Unit,
 ) {
     var tab by remember { mutableStateOf("users") }
     var search by remember { mutableStateOf("") }
@@ -66,6 +67,8 @@ internal fun NativeAdminContent(
             else OutlinedButton(onClick = { tab = "users" }) { Text("Usuários") }
             if (tab == "groups") Button(onClick = { tab = "groups" }) { Text("Grupos") }
             else OutlinedButton(onClick = { tab = "groups" }) { Text("Grupos") }
+            if (tab == "send") Button(onClick = { tab = "send" }) { Text("Enviar") }
+            else OutlinedButton(onClick = { tab = "send" }) { Text("Enviar") }
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = onRefresh) { Text("Atualizar") }
         }
@@ -84,8 +87,10 @@ internal fun NativeAdminContent(
                 state.data.pendingAction?.let { Text("Salvando…", style = MaterialTheme.typography.bodySmall) }
                 if (tab == "users") {
                     UsersPanel(state.data, search, { search = it }, { createUserOpen = true }, { editingUser = it }, { deleteUser = it }, onLoadUserGroups)
-                } else {
+                } else if (tab == "groups") {
                     GroupsPanel(state.data, search, { search = it }, { createGroupOpen = true }, { editingGroup = it }, { deleteGroup = it }, onLoadMembers)
+                } else {
+                    SendPanel(state.data, onSendNotification)
                 }
             }
         }
@@ -227,6 +232,88 @@ private fun GroupsPanel(
         }
     }
     if (groups.isEmpty()) Text("Nenhum grupo encontrado.")
+}
+
+@Composable
+private fun SendPanel(
+    data: NativeAdminUiData,
+    onSend: (String, String, String, Set<Long>) -> Unit,
+) {
+    var title by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var targetType by remember { mutableStateOf("all") }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var confirm by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Nova mensagem", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "O servidor valida escopo, créditos, deliveries e fila antes de aceitar o envio.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Título") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = content,
+            onValueChange = { content = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Mensagem") },
+            minLines = 5,
+        )
+        Text("Destinatários", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (targetType == "all") Button(onClick = { targetType = "all"; selectedIds = emptySet() }) { Text("Todos") }
+            else OutlinedButton(onClick = { targetType = "all"; selectedIds = emptySet() }) { Text("Todos") }
+            if (targetType == "users") Button(onClick = { targetType = "users"; selectedIds = emptySet() }) { Text("Usuários") }
+            else OutlinedButton(onClick = { targetType = "users"; selectedIds = emptySet() }) { Text("Usuários") }
+            if (targetType == "groups") Button(onClick = { targetType = "groups"; selectedIds = emptySet() }) { Text("Grupos") }
+            else OutlinedButton(onClick = { targetType = "groups"; selectedIds = emptySet() }) { Text("Grupos") }
+        }
+        if (targetType != "all") {
+            val options = if (targetType == "users") data.users.map { it.id to it.name } else data.groups.map { it.id to it.name }
+            options.forEach { (id, name) ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(
+                        checked = selectedIds.contains(id),
+                        onCheckedChange = { checked -> selectedIds = if (checked) selectedIds + id else selectedIds - id },
+                    )
+                    Text(name, modifier = Modifier.padding(top = 12.dp))
+                }
+                HorizontalDivider()
+            }
+            if (options.isEmpty()) Text("Nenhum destino disponível no seu escopo.")
+        }
+        Button(
+            onClick = { confirm = true },
+            enabled = title.trim().isNotEmpty() && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Enviar mensagem") }
+    }
+
+    if (confirm) {
+        val label = if (targetType == "all") "todos os usuários" else "${selectedIds.size} destino(s)"
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Confirmar envio") },
+            text = { Text("Enviar esta mensagem para $label? O envio consumirá créditos conforme os destinatários efetivos.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    onSend(title.trim(), content.trim(), targetType, selectedIds)
+                    title = ""
+                    content = ""
+                    targetType = "all"
+                    selectedIds = emptySet()
+                }) { Text("Enviar") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        )
+    }
 }
 
 @Composable

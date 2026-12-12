@@ -187,6 +187,7 @@ private fun NotifiqueMeApp(
         onAdminLoadUserGroups = adminModel::loadUserGroups,
         onAdminSaveUserGroups = adminModel::saveUserGroups,
         onAdminClearMembers = adminModel::clearSelection,
+        onAdminSendNotification = adminModel::sendNotification,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -238,6 +239,7 @@ internal fun AuthContent(
     onAdminLoadUserGroups: (Long) -> Unit = {},
     onAdminSaveUserGroups: (Long, Set<Long>) -> Unit = { _, _ -> },
     onAdminClearMembers: () -> Unit = {},
+    onAdminSendNotification: (String, String, String, Set<Long>) -> Unit = { _, _, _, _ -> },
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},
@@ -344,6 +346,7 @@ internal fun AuthContent(
                                             onLoadUserGroups = onAdminLoadUserGroups,
                                             onSaveUserGroups = onAdminSaveUserGroups,
                                             onClearMembers = onAdminClearMembers,
+                                            onSendNotification = onAdminSendNotification,
                                         )
                                     }
                                 } else if (screen.role == "owner" || screen.role == "reseller") {

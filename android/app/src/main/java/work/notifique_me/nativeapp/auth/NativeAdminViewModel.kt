@@ -116,6 +116,19 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         client.mutation("tenant.createUser", input)
     }
 
+    fun sendNotification(title: String, content: String, targetType: String, targetIds: Set<Long>) = mutate("send-notification") { client ->
+        val ids = JSONArray().apply { targetIds.forEach { put(it) } }
+        client.mutation(
+            "notifications.send",
+            JSONObject()
+                .put("title", title)
+                .put("content", content)
+                .put("targetType", targetType)
+                .put("targetIds", ids)
+                .put("audience", "users"),
+        )
+    }
+
     fun updateUser(id: Long, name: String, email: String?) = mutate("update-user") { client ->
         val input = JSONObject().put("id", id).put("name", name).putOptional("email", email)
         client.mutation("tenant.updateUser", input)
