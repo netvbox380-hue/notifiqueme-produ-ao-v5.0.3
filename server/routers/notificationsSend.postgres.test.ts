@@ -212,4 +212,62 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
       if (tenantIds.length) await db.delete(tenants).where(inArray(tenants.id, tenantIds));
     }
   }, 30000);
+
+  it("purges only the authenticated admin messages and their deliveries by date range", async () => {
+    if (process.env.NODE_ENV !== "test" || process.env.DATABASE_URL !== process.env.NOTIFIQUEME_TEST_PG_URL) {
+      throw new Error("Isolated test database required");
+    }
+
+    const db = await getDb();
+    const tenantIds: number[] = [];
+    const userIds: number[] = [];
+    const notificationIds: number[] = [];
+    const deliveryIds: number[] = [];
+    try {
+      const [tenantA] = await db.insert(tenants).values({ name: "CI purge tenant A", slug: `ci-purge-a-${randomUUID()}` }).returning();
+      const [tenantB] = await db.insert(tenants).values({ name: "CI purge tenant B", slug: `ci-purge-b-${randomUUID()}` }).returning();
+      tenantIds.push(tenantA.id, tenantB.id);
+      const [adminA] = await db.insert(users).values({ tenantId: tenantA.id, openId: `ci-purge-admin-a-${randomUUID()}`, name: "Admin Purge A", role: "admin" }).returning();
+      const [adminB] = await db.insert(users).values({ tenantId: tenantB.id, openId: `ci-purge-admin-b-${randomUUID()}`, name: "Admin Purge B", role: "admin" }).returning();
+      userIds.push(adminA.id, adminB.id);
+      const deviceToken = randomBytes(32).toString("base64url");
+      await db.insert(trustedDevices).values({ userId: adminA.id, tokenHash: hashToken(deviceToken), deviceName: "CI purge device" });
+
+      const old = new Date("2026-12-01T12:00:00.000Z");
+      const recent = new Date("2026-12-10T12:00:00.000Z");
+      const [ownOld, ownRecent, foreignTenant, otherCreator] = await db.insert(notifications).values([
+        { tenantId: tenantA.id, title: "própria antiga", content: "apagar", createdBy: adminA.id, createdAt: old },
+        { tenantId: tenantA.id, title: "própria recente", content: "preservar", createdBy: adminA.id, createdAt: recent },
+        { tenantId: tenantB.id, title: "outro tenant", content: "preservar", createdBy: adminA.id, createdAt: old },
+        { tenantId: tenantA.id, title: "outro criador", content: "preservar", createdBy: adminB.id, createdAt: old },
+      ]).returning();
+      notificationIds.push(ownOld.id, ownRecent.id, foreignTenant.id, otherCreator.id);
+      const insertedDeliveries = await db.insert(deliveries).values(notificationIds.map((notificationId) => ({
+        tenantId: notificationId === foreignTenant.id ? tenantB.id : tenantA.id,
+        notificationId,
+        userId: adminA.id,
+      }))).returning();
+      deliveryIds.push(...insertedDeliveries.map((row) => row.id));
+
+      const result = await callerFor(adminA, deviceToken).purgeSent({
+        mode: "range",
+        from: new Date("2026-11-30T00:00:00.000Z"),
+        to: new Date("2026-12-02T23:59:59.999Z"),
+      });
+      expect(result).toMatchObject({ success: true, deletedNotifications: 1, done: true });
+
+      const remaining = await db.select({ id: notifications.id }).from(notifications)
+        .where(inArray(notifications.id, notificationIds));
+      expect(remaining.map((row) => row.id).sort()).toEqual([ownRecent.id, foreignTenant.id, otherCreator.id].sort());
+      const remainingDeliveries = await db.select({ notificationId: deliveries.notificationId }).from(deliveries)
+        .where(inArray(deliveries.id, deliveryIds));
+      expect(remainingDeliveries.map((row) => row.notificationId).sort()).toEqual([ownRecent.id, foreignTenant.id, otherCreator.id].sort());
+    } finally {
+      if (deliveryIds.length) await db.delete(deliveries).where(inArray(deliveries.id, deliveryIds));
+      if (notificationIds.length) await db.delete(notifications).where(inArray(notifications.id, notificationIds));
+      if (userIds.length) await db.delete(trustedDevices).where(inArray(trustedDevices.userId, userIds));
+      if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
+      if (tenantIds.length) await db.delete(tenants).where(inArray(tenants.id, tenantIds));
+    }
+  }, 30000);
 });

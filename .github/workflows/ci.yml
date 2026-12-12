@@ -115,7 +115,7 @@ jobs:
           SESSION_SECRET: ci-only-session-secret-not-for-production
           JWT_SECRET: ci-only-jwt-secret-not-for-production
           COOKIE_SECRET: ci-only-cookie-secret-not-for-production
-      - name: Notifications composer credits, attachments and delivery isolation homologation
+      - name: Notifications composer, purge and delivery isolation homologation
         run: npm exec -- vitest run server/routers/notificationsSend.postgres.test.ts
         env:
           NODE_ENV: test
