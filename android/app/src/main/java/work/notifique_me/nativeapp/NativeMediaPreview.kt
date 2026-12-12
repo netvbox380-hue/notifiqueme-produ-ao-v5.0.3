@@ -34,6 +34,15 @@ internal fun NativeImagePreview(bytes: ByteArray, title: String) {
     )
 }
 
+/**
+ * Single production binding for protected media: the URL and the in-memory
+ * Authorization/x-native-device headers are handed to the platform player,
+ * which issues its own metadata and byte-range requests.
+ */
+internal fun VideoView.bindProtectedMedia(playback: NativeMediaPlayback) {
+    setVideoURI(Uri.parse(playback.url), playback.headers)
+}
+
 @Composable
 internal fun NativeMediaPlayer(playback: NativeMediaPlayback, isAudio: Boolean) {
     var videoView by remember(playback.url, playback.headers) { mutableStateOf<VideoView?>(null) }
@@ -50,7 +59,7 @@ internal fun NativeMediaPlayer(playback: NativeMediaPlayback, isAudio: Boolean) 
         AndroidView(
             factory = { context ->
                 VideoView(context).apply {
-                    setVideoURI(Uri.parse(playback.url), playback.headers)
+                    bindProtectedMedia(playback)
                     setOnPreparedListener { mediaPlayer ->
                         mediaPlayer.setOnCompletionListener { isPlaying = false }
                     }
