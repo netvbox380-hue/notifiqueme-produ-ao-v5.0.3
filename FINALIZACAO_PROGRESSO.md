@@ -315,3 +315,14 @@ Após a auditoria direta de `Subscription.tsx`, `server/routers/billing.ts`, `se
 `NativeBillingViewModel` usa os contratos reais de assinatura, catálogo, uso, status, histórico e checkout. A UI Compose exibe plano, status, vencimento, limites, uso diário, carteira de créditos, catálogo e histórico. As mutations financeiras permanecem restritas pelo servidor a `admin` com tenant. URLs retornadas pelo Mercado Pago são validadas como HTTPS e abertas externamente por `Intent.ACTION_VIEW`; nenhum pagamento é confirmado pelo aplicativo.
 
 O primeiro CI `49008243459` passou debug/compile/lint, mas encontrou uma falha real na expectativa de locale da nova fixture de histórico em API 26/API 36. A correção `4ccd9db` usa formatação pt-BR determinística. O Android CI final `49008873741` passou: debug/unit/lint/assemble, APK instrumentado e instrumentação Compose API 26/API 36. Backend local: `npm run check` aprovado e Vitest `146 passed`, `63 skipped` por ausência de PostgreSQL no sandbox. Não há homologação operacional Mercado Pago/staging autorizada nesta sessão; APK/AAB de produção seguem dependentes da keystore oficial e das demais fases.
+
+
+## Atualização — operações nativas OWNER/RESELLER para tenants e admins
+
+Após a reconciliação em `ab846ff1359a1c6a9c9e51cc2f085aa97fdcfaf6`, com `origin/main` no mesmo SHA e checkpoint remoto `origin/backup/main-pre-reconciliation-20261212` preservado em `2e7f44835d4f4297596ff72aaca791b040696814`, foram implementadas duas fatias pequenas e rastreáveis.
+
+No commit `29bdfaf`, `NativeManagementViewModel` passou a usar os contratos reais de criação, renovação e exclusão de tenant para OWNER/RESELLER; `MainActivity` recebeu formulários nativos com confirmação de exclusão. No commit `ab846ff`, foram adicionados criação de admin, reset de senha e remoção/rebaixamento, usando `superadmin.*` para OWNER e `reseller.*` para RESELLER. O cliente não inventa escopo: o backend continua decidindo role, tenant, revenda, limite de admins, validação de senha, revogação de dispositivos e sessões.
+
+O Android CI `49009776012` aprovou o commit `29bdfaf` em debug/unit/lint/assemble e instrumentação API 26/API 36. No commit `ab846ff`, debug e API 26 passaram, mas dois testes preexistentes de Inbox falharam transitoriamente no API 36 com `SnapshotStateObserver` multithread. O retry dos jobs falhos no mesmo workflow (`49010432490`, job API 36 `150749769876`) passou, assim como API 26/debug; o CI geral `49010432531` passou. A falha transitória não apontou para a alteração de gestão e não motivou mudança de teste/produção.
+
+Estado: tenants e admins OWNER/RESELLER estão **implementados, integrados e homologados por CI**. Continuam pendentes branding/logo, atualização completa de tenant (status/plano/nome), vencimento direto, métricas e homologação operacional com contas, staging e dados autorizados. O Android local continua sem Gradle/SDK/ADB/emulador; APK/AAB release segue bloqueado pela keystore oficial.

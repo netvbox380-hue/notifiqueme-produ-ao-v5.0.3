@@ -142,3 +142,16 @@ A superfície nativa de cobrança foi adicionada nos commits `3ecabf2` e `4ccd9d
 A UI mostra assinatura, limites, uso, saldo extra, catálogo e histórico. Checkout recorrente ou de créditos usa a URL real retornada por Mercado Pago e `Intent.ACTION_VIEW` externo HTTPS, sem WebView. Webhook assinado, idempotência, confirmação server-side e estados de refund/chargeback permanecem no backend; o Android só representa o estado consultado.
 
 O Android CI `49008873741` passou integralmente em debug/unit/lint/assemble e instrumentação API 26/API 36. Billing ADMIN está **implementado, integrado, testado e homologado por CI**. Homologação operacional com credenciais Mercado Pago, conta ADMIN real, webhook, refund/chargeback e staging permanece pendente e não é declarada pelo CI.
+
+
+## Atualização — OWNER/RESELLER: tenants e administradores nativos
+
+A auditoria de `server/routers/superadmin.ts`, `server/routers/reseller.ts`, `server/routers/tenant.ts`, `server/routers.ts`, `client/src/pages/SuperAdmin.tsx` e `NativeManagementViewModel.kt` foi aplicada nos commits `29bdfaf` e `ab846ff`.
+
+A tela nativa agora oferece criação, renovação e remoção de tenants para OWNER e RESELLER, além de criação de admin, reset de senha e remoção/rebaixamento. O mapeamento é explícito: OWNER usa `superadmin.createTenant`, `tenant.renewSubscription`, `superadmin.deleteTenant`, `superadmin.createAdmin`, `superadmin.resetAdminPassword` e `superadmin.deleteAdmin`; RESELLER usa `reseller.createTenant`, `reseller.renewSubscription`, `reseller.deleteTenant`, `reseller.createAdmin`, `reseller.resetAdminPassword` e `reseller.deleteAdmin`. Não foi adicionado Billing para esses perfis, porque os procedures financeiros são restritos a `admin` com tenant.
+
+A autorização de escopo não é replicada como segurança no Android: `assertTenantBelongsToReseller`, `assertUserInScopeOrThrow`, `ownerProcedure`, limites de admins, validação de slug/senha, revogação de sessões e trusted devices continuam server-side. O Android apenas bloqueia entradas obviamente vazias, exige confirmação visual de exclusão e limpa senha de formulário após o envio por não persistir o segredo.
+
+Evidência: Android CI `49009776012` passou no commit de tenants; o CI de admins `49010432490` passou após retry controlado da falha transitória de `SnapshotStateObserver` em dois testes preexistentes de Inbox API 36; CI geral `49010432531` também passou. Estado: **implementado/integrado/homologado por CI**, não homologado operacionalmente.
+
+Pendências OWNER/RESELLER: editar tenant completo (nome, plano, status), vencimento direto, branding/logo e campos de suporte, métricas/superfície equivalente, atualização de admins/email/tenant, e sessão contra staging com contas reais. A PWA continua preservada; nenhum endpoint fictício, WebView, FCM, token em URL ou permissão nova foi introduzido.
