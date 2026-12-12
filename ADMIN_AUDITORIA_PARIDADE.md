@@ -115,3 +115,12 @@ O transporte de datas usa `TrpcSuperJsonInput` com metadado `Date`, sem endpoint
 Agendamentos nativos ADMIN deixou de estar pendente de CI: o commit `0940312` passou no Android CI `48991192730` em API 26/API 36 e no CI geral `48991192784`. A navegação usa barra horizontal acessível em telas estreitas; o CRUD/timeline/recorrência/destinatários continua apoiado nos procedures reais e no transporte SuperJSON existente. Homologação operacional contra serviço autorizado permanece separada.
 
 A auditoria de contratos de Logs/Security foi integrada no commit `f34e3c0`: `tenant.listLogs` agora projeta DTO explícito e redige detalhes sensíveis; `security.devices` e `security.events` não retornam IP, metadata arbitrária ou campos internos desnecessários. O teste unitário passou e a suíte PostgreSQL está pronta para execução no CI isolado. As telas nativas Logs e Segurança continuam ausentes; a próxima implementação deve usar exclusivamente esses contratos minimizados e as mutations existentes.
+
+
+## Atualização — superfícies nativas de Logs e Segurança
+
+A auditoria anterior classificava Logs e Segurança como ausentes. O commit `2fc6120` adicionou as superfícies nativas reais à navegação ADMIN, usando exclusivamente os contratos minimizados e autorizados. Logs possui paginação real, filtros locais, detalhes e redaction; Segurança possui dispositivos/eventos, revogação individual/global, regeneração e chave efêmera em memória, com confirmações destrutivas e limpeza no logout/troca de role.
+
+A cobertura instrumentada foi adicionada para filtros/detalhe/paginação e para dispositivos/eventos/chave/revogação. Após correção da asserção de filtro no commit `05f64d7`, o Android CI `48995277207` passou em API 26/API 36 e o CI geral `48995277215` passou. Portanto, essas duas áreas estão **implementadas, integradas, testadas e homologadas por CI**. A validação operacional com ADMIN real, revogação observável de sessões/dispositivos e regeneração de chave no serviço implantado ainda depende de staging/credenciais autorizados.
+
+A matriz não deve ser elevada a paridade ADMIN integral: Marketing, cobrança, lacunas de busca/threads e escopos Owner/Reseller continuam exigindo implementação ou auditoria específica.

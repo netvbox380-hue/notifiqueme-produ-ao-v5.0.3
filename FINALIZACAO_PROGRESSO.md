@@ -250,3 +250,12 @@ O Android CI `48991192730` passou integralmente no commit `0940312`: compilaçã
 A falha inicial era composta por dois problemas de teste/UI: a barra com quatro ações excedia a largura de emuladores estreitos e o teste tentou chamar `setContent` duas vezes na mesma regra Compose. A navegação ADMIN agora permite rolagem horizontal; o teste aciona o botão real, verifica a transição observável e renderiza o `NativeSchedulesContent` carregado na mesma composição. Não houve mascaramento de falha de backend ou uso de dados simulados como prova.
 
 Agendamentos nativos ADMIN estão **implementados, integrados, testados e homologados por CI**. A homologação operacional contra serviço/staging autorizado — mutations reais, executor, recorrência, timezone, claims, deliveries e isolamento em dados reais — continua uma dependência externa e não é inferida apenas do CI. O próximo conjunto funcional permanece Logs/Security nativos e as frentes Owner/Reseller ainda parciais.
+
+
+## Atualização — Logs e Segurança nativos ADMIN
+
+O checkpoint `48b1193` foi preservado antes desta frente. O commit `2fc6120` integrou à navegação ADMIN as telas nativas Compose de Logs e Segurança, com ViewModels independentes e sessão tRPC protegida. Logs usa `tenant.listLogs` com paginação real de 50 itens, busca/filtros locais, detalhes expansíveis, estados de erro/vazio e redaction já aplicado no backend. Segurança usa `security.devices/events/revokeDevice/revokeAllDevices/regenerateKey`, confirmação para ações destrutivas e chave regenerada mantida somente em memória, sem Logcat, arquivo ou clipboard persistente; logout/troca de role limpa o estado.
+
+Foram adicionados testes instrumentados para filtros, detalhe e paginação de Logs, além de dispositivos/eventos, chave efêmera e confirmação de revogação em Segurança. A primeira execução falhou somente porque a asserção contava simultaneamente o texto do campo de busca e o card filtrado; o commit `05f64d7` corrigiu a fixture do teste, sem alteração de produção.
+
+O Android CI `48995277207` passou integralmente: debug/unit/lint/assemble, APK de instrumentação e Compose API 26/API 36. O CI geral `48995277215` também passou. Logs e Segurança estão **implementados, integrados, testados e homologados por CI**; homologação operacional contra staging/serviço autorizado e dados reais permanece separada. Marketing, busca/threads do Histórico, cobrança e auditoria Owner/Reseller continuam pendentes. A validação Android local segue bloqueada pela ausência de Gradle/SDK/ADB no sandbox.

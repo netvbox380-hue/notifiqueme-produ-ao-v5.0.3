@@ -139,3 +139,13 @@ O commit `f34e3c0` endureceu os contratos administrativos: `tenant.listLogs` usa
 O commit `0940312` foi homologado pelo Android CI `48991192730` em API 26 e API 36; o CI geral `48991192784` também passou. A implementação nativa usa os procedures reais de schedules, transporte SuperJSON para datas, CRUD, recorrência, destinatários, pausa/retomada, exclusão, resumo e timeline.
 
 A barra de navegação ADMIN recebeu rolagem horizontal para telas estreitas. O teste instrumentado verifica o clique no botão real e, na mesma composição Compose, a renderização do estado vazio por `NativeSchedulesContent`. O estado é **implementado, integrado, testado e homologado por CI**; a operação contra staging/serviço autorizado com executor, timezone, claims, deliveries e dados reais continua pendente e não é presumida.
+
+
+## Atualização — Logs e Segurança nativos ADMIN homologados por CI
+
+O commit `2fc6120` integrou Logs e Segurança à navegação Compose ADMIN; `05f64d7` corrigiu uma asserção da fixture de filtro. Android CI `48995277207` passou em debug/unit/lint/assemble e instrumentação API 26/API 36; CI geral `48995277215` também passou.
+
+- **Logs:** `NativeLogsViewModel` chama somente `tenant.listLogs`, pagina em 50 itens e preserva o DTO minimizado/redacted pelo servidor. `NativeLogsContent` oferece estados loading/erro/vazio, busca por texto/ação/entidade, detalhes expansíveis e paginação. Status: **implementado, integrado, testado e homologado por CI**.
+- **Segurança:** `NativeSecurityViewModel` chama somente `security.devices/events/revokeDevice/revokeAllDevices/regenerateKey`; `NativeSecurityContent` mostra dispositivos/eventos, confirma revogações/regeneração e permite ocultar/limpar a chave. A chave fica apenas em memória e não é copiada, persistida ou registrada. Status: **implementado, integrado, testado e homologado por CI**.
+
+Isso não substitui homologação operacional com serviço/staging autorizado, sessão ADMIN real e verificação de invalidação de dispositivos/chaves no ambiente implantado. Marketing, busca/threads do Histórico, cobrança e escopos Owner/Reseller permanecem parciais ou pendentes.
