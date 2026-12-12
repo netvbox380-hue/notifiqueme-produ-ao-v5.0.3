@@ -301,7 +301,7 @@ internal fun AuthContent(
         Scaffold { insets ->
             Box(modifier = Modifier.fillMaxSize().padding(insets).imePadding()) {
                 val userScreen = state as? AuthScreenState.SignedIn
-                var adminSection by remember(userScreen?.role) { mutableStateOf("dashboard") }
+                var adminSection by remember { mutableStateOf("dashboard") }
                 if (userScreen != null && userScreen.role == "user") {
                     NativeInboxContent(
                         state = inboxState,
