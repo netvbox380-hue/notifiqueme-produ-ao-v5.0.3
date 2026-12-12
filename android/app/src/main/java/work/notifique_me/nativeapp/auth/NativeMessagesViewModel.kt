@@ -40,6 +40,8 @@ internal data class NativeDelivery(
     val deliveredAt: String?,
     val readAt: String?,
     val errorMessage: String?,
+    val feedback: String?,
+    val groupNames: List<String>,
 )
 
 internal data class NativeDeliverySummary(
@@ -211,6 +213,12 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
         deliveredAt = json.stringOrNull("deliveredAt"),
         readAt = json.stringOrNull("readAt"),
         errorMessage = json.stringOrNull("errorMessage"),
+        feedback = json.stringOrNull("feedback"),
+        groupNames = json.optJSONArray("groupNames")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                array.optString(index).takeIf { it.isNotBlank() }
+            }
+        }.orEmpty(),
     )
 
     private fun friendlyMessage(error: Exception): String = when (error) {

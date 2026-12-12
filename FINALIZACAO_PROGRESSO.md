@@ -168,3 +168,10 @@ Checkpoint remoto preservado antes da frente: `backup/main-pre-native-composer-a
 `notifications.send` recebe as `attachmentFileKeys` reais e o primeiro arquivo em `imageUrl`, preservando validação server-side de tenant, tamanho, autoria, créditos e deliveries. Foi adicionado teste instrumentado para anexo visível e bloqueio durante upload. A implementação ainda aguarda o Android CI desta alteração e homologação contra armazenamento/staging autorizados; não deve ser declarada concluída antes dessas evidências.
 
 O estado de envio também foi endurecido: a UI mantém título, mensagem e anexos enquanto a mutation está pendente ou falha e só limpa o formulário após o backend confirmar que a mensagem foi aceita e encaminhada para a fila. A confirmação é visível no painel; não há alegação de entrega remota instantânea.
+
+
+## Atualização — CI final do compositor e detalhe de feedback no Histórico
+
+O commit `e7fd0b2` preservou o formulário até a aceitação explícita de `notifications.send`. Os workflows finais desse estado passaram integralmente: Android `48920134151` (debug/unit/lint/assemble, APK de instrumentação e Compose API 26/API 36) e CI geral `48920134155` (typecheck, testes, build, PostgreSQL, isolamento e recuperação). Os avisos de depreciação do GitHub Actions não são falhas do produto.
+
+Antes da próxima alteração relevante foi criado o checkpoint remoto `backup/main-pre-admin-history-20261212`. A leitura do `notifications.deliveryMap` nativo foi ampliada para exibir o `feedback` de cada destinatário, agrupar suas contagens no resumo e mostrar os grupos resolvidos pelo backend. A alteração reutiliza o contrato e o escopo existentes, sem ampliar permissões ou introduzir procedure fictícia. O purge permanece pendente porque o contrato exige `z.date` e o cliente nativo ainda não possui transporte de datas coberto por teste.

@@ -557,6 +557,16 @@ private fun NativeMessagesContent(
                                 Text("Resumo das entregas", style = MaterialTheme.typography.titleSmall)
                                 Text("Total: ${summary.total} • Enviadas: ${summary.sent} • Lidas: ${summary.read}")
                                 Text("Falhas: ${summary.failed} • Pendentes: ${summary.pending}")
+                                val feedbackCounts = state.deliveries
+                                    .mapNotNull { it.feedback }
+                                    .groupingBy { it }
+                                    .eachCount()
+                                if (feedbackCounts.isNotEmpty()) {
+                                    Text(
+                                        "Feedback: " + feedbackCounts.entries.joinToString(" • ") { "${it.key}: ${it.value}" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                             }
                         }
                     }
@@ -602,6 +612,9 @@ private fun NativeDeliveryCard(delivery: NativeDelivery) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(delivery.name, style = MaterialTheme.typography.titleSmall)
             delivery.email?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (delivery.groupNames.isNotEmpty()) {
+                Text("Grupos: ${delivery.groupNames.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+            }
             val status = when {
                 delivery.status == "failed" -> "Falha no envio"
                 delivery.isRead -> "Lida"
@@ -609,6 +622,7 @@ private fun NativeDeliveryCard(delivery: NativeDelivery) {
                 else -> delivery.status
             }
             Text(status, style = MaterialTheme.typography.bodyMedium)
+            delivery.feedback?.let { Text("Feedback: $it", style = MaterialTheme.typography.bodySmall) }
             delivery.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             delivery.readAt?.let { Text("Lida em: $it", style = MaterialTheme.typography.labelSmall) }
                 ?: delivery.deliveredAt?.let { Text("Enviada em: $it", style = MaterialTheme.typography.labelSmall) }
