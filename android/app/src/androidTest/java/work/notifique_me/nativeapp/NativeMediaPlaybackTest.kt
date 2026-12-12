@@ -76,7 +76,8 @@ class NativeMediaPlaybackTest {
                 .putExtra(MediaPlaybackHostActivity.EXTRA_URL, mediaUrl(server.port))
                 .putExtra(MediaPlaybackHostActivity.EXTRA_AUTHORIZATION, AUTH)
 
-            ActivityScenario.launch(intent).use { scenario ->
+            val scenario = ActivityScenario.launch(intent)
+            try {
                 assertTrue(
                     "player must prepare the protected media inside a real window",
                     waitFor(timeoutMs = 40_000) { MediaPlaybackProbe.prepared || MediaPlaybackProbe.error != null },
@@ -104,6 +105,8 @@ class NativeMediaPlaybackTest {
                 assertRangedRequestServed(server, asset)
 
                 withView(scenario) { it.stopPlayback() }
+            } finally {
+                scenario.close()
             }
 
             assertTrue(server.served.isNotEmpty())
