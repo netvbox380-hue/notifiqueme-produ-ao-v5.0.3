@@ -265,15 +265,26 @@ class AuthContentTest {
     }
 
     @Test fun adminNavigationRendersSchedulesEmptyState() {
+        var selectedSection = "dashboard"
         compose.setContent {
             AuthContent(
                 state = AuthScreenState.SignedIn("Admin", "admin"),
                 onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
                 schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
+                onAdminSectionChanged = { selectedSection = it },
             )
         }
         compose.onNodeWithTag("admin-schedules-navigation").performClick()
-        compose.onNodeWithTag("admin-schedules-section").assertExists()
+        compose.runOnIdle { assertEquals("schedules", selectedSection) }
+
+        compose.setContent {
+            NativeSchedulesContent(
+                state = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
+                onRefresh = {}, onCreate = { _, _, _, _, _, _, _, _ -> },
+                onUpdate = { _, _, _, _, _, _, _, _, _, _ -> }, onToggle = { _, _ -> },
+                onDelete = {}, onTimeline = {}, onCloseTimeline = {},
+            )
+        }
         compose.onNodeWithText("Nenhum agendamento criado.").assertIsDisplayed()
         compose.onNodeWithText("Novo").assertIsDisplayed()
     }

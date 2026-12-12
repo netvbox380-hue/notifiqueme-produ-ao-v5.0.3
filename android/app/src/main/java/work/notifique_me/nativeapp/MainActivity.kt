@@ -278,6 +278,7 @@ internal fun AuthContent(
     onSchedulesDelete: (Long) -> Unit = {},
     onSchedulesTimeline: (Long) -> Unit = {},
     onSchedulesCloseTimeline: () -> Unit = {},
+    onAdminSectionChanged: (String) -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},
@@ -366,8 +367,8 @@ internal fun AuthContent(
                                         else OutlinedButton(onClick = { adminSection = "messages" }) { Text("Mensagens") }
                                         if (adminSection == "admin") Button(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
                                         else OutlinedButton(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
-                                        if (adminSection == "schedules") Button(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules" }) { Text("Agendamentos") }
-                                        else OutlinedButton(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules" }) { Text("Agendamentos") }
+                                        if (adminSection == "schedules") Button(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules"; onAdminSectionChanged("schedules") }) { Text("Agendamentos") }
+                                        else OutlinedButton(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules"; onAdminSectionChanged("schedules") }) { Text("Agendamentos") }
                                     }
                                     when (adminSection) {
                                         "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
