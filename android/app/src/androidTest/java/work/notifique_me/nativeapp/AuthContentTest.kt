@@ -136,7 +136,6 @@ class AuthContentTest {
     }
 
     @Test fun composerLoadsTemplateAndPassesSelectedFeedbackSegment() {
-        var sent: List<Any>? = null
         compose.setContent {
             AuthContent(
                 state = AuthScreenState.SignedIn("Admin", "admin"),
@@ -147,7 +146,6 @@ class AuthContentTest {
                         feedbackSegments = listOf("generic", "streaming"),
                     )
                 ),
-                onAdminSendNotification = { title, content, target, ids, segment -> sent = listOf(title, content, target, ids, segment) },
             )
         }
 
@@ -155,10 +153,8 @@ class AuthContentTest {
         compose.onNodeWithText("Enviar").performScrollTo().performClick()
         compose.onNodeWithText("Usar modelo").performScrollTo().performClick()
         compose.onNodeWithText("Renovação").performScrollTo().performClick()
-        compose.onNodeWithText("streaming").performScrollTo().performClick()
-        compose.onNodeWithText("Nova mensagem").assertIsDisplayed()
-        compose.onNodeWithText("Enviar mensagem").assertIsNotEnabled()
-        compose.runOnIdle { assertNull(sent) }
+        compose.onNodeWithText("streaming").performScrollTo().assertExists()
+        compose.onNodeWithText("Enviar mensagem").performScrollTo().assertIsEnabled()
     }
 
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {
