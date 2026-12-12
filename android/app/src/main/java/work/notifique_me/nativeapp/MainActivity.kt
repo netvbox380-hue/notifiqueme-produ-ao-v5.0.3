@@ -53,6 +53,8 @@ import work.notifique_me.nativeapp.auth.NativeLogsUiState
 import work.notifique_me.nativeapp.auth.NativeLogsViewModel
 import work.notifique_me.nativeapp.auth.NativeSecurityUiState
 import work.notifique_me.nativeapp.auth.NativeSecurityViewModel
+import work.notifique_me.nativeapp.auth.NativeMarketingUiState
+import work.notifique_me.nativeapp.auth.NativeMarketingViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -74,6 +76,7 @@ private fun NotifiqueMeApp(
     schedulesModel: NativeSchedulesViewModel = viewModel(),
     logsModel: NativeLogsViewModel = viewModel(),
     securityModel: NativeSecurityViewModel = viewModel(),
+    marketingModel: NativeMarketingViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
@@ -84,6 +87,7 @@ private fun NotifiqueMeApp(
     val schedulesState by schedulesModel.state.collectAsStateWithLifecycle()
     val logsState by logsModel.state.collectAsStateWithLifecycle()
     val securityState by securityModel.state.collectAsStateWithLifecycle()
+    val marketingState by marketingModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -126,11 +130,14 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") securityModel.refresh() else securityModel.clear()
     }
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "admin") marketingModel.refresh() else marketingModel.clear()
+    }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
-    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, schedulesModel, logsModel, securityModel, context) {
+    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, schedulesModel, logsModel, securityModel, marketingModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -186,7 +193,7 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-        onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); model.logout() },
+            onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); marketingModel.clear(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
@@ -236,6 +243,13 @@ private fun NotifiqueMeApp(
         onSecurityRevokeAll = securityModel::revokeAllDevices,
         onSecurityRegenerateKey = securityModel::regenerateKey,
         onSecurityHideGeneratedKey = securityModel::hideGeneratedKey,
+        marketingState = marketingState,
+        onMarketingRefresh = marketingModel::refresh,
+        onMarketingSelectSegment = marketingModel::selectFeedbackSegment,
+        onMarketingCreateTemplate = marketingModel::createTemplate,
+        onMarketingDuplicateTemplate = marketingModel::duplicateTemplate,
+        onMarketingRemoveTemplate = marketingModel::removeTemplate,
+        onMarketingSaveFeedback = marketingModel::saveFeedback,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -273,6 +287,7 @@ internal fun AuthContent(
     schedulesState: NativeSchedulesUiState = NativeSchedulesUiState.Hidden,
     logsState: NativeLogsUiState = NativeLogsUiState.Loading,
     securityState: NativeSecurityUiState = NativeSecurityUiState.Loading,
+    marketingState: NativeMarketingUiState = NativeMarketingUiState.Hidden,
     onMessagesRefresh: () -> Unit = {},
     onMessagesPreviousPage: () -> Unit = {},
     onMessagesNextPage: () -> Unit = {},
@@ -313,6 +328,12 @@ internal fun AuthContent(
     onSecurityRevokeAll: () -> Unit = {},
     onSecurityRegenerateKey: (Boolean) -> Unit = {},
     onSecurityHideGeneratedKey: () -> Unit = {},
+    onMarketingRefresh: () -> Unit = {},
+    onMarketingSelectSegment: (String) -> Unit = {},
+    onMarketingCreateTemplate: (String, String, String?, String, String) -> Unit = { _, _, _, _, _ -> },
+    onMarketingDuplicateTemplate: (Long) -> Unit = {},
+    onMarketingRemoveTemplate: (Long) -> Unit = {},
+    onMarketingSaveFeedback: (List<work.notifique_me.nativeapp.auth.NativeFeedbackPreset>) -> Unit = {},
     onAdminSectionChanged: (String) -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
@@ -408,6 +429,8 @@ internal fun AuthContent(
                                         else OutlinedButton(onClick = { adminSection = "logs" }) { Text("Logs") }
                                         if (adminSection == "security") Button(onClick = { adminSection = "security" }) { Text("Segurança") }
                                         else OutlinedButton(onClick = { adminSection = "security" }) { Text("Segurança") }
+                                        if (adminSection == "marketing") Button(onClick = { adminSection = "marketing" }) { Text("Marketing") }
+                                        else OutlinedButton(onClick = { adminSection = "marketing" }) { Text("Marketing") }
                                     }
                                     when (adminSection) {
                                         "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
@@ -445,6 +468,15 @@ internal fun AuthContent(
                                             onRevokeAllDevices = onSecurityRevokeAll,
                                             onRegenerateKey = onSecurityRegenerateKey,
                                             onHideGeneratedKey = onSecurityHideGeneratedKey,
+                                        )
+                                        "marketing" -> NativeMarketingContent(
+                                            state = marketingState,
+                                            onRefresh = onMarketingRefresh,
+                                            onSelectSegment = onMarketingSelectSegment,
+                                            onCreateTemplate = onMarketingCreateTemplate,
+                                            onDuplicateTemplate = onMarketingDuplicateTemplate,
+                                            onRemoveTemplate = onMarketingRemoveTemplate,
+                                            onSaveFeedback = onMarketingSaveFeedback,
                                         )
                                         else -> NativeAdminContent(
                                             state = adminState,

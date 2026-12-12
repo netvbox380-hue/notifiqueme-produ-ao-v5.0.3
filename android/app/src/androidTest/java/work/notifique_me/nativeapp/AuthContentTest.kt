@@ -27,6 +27,9 @@ import work.notifique_me.nativeapp.auth.NativeSecurityData
 import work.notifique_me.nativeapp.auth.NativeSecurityDevice
 import work.notifique_me.nativeapp.auth.NativeSecurityEvent
 import work.notifique_me.nativeapp.auth.NativeSecurityUiState
+import work.notifique_me.nativeapp.auth.NativeMarketingData
+import work.notifique_me.nativeapp.auth.NativeMarketingTemplate
+import work.notifique_me.nativeapp.auth.NativeMarketingUiState
 
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
@@ -55,6 +58,27 @@ class AuthContentTest {
         }
         compose.onNodeWithText("Sair").performScrollTo().performClick()
         compose.runOnIdle { assertTrue(logout) }
+    }
+
+    @Test fun adminCanOpenMarketingAndConfirmTemplateRemoval() {
+        val template = NativeMarketingTemplate(7L, "Aviso", "Conteúdo", "personal", "generic", null)
+        var removed: Long? = null
+        compose.setContent {
+            AuthContent(
+                AuthScreenState.SignedIn("CI", "admin"),
+                { _, _ -> }, {}, {}, {}, {},
+                marketingState = NativeMarketingUiState.Loaded(
+                    NativeMarketingData(templates = listOf(template), segments = listOf("generic"))
+                ),
+                onMarketingRemoveTemplate = { removed = it },
+            )
+        }
+        compose.onNodeWithText("Marketing").performClick()
+        compose.onNodeWithText("Aviso").assertIsDisplayed()
+        compose.onNodeWithText("Remover").performClick()
+        compose.onNodeWithText("Remover modelo?").assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performClick()
+        compose.runOnIdle { assertEquals(null, removed) }
     }
 
     @Test fun administrativeChallengeRequiresExplicitKeyAndSupportsCancel() {
