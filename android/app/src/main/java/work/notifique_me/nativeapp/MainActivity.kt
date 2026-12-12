@@ -673,6 +673,16 @@ private fun NativeMessagesContent(
                             }
                         }
                     }
+                    if (state.feedbackResponders.isNotEmpty()) {
+                        Text("Quem respondeu", style = MaterialTheme.typography.titleSmall)
+                        state.feedbackResponders.forEach { responder ->
+                            Text(
+                                "${responder.name}: ${responder.feedback}" +
+                                    (responder.email?.let { " ($it)" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                     state.deliveries.forEach { delivery ->
                         NativeDeliveryCard(delivery)
                     }

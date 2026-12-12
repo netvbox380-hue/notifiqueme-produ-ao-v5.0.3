@@ -55,6 +55,21 @@ internal data class NativeFeedbackSummary(
     val total: Int,
 )
 
+internal data class NativeFeedbackResponder(
+    val name: String,
+    val email: String?,
+    val feedback: String,
+    val feedbackAt: String?,
+    val isRead: Boolean,
+)
+
+private data class NativeHistoryDetail(
+    val summary: NativeDeliverySummary,
+    val deliveries: List<NativeDelivery>,
+    val attachments: List<NativeInboxAttachment>,
+    val responders: List<NativeFeedbackResponder>,
+)
+
 internal data class NativeDeliverySummary(
     val total: Int,
     val sent: Int,
@@ -75,6 +90,7 @@ internal sealed interface NativeMessagesUiState {
         val selectedId: Long? = null,
         val summary: NativeDeliverySummary? = null,
         val feedbackSummary: Map<Long, NativeFeedbackSummary> = emptyMap(),
+        val feedbackResponders: List<NativeFeedbackResponder> = emptyList(),
         val deliveries: List<NativeDelivery> = emptyList(),
         val attachments: List<NativeInboxAttachment> = emptyList(),
         val attachmentsLoading: Boolean = false,
@@ -189,6 +205,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
         mutableState.value = current.copy(
             selectedId = notificationId,
             summary = null,
+            feedbackResponders = emptyList(),
             deliveries = emptyList(),
             attachments = emptyList(),
             attachmentsLoading = true,
@@ -211,6 +228,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
         mutableState.value = current.copy(
             selectedId = null,
             summary = null,
+            feedbackResponders = emptyList(),
             deliveries = emptyList(),
             attachments = emptyList(),
             attachmentsLoading = false,
@@ -424,14 +442,21 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                         val url = row.optString("url").takeUnless { it.isBlank() || it == "null" }
                         NativeInboxAttachment(id, filename, fileKey ?: url)
                     }
-                    Triple(summary, items, attachments)
+                    val respondersResponse = client.query(
+                        "notifications.feedbackResponders",
+                        JSONObject()
+                            .put("notificationIds", JSONArray().put(notificationId))
+                            .put("limitPerNotification", 100),
+                    ) as? JSONObject ?: throw IllegalStateException("Resposta inválida para respondentes.")
+                    NativeHistoryDetail(summary, items, attachments, parseFeedbackResponders(respondersResponse, notificationId))
                 }
                 val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return@launch
                 if (request == generation && current.selectedId == notificationId) {
                     mutableState.value = current.copy(
-                        summary = detail.first,
-                        deliveries = detail.second,
-                        attachments = detail.third,
+                        summary = detail.summary,
+                        feedbackResponders = detail.responders,
+                        deliveries = detail.deliveries,
+                        attachments = detail.attachments,
                         attachmentsLoading = false,
                         attachmentsError = null,
                         detailLoading = false,
@@ -486,6 +511,23 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             result[id] = NativeFeedbackSummary(counts, row.optInt("total"))
         }
         return result
+    }
+
+    private fun parseFeedbackResponders(json: JSONObject, notificationId: Long): List<NativeFeedbackResponder> {
+        val items = json.optJSONObject("byId")
+            ?.optJSONObject(notificationId.toString())
+            ?.optJSONArray("items") ?: return emptyList()
+        return (0 until items.length()).mapNotNull { index ->
+            val row = items.optJSONObject(index) ?: return@mapNotNull null
+            val feedback = row.stringOrNull("feedback") ?: return@mapNotNull null
+            NativeFeedbackResponder(
+                name = row.stringOrNull("name") ?: row.stringOrNull("openId") ?: "Usuário",
+                email = row.stringOrNull("email"),
+                feedback = feedback,
+                feedbackAt = row.stringOrNull("feedbackAt"),
+                isRead = row.optBoolean("isRead"),
+            )
+        }
     }
 
     private fun parseDelivery(json: JSONObject): NativeDelivery = NativeDelivery(
