@@ -74,8 +74,8 @@ class AuthContentTest {
             )
         }
         compose.onNodeWithText("Marketing").performClick()
-        compose.onNodeWithText("Aviso").assertIsDisplayed()
-        compose.onNodeWithText("Remover").performClick()
+        compose.onNodeWithText("Aviso").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Remover").performScrollTo().performClick()
         compose.onNodeWithText("Remover modelo?").assertIsDisplayed()
         compose.onNodeWithText("Cancelar").performClick()
         compose.runOnIdle { assertEquals(null, removed) }
@@ -316,7 +316,7 @@ class AuthContentTest {
             }
         }
         compose.onNodeWithTag("admin-navigation-row").performTouchInput { swipeLeft() }
-        compose.onNodeWithTag("admin-schedules-navigation").performClick()
+        compose.onNodeWithTag("admin-schedules-navigation").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("schedules", selectedSection) }
         compose.onNodeWithText("Nenhum agendamento criado.").assertIsDisplayed()
         compose.onNodeWithText("Novo").assertIsDisplayed()
