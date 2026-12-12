@@ -113,3 +113,8 @@ A implementação reutiliza o player nativo do Inbox, exibe carregamento/erro/fe
 ## Atualização — feedbackSummary no Histórico ADMIN
 
 O commit `f2062b6` passou a consultar `notifications.feedbackSummary` por lote ao carregar a página nativa e exibir os totais por mensagem. O cliente envia somente os IDs da página, interpreta o envelope `byId` de forma defensiva e não substitui a autorização server-side. Android CI `48978028144` e CI geral `48978028189` passaram integralmente; respondentes individuais ainda serão integrados ao detalhe.
+
+
+## Atualização — feedbackResponders no detalhe ADMIN
+
+O commit `e3d8206` integrou `notifications.feedbackResponders` ao detalhe do Histórico, limitado ao ID selecionado e ao máximo contratual de 100 itens. O Android exibe nome, email e feedback retornados pelo envelope `byId`, mantendo `deliveryMap` para estados de entrega. Android CI `48978514568` e CI geral `48978514637` passaram integralmente. Busca/threads, escopo owner/reseller e homologação operacional contra staging continuam pendentes.

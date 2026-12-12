@@ -220,3 +220,10 @@ O teste instrumentado valida o callback real de abertura; os estados nativos cob
 O commit `f2062b6`, após o checkpoint `backup/main-pre-admin-history-feedback-dedicated-20261212`, integrou `notifications.feedbackSummary` ao carregamento paginado do Histórico. Cada página consulta os IDs reais retornados por `notifications.list`, e os cartões exibem somente os totais autorizados no envelope `byId`.
 
 Android CI `48978028144` passou debug/unit/lint/assemble e instrumentação Compose API 26/API 36; CI geral `48978028189` passou typecheck, testes, build e PostgreSQL. A fatia está implementada, integrada, testada e homologada por CI. Ainda falta integrar `feedbackResponders` ao detalhe e continuam pendentes busca/threads e homologação operacional contra staging.
+
+
+## Atualização — feedbackResponders no detalhe do Histórico ADMIN
+
+O commit `e3d8206`, protegido pelo checkpoint `backup/main-pre-admin-history-feedback-responders-20261212`, integrou a consulta real `notifications.feedbackResponders` ao detalhe nativo. O Android envia somente o ID selecionado, interpreta `byId`, limita a resposta a 100 itens e exibe nome, email e feedback; `deliveryMap` continua sendo a fonte de entregas e status.
+
+Android CI `48978514568` passou debug/unit/lint/assemble e instrumentação API 26/API 36; CI geral `48978514637` passou typecheck, testes, build e PostgreSQL. Esta fatia está implementada, integrada, testada e homologada por CI. O Histórico ainda não tem busca/threads e não há homologação Android operacional contra staging autorizado.

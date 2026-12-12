@@ -97,3 +97,8 @@ A ação está integrada ao detalhe, com estados de carregamento/erro e teste in
 ## Atualização — feedbackSummary dedicado
 
 O Histórico nativo passou a consumir `notifications.feedbackSummary` por lote e exibir o resumo real de feedback nos cartões. O contrato limita IDs e aplica o escopo de admin/tenant no backend; o Android não infere nem amplia resultados. O commit `f2062b6` foi aprovado no Android CI `48978028144` (API 26/API 36) e no CI geral `48978028189`. `feedbackResponders` no detalhe continua pendente nesta etapa.
+
+
+## Atualização — feedbackResponders dedicado
+
+O detalhe do Histórico nativo agora consulta `notifications.feedbackResponders` ao abrir uma mensagem e renderiza os respondentes autorizados, sem ampliar o escopo de tenant/criador. A implementação preserva `notifications.deliveryMap` e a listagem de anexos. O commit `e3d8206` passou no Android CI `48978514568` (API 26/API 36) e no CI geral `48978514637`. Restam busca/threads e definição de escopo para owner/reseller.
