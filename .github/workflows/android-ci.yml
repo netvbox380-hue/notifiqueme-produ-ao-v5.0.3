@@ -89,7 +89,15 @@ jobs:
       - name: Compile release variant and inspect merged production manifest
         run: |
           set -euo pipefail
+          # The debug Firebase client must not drive the release variant; the
+          # production client is supplied by the release pipeline.
+          if [ -f app/src/debug/google-services.json ]; then
+            mv app/src/debug/google-services.json /tmp/debug-google-services.json
+          fi
           gradle --no-daemon :app:compileReleaseKotlin :app:processReleaseMainManifest
+          if [ -f /tmp/debug-google-services.json ]; then
+            mv /tmp/debug-google-services.json app/src/debug/google-services.json
+          fi
           MANIFEST="$(find app/build/intermediates -path '*merged_manifest*release*' -name AndroidManifest.xml | head -n 1)"
           test -f "$MANIFEST"
           grep -F 'package="work.notifique_me.twa"' "$MANIFEST"
