@@ -207,8 +207,12 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                 }
                 val deleted = result.optInt("deletedNotifications", 0)
                 val batches = result.optInt("batches", 0)
-                mutableState.value = (mutableState.value as? NativeMessagesUiState.Loaded)
-                    ?.copy(purgeLoading = false, purgeMessage = "Limpeza aceita: $deleted mensagem(ns), $batches lote(s).")
+                (mutableState.value as? NativeMessagesUiState.Loaded)?.let {
+                    mutableState.value = it.copy(
+                        purgeLoading = false,
+                        purgeMessage = "Limpeza aceita: $deleted mensagem(ns), $batches lote(s).",
+                    )
+                }
                 loadPage(current.offset)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
