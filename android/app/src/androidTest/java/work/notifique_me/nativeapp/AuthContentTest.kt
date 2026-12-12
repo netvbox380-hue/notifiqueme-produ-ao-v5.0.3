@@ -16,6 +16,8 @@ import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
 import work.notifique_me.nativeapp.auth.NativeMessagesUiState
 import work.notifique_me.nativeapp.auth.NativeSentMessage
+import work.notifique_me.nativeapp.auth.NativeInboxAttachment
+import work.notifique_me.nativeapp.auth.NativeDeliverySummary
 
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
@@ -235,5 +237,23 @@ class AuthContentTest {
         compose.onNodeWithText("Apagar").performClick()
         compose.onNodeWithText("Digite APAGAR para confirmar.").assertExists()
         compose.runOnIdle { assertEquals(0, purgeCalls) }
+    }
+
+    @Test fun adminHistoryDetailRendersAttachmentsLoadedFromServerContract() {
+        val message = NativeSentMessage(31, "Aviso", "Conteúdo", null, "1 usuário", 1, 0, 0, 1)
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                messagesState = NativeMessagesUiState.Loaded(
+                    messages = listOf(message), total = 1, selectedId = 31,
+                    summary = NativeDeliverySummary(1, 1, 0, 0, 0),
+                    attachments = listOf(NativeInboxAttachment(91, "relatorio.pdf", "uploads/1/91/relatorio.pdf")),
+                ),
+            )
+        }
+
+        compose.onNodeWithText("relatorio.pdf").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("uploads/1/91/relatorio.pdf").performScrollTo().assertIsDisplayed()
     }
 }

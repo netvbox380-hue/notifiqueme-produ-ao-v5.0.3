@@ -40,6 +40,7 @@ import work.notifique_me.nativeapp.auth.NativeDashboardUiState
 import work.notifique_me.nativeapp.auth.NativeMessagesViewModel
 import work.notifique_me.nativeapp.auth.NativeMessagesUiState
 import work.notifique_me.nativeapp.auth.NativeSentMessage
+import work.notifique_me.nativeapp.auth.NativeInboxAttachment
 import work.notifique_me.nativeapp.auth.NativeDelivery
 import work.notifique_me.nativeapp.auth.NativeManagementUiState
 import work.notifique_me.nativeapp.auth.NativeManagementViewModel
@@ -605,6 +606,22 @@ private fun NativeMessagesContent(
                     if (state.detailLoading) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         Text("Consultando entregas…")
+                    }
+                    if (state.attachmentsLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Consultando anexos…")
+                    } else if (state.attachmentsError != null) {
+                        Text(state.attachmentsError, color = MaterialTheme.colorScheme.error)
+                    } else if (state.attachments.isNotEmpty()) {
+                        Text("Anexos", style = MaterialTheme.typography.titleSmall)
+                        state.attachments.forEach { attachment ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(attachment.filename)
+                                    attachment.mediaUrl?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                        }
                     }
                     state.summary?.let { summary ->
                         Card(modifier = Modifier.fillMaxWidth()) {

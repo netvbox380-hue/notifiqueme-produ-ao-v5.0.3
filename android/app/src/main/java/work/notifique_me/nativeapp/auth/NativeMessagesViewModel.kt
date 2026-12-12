@@ -68,6 +68,9 @@ internal sealed interface NativeMessagesUiState {
         val selectedId: Long? = null,
         val summary: NativeDeliverySummary? = null,
         val deliveries: List<NativeDelivery> = emptyList(),
+        val attachments: List<NativeInboxAttachment> = emptyList(),
+        val attachmentsLoading: Boolean = false,
+        val attachmentsError: String? = null,
         val detailLoading: Boolean = false,
         val pageLoading: Boolean = false,
         val purgeLoading: Boolean = false,
@@ -159,6 +162,9 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             selectedId = notificationId,
             summary = null,
             deliveries = emptyList(),
+            attachments = emptyList(),
+            attachmentsLoading = true,
+            attachmentsError = null,
             detailLoading = true,
             error = null,
         )
@@ -167,7 +173,15 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
 
     fun closeDetails() {
         val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
-        mutableState.value = current.copy(selectedId = null, summary = null, deliveries = emptyList(), detailLoading = false)
+        mutableState.value = current.copy(
+            selectedId = null,
+            summary = null,
+            deliveries = emptyList(),
+            attachments = emptyList(),
+            attachmentsLoading = false,
+            attachmentsError = null,
+            detailLoading = false,
+        )
     }
 
     fun nextPage() {
@@ -262,19 +276,35 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                     ) as? JSONObject ?: throw IllegalStateException("Resposta inválida do servidor.")
                     val summaryJson = result.optJSONObject("summary") ?: JSONObject()
                     val items = result.optJSONArray("items")?.objects().orEmpty().map(::parseDelivery)
-                    NativeDeliverySummary(
+                    val summary = NativeDeliverySummary(
                         total = summaryJson.optInt("total"),
                         sent = summaryJson.optInt("sent"),
                         read = summaryJson.optInt("read"),
                         failed = summaryJson.optInt("failed"),
                         pending = summaryJson.optInt("pending"),
-                    ) to items
+                    )
+                    val attachmentsResponse = client.query(
+                        "files.listByNotificationId",
+                        JSONObject().put("notificationId", notificationId),
+                    ) as? JSONObject ?: throw IllegalStateException("Resposta inválida para os anexos.")
+                    val attachments = attachmentsResponse.optJSONArray("data")?.objects().orEmpty().mapNotNull { row ->
+                        val id = row.optLong("id")
+                        if (id <= 0) return@mapNotNull null
+                        val filename = row.optString("filename").takeUnless { it.isBlank() || it == "null" } ?: "Anexo $id"
+                        val fileKey = row.optString("fileKey").takeUnless { it.isBlank() || it == "null" }
+                        val url = row.optString("url").takeUnless { it.isBlank() || it == "null" }
+                        NativeInboxAttachment(id, filename, fileKey ?: url)
+                    }
+                    Triple(summary, items, attachments)
                 }
                 val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return@launch
                 if (request == generation && current.selectedId == notificationId) {
                     mutableState.value = current.copy(
                         summary = detail.first,
                         deliveries = detail.second,
+                        attachments = detail.third,
+                        attachmentsLoading = false,
+                        attachmentsError = null,
                         detailLoading = false,
                         error = null,
                     )
@@ -284,7 +314,13 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             } catch (error: Exception) {
                 val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return@launch
                 if (request == generation && current.selectedId == notificationId) {
-                    mutableState.value = current.copy(detailLoading = false, error = friendlyMessage(error))
+                    val message = friendlyMessage(error)
+                    mutableState.value = current.copy(
+                        detailLoading = false,
+                        attachmentsLoading = false,
+                        attachmentsError = message,
+                        error = message,
+                    )
                 }
             }
         }
