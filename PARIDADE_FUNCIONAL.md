@@ -78,3 +78,10 @@ Esta correção não equivale à paridade total das telas ADMIN: Usuários e Gru
 Foi criada `server/routers/usersGroups.postgres.test.ts` e integrada ao workflow `.github/workflows/ci.yml`. A suíte usa dois tenants e dois admins reais no PostgreSQL isolado, percorre mutations de usuários/grupos, vínculos pelos dois caminhos, métricas, remoções e negativas cross-tenant/cross-admin. Também verifica que `passwordHash` não aparece em `createUser`, `updateUser` ou `listMyUsers`.
 
 O typecheck local passou. A execução local foi necessariamente ignorada por ausência de `DATABASE_URL` e do serviço PostgreSQL; a evidência funcional ainda depende do CI geral. O estado oficial permanece: **Android implementado/integrado/validado no CI Android; homologação funcional PostgreSQL pendente**. Compositor e destinatários ainda não devem ser iniciados como se esta etapa estivesse homologada.
+
+
+## Resultado da homologação PostgreSQL de Usuários/Grupos
+
+O CI geral `48916173479` aprovou a suíte de isolamento funcional em `server/routers/usersGroups.postgres.test.ts`, com dois tenants/admins, CRUD real, memberships, métricas, remoções, negativas cross-tenant/cross-admin e DTOs sem `passwordHash`. Portanto, os contratos backend estão **homologados no PostgreSQL isolado**.
+
+Isso não equivale, sozinho, a uma sessão Android nativa contra staging/aplicação implantada: esse ambiente autorizado e credenciais não estão disponíveis no sandbox. O estado de paridade do pacote Android permanece implementado/integrado/validado por CI, com homologação operacional nativa ainda pendente; nenhuma lacuna é mascarada por essa evidência backend.

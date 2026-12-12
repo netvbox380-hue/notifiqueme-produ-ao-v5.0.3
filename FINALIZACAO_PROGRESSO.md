@@ -141,3 +141,12 @@ Antes da alteração foram preservados os checkpoints remotos `backup/main-pre-u
 A suíte usa PostgreSQL isolado, dois tenants, dois admins, dispositivos confiáveis e mutations reais. Ela percorre criação/listagem/edição/remoção de usuários, criação/edição/remoção de grupos, vínculos pelos dois procedimentos (`tenant.setUserGroups` e `groups.setMembers`), leitura de membros, métricas e tentativas cruzadas entre tenants/admins, esperando `NOT_FOUND`/`BAD_REQUEST` sem vazamento.
 
 Durante essa frente também foi corrigido o retorno de `tenant.createUser` e `tenant.updateUser`: `passwordHash` é removido antes da resposta, mantendo os campos funcionais. `npm run check` passou localmente; a suíte foi coletada pelo Vitest, mas ficou skip no sandbox porque não há `DATABASE_URL`/PostgreSQL isolado. Portanto, Usuários/Grupos continuam **implementados, integrados e aguardando homologação funcional CI**, não concluídos para paridade total até o CI PostgreSQL executar essa suíte com sucesso.
+
+
+## Atualização — homologação PostgreSQL de Usuários e Grupos concluída
+
+O CI geral `48916173479` foi aprovado no commit `3c1d908`. O job PostgreSQL executou com sucesso a suíte `server/routers/usersGroups.postgres.test.ts`, cobrindo dois tenants, dois admins, CRUD real, memberships pelos dois caminhos, métricas, remoções, negativas cross-tenant/cross-admin e ausência de `passwordHash` nos retornos. Typecheck, testes unitários/integrados e build também passaram.
+
+Com isso, os contratos e procedures de Usuários/Grupos estão **implementados, integrados, testados e homologados no backend PostgreSQL isolado**. A homologação de uma sessão Android nativa contra um ambiente de aplicação real continua separada e não é inferida pelo CI de caller; não há credenciais/staging autorizados disponíveis no sandbox. O pacote Android segue sem declaração de paridade total até essa confirmação operacional, quando disponível.
+
+O próximo conjunto funcional é o compositor/envio ADMIN, mantendo procedures existentes, anexos pelo lifecycle, créditos/deliveries e isolamento.

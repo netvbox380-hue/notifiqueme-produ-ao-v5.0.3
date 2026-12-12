@@ -61,3 +61,10 @@ O Android CI `48915159109` passou integralmente em debug/unit/lint/assemble e in
 A lacuna de harness específico foi tratada com `server/routers/usersGroups.postgres.test.ts`, executado no PostgreSQL isolado do CI. O teste cobre admin autenticado por dispositivo confiável, CRUD real de usuários e grupos, composição de memberships, leitura de `tenant.getUserGroups`/`groups.getMembers`, métricas, limpeza e negativas entre tenants/admins. A nova etapa foi integrada ao job `postgres-schema` em `.github/workflows/ci.yml`.
 
 Também foi endurecido o contrato de `tenant.createUser` e `tenant.updateUser` para não retornar `passwordHash`. A validação local de typecheck passou; sem um PostgreSQL autorizado no sandbox, a suíte ficou skip localmente. Assim, a auditoria registra a homologação como **instrumentada e aguardando execução bem-sucedida no CI**, sem elevar Usuários/Grupos a paridade concluída antes da evidência real.
+
+
+## Resultado — Usuários/Grupos homologados no backend
+
+O CI `48916173479` executou com sucesso a suíte PostgreSQL de Usuários/Grupos no commit `3c1d908`, incluindo mutations reais, memberships, métricas, remoção, isolamento entre tenants/admins e ausência de `passwordHash` nos DTOs de criação/edição/listagem. A integração ao workflow e a correção de retorno seguro estão, portanto, validadas.
+
+A fronteira restante é operacional: sem staging/credenciais autorizados no sandbox, ainda não há evidência de uma sessão Android nativa instalada contra o serviço real. Essa confirmação permanece pendente antes de declarar paridade nativa total. A ordem seguinte é o compositor/envio ADMIN, com audiência, anexos, créditos e deliveries reais.
