@@ -5,6 +5,7 @@ import org.json.JSONObject
 import work.notifique_me.nativeapp.auth.NativeAuthException
 import work.notifique_me.nativeapp.auth.NativeSession
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
