@@ -1,7 +1,6 @@
 package work.notifique_me.nativeapp
 
 import android.content.Intent
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -76,7 +75,10 @@ class NativeMediaPlaybackTest {
                 .putExtra(MediaPlaybackHostActivity.EXTRA_URL, mediaUrl(server.port))
                 .putExtra(MediaPlaybackHostActivity.EXTRA_AUTHORIZATION, AUTH)
 
-            val scenario = ActivityScenario.launch(intent)
+            @Suppress("DEPRECATION")
+            val activity = instrumentation.startActivitySync(
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            ) as MediaPlaybackHostActivity
             try {
                 assertTrue(
                     "player must prepare the protected media inside a real window",
@@ -86,17 +88,17 @@ class NativeMediaPlaybackTest {
                 val duration = MediaPlaybackProbe.duration
                 assertTrue("decoded duration must be positive", duration > 0)
 
-                withView(scenario) { it.start() }
+                instrumentation.runOnMainSync { activity.videoView.start() }
                 assertTrue("player must reach the playing state", waitFor {
                     var playing = false
-                    withView(scenario) { playing = it.isPlaying }
+                    instrumentation.runOnMainSync { playing = activity.videoView.isPlaying }
                     playing
                 })
 
-                withView(scenario) { it.seekTo(duration * 3 / 4) }
+                instrumentation.runOnMainSync { activity.videoView.seekTo(duration * 3 / 4) }
                 assertTrue("seek must move the player to the requested position", waitFor {
                     var position = 0
-                    withView(scenario) { position = it.currentPosition }
+                    instrumentation.runOnMainSync { position = activity.videoView.currentPosition }
                     position >= duration / 2
                 })
 
@@ -104,9 +106,9 @@ class NativeMediaPlaybackTest {
                 // resource must still answer an explicit byte range with 206.
                 assertRangedRequestServed(server, asset)
 
-                withView(scenario) { it.stopPlayback() }
+                instrumentation.runOnMainSync { activity.videoView.stopPlayback() }
             } finally {
-                scenario.close()
+                instrumentation.runOnMainSync { activity.finish() }
             }
 
             assertTrue(server.served.isNotEmpty())
@@ -140,10 +142,6 @@ class NativeMediaPlaybackTest {
 
     private companion object {
         const val AUTH = "Bearer native-test-token"
-    }
-
-    private fun withView(scenario: ActivityScenario<android.app.Activity>, block: (android.widget.VideoView) -> Unit) {
-        scenario.onActivity { block((it as MediaPlaybackHostActivity).videoView) }
     }
 
     private fun waitFor(timeoutMs: Long = 15_000, condition: () -> Boolean): Boolean {
