@@ -77,8 +77,10 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         client.mutation(if (role == "owner") "superadmin.deleteTenant" else "reseller.deleteTenant", tenantId)
     }
 
-    fun updateTenant(role: String, tenantId: Long, name: String?, plan: String?, status: String?) = mutate(role, "update-tenant") { client ->
+    fun updateTenant(role: String, tenantId: Long, name: String?, plan: String?, status: String?, brandName: String?, brandPrimaryColor: String?, supportPhone: String?, pixKey: String?, mercadoPagoLink: String?) = mutate(role, "update-tenant") { client ->
         val input = JSONObject().put("id", tenantId).putOptional("name", name).putOptional("plan", plan).putOptional("status", status)
+            .putOptional("brandName", brandName).putOptional("brandPrimaryColor", brandPrimaryColor).putOptional("supportPhone", supportPhone)
+            .putOptional("pixKey", pixKey).putOptional("mercadoPagoLink", mercadoPagoLink)
         client.mutation(if (role == "owner") "superadmin.updateTenant" else "reseller.updateTenant", input)
     }
 

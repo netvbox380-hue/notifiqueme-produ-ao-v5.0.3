@@ -232,7 +232,7 @@ private fun NotifiqueMeApp(
         onManagementCreateTenant = { name, slug, plan, months -> signedInRole?.let { managementModel.createTenant(it, name, slug, plan, months) } },
         onManagementRenewTenant = { tenantId, months -> signedInRole?.let { managementModel.renewTenant(it, tenantId, months) } },
         onManagementDeleteTenant = { tenantId -> signedInRole?.let { managementModel.deleteTenant(it, tenantId) } },
-        onManagementUpdateTenant = { id, name, plan, status -> signedInRole?.let { managementModel.updateTenant(it, id, name, plan, status) } },
+        onManagementUpdateTenant = { id, name, plan, status, brandName, color, phone, pix, mp -> signedInRole?.let { managementModel.updateTenant(it, id, name, plan, status, brandName, color, phone, pix, mp) } },
         onManagementSetTenantExpiry = { id, expiresAt -> signedInRole?.let { managementModel.setTenantExpiry(it, id, expiresAt) } },
         onManagementCreateAdmin = { name, tenantId, login, password, email -> signedInRole?.let { managementModel.createAdmin(it, name, tenantId, login, password, email) } },
         onManagementDeleteAdmin = { id -> signedInRole?.let { managementModel.deleteAdmin(it, id) } },
@@ -333,7 +333,7 @@ internal fun AuthContent(
     onManagementCreateTenant: (String, String, String, Long) -> Unit = { _, _, _, _ -> },
     onManagementRenewTenant: (Long, Long) -> Unit = { _, _ -> },
     onManagementDeleteTenant: (Long) -> Unit = {},
-    onManagementUpdateTenant: (Long, String?, String?, String?) -> Unit = { _, _, _, _ -> },
+    onManagementUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onManagementSetTenantExpiry: (Long, String?) -> Unit = { _, _ -> },
     onManagementCreateAdmin: (String, Long?, String, String, String?) -> Unit = { _, _, _, _, _ -> },
     onManagementDeleteAdmin: (Long) -> Unit = {},
@@ -676,7 +676,7 @@ private fun NativeManagementContent(
     onCreateTenant: (String, String, String, Long) -> Unit,
     onRenewTenant: (Long, Long) -> Unit,
     onDeleteTenant: (Long) -> Unit,
-    onUpdateTenant: (Long, String?, String?, String?) -> Unit,
+    onUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit,
     onSetTenantExpiry: (Long, String?) -> Unit,
     onCreateAdmin: (String, Long?, String, String, String?) -> Unit,
     onDeleteAdmin: (Long) -> Unit,
@@ -694,6 +694,11 @@ private fun NativeManagementContent(
     var editName by remember { mutableStateOf("") }
     var editPlan by remember { mutableStateOf("") }
     var editStatus by remember { mutableStateOf("") }
+    var brandName by remember { mutableStateOf("") }
+    var brandColor by remember { mutableStateOf("") }
+    var supportPhone by remember { mutableStateOf("") }
+    var pixKey by remember { mutableStateOf("") }
+    var mercadoPagoLink by remember { mutableStateOf("") }
     var expiryTenantId by remember { mutableStateOf<Long?>(null) }
     var expiryDate by remember { mutableStateOf("") }
     var createAdminOpen by remember { mutableStateOf(false) }
@@ -741,11 +746,16 @@ private fun NativeManagementContent(
             OutlinedTextField(editName, { editName = it }, label = { Text("Nome (opcional)") }, singleLine = true)
             OutlinedTextField(editPlan, { editPlan = it }, label = { Text("Plano: basic, pro ou enterprise") }, singleLine = true)
             OutlinedTextField(editStatus, { editStatus = it }, label = { Text("Status: active, suspended ou expired") }, singleLine = true)
+            OutlinedTextField(brandName, { brandName = it }, label = { Text("Nome da marca") }, singleLine = true)
+            OutlinedTextField(brandColor, { brandColor = it }, label = { Text("Cor primária") }, singleLine = true)
+            OutlinedTextField(supportPhone, { supportPhone = it }, label = { Text("Telefone de suporte") }, singleLine = true)
+            OutlinedTextField(pixKey, { pixKey = it }, label = { Text("Chave Pix") }, singleLine = true)
+            OutlinedTextField(mercadoPagoLink, { mercadoPagoLink = it }, label = { Text("Link Mercado Pago HTTPS") }, singleLine = true)
         } },
         confirmButton = { Button(onClick = {
             val plan = editPlan.trim().takeIf { it in setOf("basic", "pro", "enterprise") }
             val status = editStatus.trim().takeIf { it in setOf("active", "suspended", "expired") }
-            onUpdateTenant(id, editName.trim().ifBlank { null }, plan, status); editTenantId = null
+            onUpdateTenant(id, editName.trim().ifBlank { null }, plan, status, brandName.trim().ifBlank { null }, brandColor.trim().ifBlank { null }, supportPhone.trim().ifBlank { null }, pixKey.trim().ifBlank { null }, mercadoPagoLink.trim().ifBlank { null }); editTenantId = null
         }) { Text("Salvar") } },
         dismissButton = { OutlinedButton(onClick = { editTenantId = null }) { Text("Cancelar") } },
     ) }
@@ -826,7 +836,7 @@ private fun NativeManagementContent(
                                     row.meta?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                     if (section.title.startsWith("Clientes")) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(onClick = { editName = ""; editPlan = ""; editStatus = ""; editTenantId = row.id }) { Text("Editar") }
+                                            OutlinedButton(onClick = { editName = ""; editPlan = ""; editStatus = ""; brandName = ""; brandColor = ""; supportPhone = ""; pixKey = ""; mercadoPagoLink = ""; editTenantId = row.id }) { Text("Editar/branding") }
                                             OutlinedButton(onClick = { expiryDate = ""; expiryTenantId = row.id }) { Text("Vencimento") }
                                             OutlinedButton(onClick = { renewMonths = "1"; renewTenantId = row.id }) { Text("Renovar") }
                                             OutlinedButton(onClick = { deleteTenantId = row.id }) { Text("Remover") }
