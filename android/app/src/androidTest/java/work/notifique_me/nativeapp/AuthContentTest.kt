@@ -266,26 +266,27 @@ class AuthContentTest {
 
     @Test fun adminNavigationRendersSchedulesEmptyState() {
         var selectedSection = "dashboard"
+        val showSchedules = mutableStateOf(false)
         compose.setContent {
-            AuthContent(
-                state = AuthScreenState.SignedIn("Admin", "admin"),
-                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
-                schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
-                onAdminSectionChanged = { selectedSection = it },
-            )
+            if (!showSchedules.value) {
+                AuthContent(
+                    state = AuthScreenState.SignedIn("Admin", "admin"),
+                    onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                    schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
+                    onAdminSectionChanged = { selectedSection = it; showSchedules.value = true },
+                )
+            } else {
+                NativeSchedulesContent(
+                    state = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
+                    onRefresh = {}, onCreate = { _, _, _, _, _, _, _, _ -> },
+                    onUpdate = { _, _, _, _, _, _, _, _, _, _ -> }, onToggle = { _, _ -> },
+                    onDelete = {}, onTimeline = {}, onCloseTimeline = {},
+                )
+            }
         }
         compose.onNodeWithTag("admin-navigation-row").performTouchInput { swipeLeft() }
         compose.onNodeWithTag("admin-schedules-navigation").performClick()
         compose.runOnIdle { assertEquals("schedules", selectedSection) }
-
-        compose.setContent {
-            NativeSchedulesContent(
-                state = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
-                onRefresh = {}, onCreate = { _, _, _, _, _, _, _, _ -> },
-                onUpdate = { _, _, _, _, _, _, _, _, _, _ -> }, onToggle = { _, _ -> },
-                onDelete = {}, onTimeline = {}, onCloseTimeline = {},
-            )
-        }
         compose.onNodeWithText("Nenhum agendamento criado.").assertIsDisplayed()
         compose.onNodeWithText("Novo").assertIsDisplayed()
     }
