@@ -101,3 +101,10 @@ Checkpoint remoto preservado antes da validação: `backup/main-pre-native-compo
 Há estado de upload pendente, erro, remoção local, bloqueio do botão de envio durante upload e limpeza dos bytes em memória após cada operação. A cobertura instrumentada verifica anexo renderizado e bloqueio durante upload, mas esta frente ainda aguarda Android CI desta alteração, testes/homologação de upload contra armazenamento real e validação ponta a ponta de créditos/deliveries; não é paridade concluída.
 
 O retorno de `notifications.send` agora tem confirmação explícita de fila aceita; título, conteúdo e anexos só são limpos depois do sucesso server-side. Em erro, o formulário permanece disponível para correção/reenvio, enquanto `401`, `403`, rate limit e offline continuam sendo exibidos pelos estados existentes.
+
+
+## Atualização — anexos navegáveis no Histórico ADMIN
+
+Após o checkpoint `backup/main-pre-admin-history-attachment-preview-20261212`, o commit `828deb3` concluiu a abertura nativa de anexos privados no detalhe do Histórico. `files.listByNotificationId` continua sendo a fonte autorizada; o Android valida o `fileKey`, baixa imagens por `NativeMediaClient.downloadImage` e abre áudio/vídeo com `authenticatedPlayback`/`VideoView` nativo, usando Bearer e `x-native-device` somente em memória. Nenhum token é incluído na URL, não há WebView nem endpoint novo.
+
+A implementação reutiliza o player nativo do Inbox, exibe carregamento/erro/fechamento e adiciona teste instrumentado da ação real de abertura. O Android CI `48977410182` passou debug/unit/lint/assemble e instrumentação Compose API 26/API 36; o CI geral `48977410185` passou typecheck, testes, build e homologações PostgreSQL. Formatos genéricos continuam informando indisponibilidade. Playback com arquivos privados reais em staging e resposta `206 Partial Content` ainda requer ambiente autorizado e não é inferido pelo CI.

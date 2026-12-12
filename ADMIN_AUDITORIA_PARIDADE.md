@@ -85,3 +85,10 @@ Após a aceitação server-side de `notifications.send`, o Android exibe confirm
 Nos commits `5183819` e `72e2507`, o Histórico nativo passou a usar `notifications.list` com `limit/offset`, navegação anterior/próxima, indicador de página e bloqueio durante carregamento. O teste instrumentado cobre os limites e o callback real de próxima página; a segunda execução corrigiu somente a rolagem do teste para elementos fora do viewport.
 
 O Android CI `48973346740` aprovou debug/unit/lint/assemble e instrumentação API 26/API 36. O CI geral `48973346811` também passou. A paginação está implementada, integrada e homologada por CI; ainda não se declara homologação operacional contra staging/serviço autorizado nem paridade total do Histórico. Restam busca/threads, anexos navegáveis, `purgeSent`, escopo owner e consultas dedicadas `feedbackSummary`/`feedbackResponders`.
+
+
+## Atualização — Histórico ADMIN: anexos navegáveis
+
+O commit `828deb3`, precedido pelo checkpoint `backup/main-pre-admin-history-attachment-preview-20261212`, ampliou o Histórico nativo de listagem para abertura real de anexos. A consulta continua em `files.listByNotificationId`, com autorização server-side por tenant e criador; o cliente não aceita origem externa para mídia privada e não expõe tokens em URLs. Imagens usam download autenticado limitado; áudio e vídeo usam a fonte `/api/media` com headers em memória e player nativo compartilhado com o Inbox.
+
+A ação está integrada ao detalhe, com estados de carregamento/erro e teste instrumentado. Android CI `48977410182` passou API 26 e API 36; CI geral `48977410185` passou typecheck, testes, build e PostgreSQL. O Histórico ainda permanece parcial por busca/threads, consultas dedicadas `feedbackSummary`/`feedbackResponders` e escopos owner/reseller não definidos. A homologação operacional com arquivos reais em serviço/staging autorizado continua pendente.

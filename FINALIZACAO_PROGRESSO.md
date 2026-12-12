@@ -206,3 +206,10 @@ Para o contrato existente `z.date()`, o cliente tRPC nativo passou a suportar en
 A suíte `server/routers/notificationsSend.postgres.test.ts` agora valida com PostgreSQL real que o purge por período remove a mensagem e delivery do admin autenticado, preserva mensagem recente, outro criador e outro tenant. O workflow passou a executar essa suíte no job PostgreSQL. O CI geral `48974990208` passou typecheck, testes, build, todas as regressões e a homologação PostgreSQL de compositor/purge; o Android `48974333013` já havia passado debug/unit/lint/assemble e instrumentação API 26/API 36 para o código nativo. O purge está **implementado, integrado, testado e homologado por CI/backend isolado**.
 
 A homologação operacional contra serviço/staging autorizado, especialmente com volume real e dados autorizados, continua pendente e não é inferida do CI. No Histórico ainda faltam busca/threads, anexos navegáveis, escopo owner e consultas dedicadas `feedbackSummary`/`feedbackResponders`.
+
+
+## Atualização — preview autenticado de anexos no Histórico ADMIN
+
+Antes desta frente foi preservado o checkpoint remoto `backup/main-pre-admin-history-attachment-preview-20261212`, apontando para o estado do commit `7daff4c`. O commit `828deb3` concluiu a ação nativa de abrir anexos listados no detalhe do Histórico: imagens são baixadas pelo `NativeMediaClient.downloadImage`; áudio e vídeo usam `authenticatedPlayback` com `VideoView` nativo e headers em memória. O player foi extraído para componente compartilhado com o Inbox. Não foi usado WebView, FCM, token em URL, endpoint fictício ou permissão ampliada.
+
+O teste instrumentado valida o callback real de abertura; os estados nativos cobrem carregamento, erro, preview e fechamento. Android CI `48977410182` passou integralmente com API 26/API 36; CI geral `48977410185` passou typecheck, testes, build e PostgreSQL. A frente está implementada, integrada, testada e homologada por CI. Ainda não se afirma homologação operacional Android contra staging: falta exercitar arquivos privados reais de áudio/vídeo e `206 Partial Content` em ambiente autorizado. Formatos genéricos seguem explicitamente indisponíveis.
