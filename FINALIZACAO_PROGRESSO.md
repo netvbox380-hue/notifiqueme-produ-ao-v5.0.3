@@ -353,7 +353,6 @@ O Android agora consulta `superadmin.getStats`/`reseller.getStats` e exibe tenan
 
 O router existente `superadmin.updateAdmin` foi corrigido para aceitar e persistir e-mail normalizado, compatível com o payload já enviado pela PWA. Não houve procedure nova, ampliação de permissões ou bypass de escopo. Foi adicionada cobertura instrumentada de métricas/editor e a suíte local Web passou `npm run check` e Vitest: 18 suítes/146 testes aprovados, 13 suítes/63 testes PostgreSQL ignorados por ausência de banco. A etapa aguarda os workflows Android e CI geral antes da classificação por CI.
 
-
 ## Atualização — métricas, edição de admins e upload real de logo (2026-12-12)
 
 O commit `967a8ff` concluiu a fatia de métricas e edição de administradores OWNER/RESELLER. O commit `249bd69` conectou o editor nativo de tenants ao procedure existente `tenant.uploadLogo`, usando seletor de arquivo Android, validação local de PNG/JPEG/WebP e limite de 2 MB, base64 no payload tRPC e URL estável retornada pelo backend. O upload continua sujeito ao escopo server-side do router e ao lifecycle real de storage; não foi criada URL de storage, procedure fictícia ou permissão adicional.
