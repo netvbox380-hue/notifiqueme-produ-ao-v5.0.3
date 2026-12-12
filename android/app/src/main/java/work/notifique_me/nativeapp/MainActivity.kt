@@ -46,6 +46,8 @@ import work.notifique_me.nativeapp.auth.NativeManagementUiState
 import work.notifique_me.nativeapp.auth.NativeManagementViewModel
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminViewModel
+import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
+import work.notifique_me.nativeapp.auth.NativeSchedulesViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -64,6 +66,7 @@ private fun NotifiqueMeApp(
     messagesModel: NativeMessagesViewModel = viewModel(),
     managementModel: NativeManagementViewModel = viewModel(),
     adminModel: NativeAdminViewModel = viewModel(),
+    schedulesModel: NativeSchedulesViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
@@ -71,6 +74,7 @@ private fun NotifiqueMeApp(
     val messagesState by messagesModel.state.collectAsStateWithLifecycle()
     val managementState by managementModel.state.collectAsStateWithLifecycle()
     val adminState by adminModel.state.collectAsStateWithLifecycle()
+    val schedulesState by schedulesModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -104,11 +108,14 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") adminModel.refresh() else adminModel.clear()
     }
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "admin") schedulesModel.refresh() else schedulesModel.clear()
+    }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
-    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, context) {
+    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, schedulesModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -164,7 +171,7 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-        onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); model.logout() },
+        onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
@@ -196,6 +203,14 @@ private fun NotifiqueMeApp(
         onAdminSendNotification = adminModel::sendNotification,
         onAdminUploadAttachment = adminModel::uploadAttachment,
         onAdminRemoveAttachment = adminModel::removeAttachment,
+        schedulesState = schedulesState,
+        onSchedulesRefresh = schedulesModel::refresh,
+        onSchedulesCreate = schedulesModel::create,
+        onSchedulesUpdate = schedulesModel::update,
+        onSchedulesToggle = schedulesModel::toggle,
+        onSchedulesDelete = schedulesModel::delete,
+        onSchedulesTimeline = schedulesModel::openTimeline,
+        onSchedulesCloseTimeline = schedulesModel::closeTimeline,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -230,6 +245,7 @@ internal fun AuthContent(
     messagesState: NativeMessagesUiState = NativeMessagesUiState.Hidden,
     managementState: NativeManagementUiState = NativeManagementUiState.Hidden,
     adminState: NativeAdminUiState = NativeAdminUiState.Hidden,
+    schedulesState: NativeSchedulesUiState = NativeSchedulesUiState.Hidden,
     onMessagesRefresh: () -> Unit = {},
     onMessagesPreviousPage: () -> Unit = {},
     onMessagesNextPage: () -> Unit = {},
@@ -255,6 +271,13 @@ internal fun AuthContent(
     onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>) -> Unit = { _, _, _, _, _, _ -> },
     onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
     onAdminRemoveAttachment: (Long) -> Unit = {},
+    onSchedulesRefresh: () -> Unit = {},
+    onSchedulesCreate: (String, String, String, String, Set<Long>, String, String, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onSchedulesUpdate: (Long, String, String, String, String, Set<Long>, String, String, String?, Boolean?) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onSchedulesToggle: (Long, Boolean) -> Unit = { _, _ -> },
+    onSchedulesDelete: (Long) -> Unit = {},
+    onSchedulesTimeline: (Long) -> Unit = {},
+    onSchedulesCloseTimeline: () -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},
@@ -343,6 +366,8 @@ internal fun AuthContent(
                                         else OutlinedButton(onClick = { adminSection = "messages" }) { Text("Mensagens") }
                                         if (adminSection == "admin") Button(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
                                         else OutlinedButton(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
+                                        if (adminSection == "schedules") Button(onClick = { adminSection = "schedules" }) { Text("Agendamentos") }
+                                        else OutlinedButton(onClick = { adminSection = "schedules" }) { Text("Agendamentos") }
                                     }
                                     when (adminSection) {
                                         "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
@@ -356,6 +381,16 @@ internal fun AuthContent(
                                             onCloseDetails = onCloseMessageDetails,
                                             onOpenAttachment = onOpenAttachment,
                                             onCloseAttachmentPreview = onCloseAttachmentPreview,
+                                        )
+                                        "schedules" -> NativeSchedulesContent(
+                                            state = schedulesState,
+                                            onRefresh = onSchedulesRefresh,
+                                            onCreate = onSchedulesCreate,
+                                            onUpdate = onSchedulesUpdate,
+                                            onToggle = onSchedulesToggle,
+                                            onDelete = onSchedulesDelete,
+                                            onTimeline = onSchedulesTimeline,
+                                            onCloseTimeline = onSchedulesCloseTimeline,
                                         )
                                         else -> NativeAdminContent(
                                             state = adminState,

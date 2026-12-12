@@ -227,3 +227,10 @@ Android CI `48978028144` passou debug/unit/lint/assemble e instrumentação Comp
 O commit `e3d8206`, protegido pelo checkpoint `backup/main-pre-admin-history-feedback-responders-20261212`, integrou a consulta real `notifications.feedbackResponders` ao detalhe nativo. O Android envia somente o ID selecionado, interpreta `byId`, limita a resposta a 100 itens e exibe nome, email e feedback; `deliveryMap` continua sendo a fonte de entregas e status.
 
 Android CI `48978514568` passou debug/unit/lint/assemble e instrumentação API 26/API 36; CI geral `48978514637` passou typecheck, testes, build e PostgreSQL. Esta fatia está implementada, integrada, testada e homologada por CI. O Histórico ainda não tem busca/threads e não há homologação Android operacional contra staging autorizado.
+
+
+## Atualização — Agendamentos nativos ADMIN em implementação
+
+Foi implementada no working tree a próxima frente funcional do perfil `admin`: navegação nativa e `NativeSchedulesViewModel`/`NativeSchedulesContent` para agendamentos. O Android usa somente `schedules.list/create/update/toggle/timeline/delete`, com consultas reais de usuários, grupos e catálogo de segmentos quando necessários. A UI oferece loading, erro, vazio, busca, resumo, criar/editar título, conteúdo, prioridade, destinatários, recorrência/data, pausar/retomar, excluir e abrir timeline. Datas de criação/edição são transportadas com `TrpcSuperJsonInput` e `meta.values.scheduledFor = ["Date"]`.
+
+Foram adicionados testes unitários de parsing/contrato e teste instrumentado de navegação/estado vazio. O status honesto desta etapa é **implementação aguardando CI**: a compilação Android local continua indisponível neste sandbox por ausência de Gradle/SDK/ADB/emulador. Não há homologação operacional declarada; ainda é necessária validação CI e, depois, sessão Android contra staging/API autorizada para mutations, recorrência, executor/claims, timezone, deliveries e isolamento. Nenhum push ou release foi feito.

@@ -102,3 +102,10 @@ O Histórico nativo passou a consumir `notifications.feedbackSummary` por lote e
 ## Atualização — feedbackResponders dedicado
 
 O detalhe do Histórico nativo agora consulta `notifications.feedbackResponders` ao abrir uma mensagem e renderiza os respondentes autorizados, sem ampliar o escopo de tenant/criador. A implementação preserva `notifications.deliveryMap` e a listagem de anexos. O commit `e3d8206` passou no Android CI `48978514568` (API 26/API 36) e no CI geral `48978514637`. Restam busca/threads e definição de escopo para owner/reseller.
+
+
+## Atualização — Agendamentos nativos ADMIN em implementação
+
+A superfície Android nativa de Agendamentos foi adicionada para `admin`, com navegação própria e operações reais `schedules.list/create/update/toggle/timeline/delete`. O conteúdo Compose cobre loading, erro, vazio, busca, resumo, criação/edição, prioridade, destinatários por usuários/grupos, recorrência, data, pausa/retomada, exclusão e timeline. Os dados auxiliares vêm de `tenant.listMyUsers`, `groups.list` e `marketing.segmentsCatalog`; a autorização de tenant/creator/plano/destinatários permanece no servidor.
+
+O transporte de datas usa `TrpcSuperJsonInput` com metadado `Date`, sem endpoint fictício, WebView, FCM ou ampliação de permissões. A implementação e os testes foram adicionados ao working tree, mas **aguardam Android CI**. A auditoria não declara homologação operacional nem paridade concluída: faltam CI e validação com serviço/staging autorizado para mutations, executor one-shot/recorrente, claims, timezone, deliveries e isolamento.

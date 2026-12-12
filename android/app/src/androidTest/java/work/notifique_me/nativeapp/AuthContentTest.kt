@@ -18,6 +18,8 @@ import work.notifique_me.nativeapp.auth.NativeMessagesUiState
 import work.notifique_me.nativeapp.auth.NativeSentMessage
 import work.notifique_me.nativeapp.auth.NativeInboxAttachment
 import work.notifique_me.nativeapp.auth.NativeDeliverySummary
+import work.notifique_me.nativeapp.auth.NativeSchedulesData
+import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
 
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
@@ -260,5 +262,18 @@ class AuthContentTest {
         compose.onNodeWithText("uploads/1/91/relatorio.pdf").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Ver imagem").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(91L, openedAttachmentId) }
+    }
+
+    @Test fun adminNavigationRendersSchedulesEmptyState() {
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
+            )
+        }
+        compose.onNodeWithText("Agendamentos").performClick()
+        compose.onNodeWithText("Nenhum agendamento criado.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Novo").assertIsDisplayed()
     }
 }

@@ -118,3 +118,12 @@ O commit `f2062b6` passou a consultar `notifications.feedbackSummary` por lote a
 ## Atualização — feedbackResponders no detalhe ADMIN
 
 O commit `e3d8206` integrou `notifications.feedbackResponders` ao detalhe do Histórico, limitado ao ID selecionado e ao máximo contratual de 100 itens. O Android exibe nome, email e feedback retornados pelo envelope `byId`, mantendo `deliveryMap` para estados de entrega. Android CI `48978514568` e CI geral `48978514637` passaram integralmente. Busca/threads, escopo owner/reseller e homologação operacional contra staging continuam pendentes.
+
+
+## Atualização — Agendamentos nativos ADMIN em implementação
+
+O Android agora possui a superfície nativa de Agendamentos para o perfil `admin`, integrada à navegação ao lado de Dashboard, Mensagens e Usuários/Grupos. A implementação usa exclusivamente `schedules.list/create/update/toggle/timeline/delete`, além de `tenant.listMyUsers`, `groups.list` e `marketing.segmentsCatalog` para dados auxiliares reais. Inclui estados de carregamento/erro/vazio, busca, resumo, criação/edição de título, conteúdo, prioridade, destinatários, recorrência e data, pausa/retomada, exclusão e timeline.
+
+Datas para `schedules.create/update` são enviadas por `TrpcSuperJsonInput` com `meta.values.scheduledFor = ["Date"]`; não foi criado endpoint fictício, WebView, FCM ou permissão nova. O escopo de tenant, creator, plano e destinatários continua server-side.
+
+A frente está **implementada no working tree e aguardando Android CI**. Foram adicionados testes de contrato/parsing de data SuperJSON e teste instrumentado da navegação/estado vazio. Ainda não há homologação operacional contra staging/API autorizada e não se declara paridade concluída até CI e validação funcional real cobrirem mutations, recorrência, executor, claims, deliveries, timezone e isolamento.
