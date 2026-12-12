@@ -175,3 +175,9 @@ Android CI `49012281122` passou debug/unit/lint/assemble e instrumentação API 
 A comparação direta entre `Notifications.tsx`, `notifications.list` e o cliente Android confirmou que não há parâmetro server-side de busca nem procedure registrada para threads. A implementação nativa adicionou filtragem local por título, conteúdo e destinatário sobre a página efetivamente carregada, sem alterar contrato, autorização ou escopo; o teste instrumentado cobre correspondência e estado sem resultados.
 
 O status correto é **busca local por página implementada e testada; threads não implementadas por ausência de contrato/modelo ativo**. A solução não afirma busca global entre páginas nem inventa agrupamento. Homologação operacional com sessão ADMIN real/staging continua pendente, assim como qualquer decisão de produto necessária para threads globais.
+
+## Atualização — métricas e edição de administradores nativas (2026-12-12)
+
+A auditoria final da superfície PWA confirmou que `SuperAdmin.tsx` usa `superadmin.getStats`/`reseller.getStats` e que `Users.tsx` usa `listAdmins`, `updateAdmin`, `resetAdminPassword` e `deleteAdmin`. A gestão Android foi ampliada para consultar as métricas reais de cada perfil, listar admins OWNER via `superadmin.listAdmins` e permitir edição de nome, e-mail, tenant e role compatível.
+
+OWNER usa `superadmin.updateAdmin` e pode alternar `admin`/`reseller`; RESELLER usa `reseller.updateAdmin` e permanece restrito a `admin`. O backend mantém validação de tenant, limite de admins, escopo da revenda e revogação server-side. Como correção compatível do contrato existente, `superadmin.updateAdmin` passou a aceitar e persistir o campo `email`, que a PWA já enviava mas o router descartava. Cobertura instrumentada foi adicionada para indicadores e abertura do editor; CI Android e CI geral desta fatia ainda são necessários.

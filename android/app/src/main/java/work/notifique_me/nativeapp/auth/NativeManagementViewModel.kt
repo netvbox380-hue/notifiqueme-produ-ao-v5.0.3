@@ -32,11 +32,18 @@ internal data class NativeManagementSection(
     val rows: List<NativeManagementRow>,
 )
 
+internal data class NativeManagementStats(
+    val totalTenants: Long,
+    val totalUsers: Long,
+    val totalNotifications: Long,
+)
+
 internal sealed interface NativeManagementUiState {
     data object Hidden : NativeManagementUiState
     data object Loading : NativeManagementUiState
     data class Loaded(
         val sections: List<NativeManagementSection>,
+        val stats: NativeManagementStats,
         val error: String? = null,
     ) : NativeManagementUiState
     data class Failed(val message: String) : NativeManagementUiState
@@ -102,6 +109,12 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         client.mutation(if (role == "owner") "superadmin.resetAdminPassword" else "reseller.resetAdminPassword", JSONObject().put("id", id).put("password", password))
     }
 
+    fun updateAdmin(role: String, id: Long, name: String?, email: String?, tenantId: Long?, targetRole: String?) = mutate(role, "update-admin") { client ->
+        val input = JSONObject().put("id", id).putOptional("name", name).putOptional("email", email)
+            .putOptionalLong("tenantId", tenantId).putOptional("role", targetRole)
+        client.mutation(if (role == "owner") "superadmin.updateAdmin" else "reseller.updateAdmin", input)
+    }
+
     fun refresh(role: String) {
         if (role !in setOf("owner", "reseller")) {
             clear()
@@ -118,11 +131,11 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         mutableState.value = if (previous == null) NativeManagementUiState.Loading else previous.copy(error = null)
         viewModelScope.launch {
             try {
-                val sections = withContext(Dispatchers.IO) {
+                val loaded = withContext(Dispatchers.IO) {
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
                     if (role == "owner") loadOwner(client) else loadReseller(client)
                 }
-                if (request == generation) mutableState.value = NativeManagementUiState.Loaded(sections)
+                if (request == generation) mutableState.value = NativeManagementUiState.Loaded(loaded.first, loaded.second)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -137,21 +150,37 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         }
     }
 
-    private fun loadOwner(client: TrpcClient): List<NativeManagementSection> {
+    private fun loadOwner(client: TrpcClient): Pair<List<NativeManagementSection>, NativeManagementStats> {
+        val stats = stats(client.query("superadmin.getStats"))
         val tenants = rows(client.query("superadmin.listTenants"), "tenant")
+        val admins = rows(client.query("superadmin.listAdmins"), "admin")
         val users = rows(client.query("superadmin.listAllUsers"), "user")
         return listOf(
             NativeManagementSection("Clientes (tenants)", tenants),
+            NativeManagementSection("Administradores", admins),
             NativeManagementSection("Usuários", users),
-        )
+        ) to stats
     }
 
-    private fun loadReseller(client: TrpcClient): List<NativeManagementSection> {
+    private fun loadReseller(client: TrpcClient): Pair<List<NativeManagementSection>, NativeManagementStats> {
+        val stats = stats(client.query("reseller.getStats"))
         val tenants = rows(client.query("reseller.listTenants"), "tenant")
         val admins = rows(client.query("reseller.listAdmins"), "admin")
         return listOf(
             NativeManagementSection("Clientes (tenants)", tenants),
             NativeManagementSection("Administradores dos clientes", admins),
+        ) to stats
+    }
+
+    private fun stats(value: Any?): NativeManagementStats {
+        val json = when (value) {
+            is JSONObject -> value.optJSONObject("data") ?: value
+            else -> JSONObject()
+        }
+        return NativeManagementStats(
+            totalTenants = json.optLong("totalTenants"),
+            totalUsers = json.optLong("totalUsers"),
+            totalNotifications = json.optLong("totalNotifications"),
         )
     }
 

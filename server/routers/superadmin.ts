@@ -441,6 +441,7 @@ export const superAdminRouter = router({
       z.object({
         id: z.number(),
         name: z.string().optional(),
+        email: z.string().email().optional(),
         tenantId: z.number().nullable().optional(),
         role: z.enum(["user", "admin", "reseller"]).optional(),
       })
@@ -497,6 +498,7 @@ export const superAdminRouter = router({
       };
 
       if (input.name) updateData.name = input.name;
+      if (input.email !== undefined) updateData.email = input.email.trim().toLowerCase();
 
       await db.update(users).set(updateData).where(eq(users.id, input.id));
 

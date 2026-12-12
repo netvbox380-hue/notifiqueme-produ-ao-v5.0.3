@@ -35,6 +35,10 @@ import work.notifique_me.nativeapp.auth.NativeBillingPack
 import work.notifique_me.nativeapp.auth.NativeBillingPayment
 import work.notifique_me.nativeapp.auth.NativeBillingPlan
 import work.notifique_me.nativeapp.auth.NativeBillingUiState
+import work.notifique_me.nativeapp.auth.NativeManagementRow
+import work.notifique_me.nativeapp.auth.NativeManagementSection
+import work.notifique_me.nativeapp.auth.NativeManagementStats
+import work.notifique_me.nativeapp.auth.NativeManagementUiState
 
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
@@ -283,6 +287,30 @@ class AuthContentTest {
         compose.onNodeWithText("Anterior").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Próxima").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(0, previousCalls); assertEquals(1, nextCalls) }
+    }
+
+    @Test fun ownerManagementRendersStatsAndAdminEditAction() {
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Owner", "owner"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                managementState = NativeManagementUiState.Loaded(
+                    sections = listOf(
+                        NativeManagementSection("Administradores", listOf(
+                            NativeManagementRow(7, "Admin CI", "ci@example.com", "Perfil: admin • Tenant: 3", "admin", 3),
+                        )),
+                    ),
+                    stats = NativeManagementStats(4, 12, 99),
+                ),
+            )
+        }
+
+        compose.onNodeWithText("Gestão").performScrollTo().performClick()
+        compose.onNodeWithText("4").assertIsDisplayed()
+        compose.onNodeWithText("12").assertIsDisplayed()
+        compose.onNodeWithText("99").assertIsDisplayed()
+        compose.onNodeWithText("Editar admin").performScrollTo().performClick()
+        compose.onNodeWithText("Editar administrador").assertIsDisplayed()
     }
 
     @Test fun adminHistoryPurgeRequiresExplicitConfirmationText() {

@@ -235,6 +235,7 @@ private fun NotifiqueMeApp(
         onManagementUpdateTenant = { id, name, plan, status, brandName, color, phone, pix, mp -> signedInRole?.let { managementModel.updateTenant(it, id, name, plan, status, brandName, color, phone, pix, mp) } },
         onManagementSetTenantExpiry = { id, expiresAt -> signedInRole?.let { managementModel.setTenantExpiry(it, id, expiresAt) } },
         onManagementCreateAdmin = { name, tenantId, login, password, email -> signedInRole?.let { managementModel.createAdmin(it, name, tenantId, login, password, email) } },
+        onManagementUpdateAdmin = { id, name, email, tenantId, targetRole -> signedInRole?.let { managementModel.updateAdmin(it, id, name, email, tenantId, targetRole) } },
         onManagementDeleteAdmin = { id -> signedInRole?.let { managementModel.deleteAdmin(it, id) } },
         onManagementResetAdminPassword = { id, password -> signedInRole?.let { managementModel.resetAdminPassword(it, id, password) } },
         onAdminRefresh = adminModel::refresh,
@@ -336,6 +337,7 @@ internal fun AuthContent(
     onManagementUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onManagementSetTenantExpiry: (Long, String?) -> Unit = { _, _ -> },
     onManagementCreateAdmin: (String, Long?, String, String, String?) -> Unit = { _, _, _, _, _ -> },
+    onManagementUpdateAdmin: (Long, String?, String?, Long?, String?) -> Unit = { _, _, _, _, _ -> },
     onManagementDeleteAdmin: (Long) -> Unit = {},
     onManagementResetAdminPassword: (Long, String) -> Unit = { _, _ -> },
     onAdminRefresh: () -> Unit = {},
@@ -558,6 +560,7 @@ internal fun AuthContent(
                                     }
                                     if (managementSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
                                     else NativeManagementContent(
+                                        screen.role,
                                         managementState,
                                         onManagementRefresh,
                                         onManagementCreateTenant,
@@ -566,6 +569,7 @@ internal fun AuthContent(
                                         onManagementUpdateTenant,
                                         onManagementSetTenantExpiry,
                                         onManagementCreateAdmin,
+                                        onManagementUpdateAdmin,
                                         onManagementDeleteAdmin,
                                         onManagementResetAdminPassword,
                                     )
@@ -671,6 +675,7 @@ private fun NativeDashboardContent(
 
 @Composable
 private fun NativeManagementContent(
+    managerRole: String,
     state: NativeManagementUiState,
     onRefresh: () -> Unit,
     onCreateTenant: (String, String, String, Long) -> Unit,
@@ -679,6 +684,7 @@ private fun NativeManagementContent(
     onUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit,
     onSetTenantExpiry: (Long, String?) -> Unit,
     onCreateAdmin: (String, Long?, String, String, String?) -> Unit,
+    onUpdateAdmin: (Long, String?, String?, Long?, String?) -> Unit,
     onDeleteAdmin: (Long) -> Unit,
     onResetAdminPassword: (Long, String) -> Unit,
 ) {
@@ -710,6 +716,11 @@ private fun NativeManagementContent(
     var resetAdminId by remember { mutableStateOf<Long?>(null) }
     var resetPassword by remember { mutableStateOf("") }
     var deleteAdminId by remember { mutableStateOf<Long?>(null) }
+    var editAdminId by remember { mutableStateOf<Long?>(null) }
+    var editAdminName by remember { mutableStateOf("") }
+    var editAdminEmail by remember { mutableStateOf("") }
+    var editAdminTenantId by remember { mutableStateOf("") }
+    var editAdminRole by remember { mutableStateOf("admin") }
 
     if (createOpen) AlertDialog(
         onDismissRequest = { createOpen = false },
@@ -785,6 +796,29 @@ private fun NativeManagementContent(
         }) { Text("Criar") } },
         dismissButton = { OutlinedButton(onClick = { createAdminOpen = false }) { Text("Cancelar") } },
     )
+    editAdminId?.let { id -> AlertDialog(
+        onDismissRequest = { editAdminId = null }, title = { Text("Editar administrador") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(editAdminName, { editAdminName = it }, label = { Text("Nome") }, singleLine = true)
+            OutlinedTextField(editAdminEmail, { editAdminEmail = it }, label = { Text("E-mail") }, singleLine = true)
+            if (managerRole == "owner") {
+                OutlinedTextField(editAdminRole, { editAdminRole = it.lowercase() }, label = { Text("Perfil: admin ou reseller") }, singleLine = true)
+            }
+            if (editAdminRole != "reseller") {
+                OutlinedTextField(editAdminTenantId, { editAdminTenantId = it.filter(Char::isDigit) }, label = { Text("ID do tenant") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+        } },
+        confirmButton = { Button(onClick = {
+            val targetRole = editAdminRole.takeIf { managerRole == "owner" && it in setOf("admin", "reseller") }
+                ?: if (managerRole == "reseller") "admin" else null
+            val tenantId = editAdminTenantId.toLongOrNull().takeIf { editAdminRole != "reseller" }
+            if (editAdminName.isNotBlank() && (editAdminRole == "reseller" || tenantId != null) && targetRole != null) {
+                onUpdateAdmin(id, editAdminName.trim(), editAdminEmail.trim().ifBlank { null }, tenantId, targetRole)
+                editAdminId = null
+            }
+        }) { Text("Salvar") } },
+        dismissButton = { OutlinedButton(onClick = { editAdminId = null }) { Text("Cancelar") } },
+    ) }
     resetAdminId?.let { id -> AlertDialog(
         onDismissRequest = { resetAdminId = null }, title = { Text("Redefinir senha") },
         text = { OutlinedTextField(resetPassword, { resetPassword = it }, label = { Text("Nova senha") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) },
@@ -819,6 +853,11 @@ private fun NativeManagementContent(
                 OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
             }
             is NativeManagementUiState.Loaded -> {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NativeManagementMetric("Clientes", state.stats.totalTenants)
+                    NativeManagementMetric("Usuários", state.stats.totalUsers)
+                    NativeManagementMetric("Notificações", state.stats.totalNotifications)
+                }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 state.sections.forEach { section ->
                     Text(section.title, style = MaterialTheme.typography.titleMedium)
@@ -844,6 +883,13 @@ private fun NativeManagementContent(
                                     }
                                     if (row.kind == "admin" || row.kind == "reseller") {
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = {
+                                                editAdminName = row.title
+                                                editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
+                                                editAdminTenantId = row.tenantId?.toString() ?: ""
+                                                editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
+                                                editAdminId = row.id
+                                            }) { Text("Editar admin") }
                                             OutlinedButton(onClick = { resetPassword = ""; resetAdminId = row.id }) { Text("Resetar senha") }
                                             OutlinedButton(onClick = { deleteAdminId = row.id }) { Text("Remover admin") }
                                         }
@@ -855,6 +901,16 @@ private fun NativeManagementContent(
                 }
                 OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Text("Atualizar gestão") }
             }
+        }
+    }
+}
+
+@Composable
+private fun NativeManagementMetric(label: String, value: Long) {
+    Card(modifier = Modifier.width(110.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall)
+            Text(value.toString(), style = MaterialTheme.typography.titleLarge)
         }
     }
 }
