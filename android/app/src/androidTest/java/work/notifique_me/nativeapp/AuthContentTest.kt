@@ -253,6 +253,7 @@ class AuthContentTest {
             )
         }
 
+        compose.onNodeWithText("Mensagens").performScrollTo().performClick()
         compose.onNodeWithText("relatorio.pdf").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("uploads/1/91/relatorio.pdf").performScrollTo().assertIsDisplayed()
     }
