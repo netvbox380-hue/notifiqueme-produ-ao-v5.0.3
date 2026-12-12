@@ -125,10 +125,10 @@ class AuthContentTest {
         }
 
         compose.onNodeWithText("Usuários/Grupos").performClick()
-        compose.onNodeWithText("Usuário CI").assertIsDisplayed()
+        compose.onNodeWithText("Usuário CI").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Grupos").onFirst().performClick()
-        compose.onNodeWithText("Equipe").assertIsDisplayed()
-        compose.onNodeWithText("Membros").assertIsDisplayed()
+        compose.onNodeWithText("Equipe").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Membros").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {
