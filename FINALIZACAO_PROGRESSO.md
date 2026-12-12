@@ -259,3 +259,14 @@ O checkpoint `48b1193` foi preservado antes desta frente. O commit `2fc6120` int
 Foram adicionados testes instrumentados para filtros, detalhe e paginação de Logs, além de dispositivos/eventos, chave efêmera e confirmação de revogação em Segurança. A primeira execução falhou somente porque a asserção contava simultaneamente o texto do campo de busca e o card filtrado; o commit `05f64d7` corrigiu a fixture do teste, sem alteração de produção.
 
 O Android CI `48995277207` passou integralmente: debug/unit/lint/assemble, APK de instrumentação e Compose API 26/API 36. O CI geral `48995277215` também passou. Logs e Segurança estão **implementados, integrados, testados e homologados por CI**; homologação operacional contra staging/serviço autorizado e dados reais permanece separada. Marketing, busca/threads do Histórico, cobrança e auditoria Owner/Reseller continuam pendentes. A validação Android local segue bloqueada pela ausência de Gradle/SDK/ADB no sandbox.
+
+
+## Etapa 6 — homologação de mídia privada: resultado da investigação
+
+A investigação obrigatória da PWA foi concluída e está detalhada em `ETAPA6_HOMOLOGACAO_MIDIA.md`. Foram inspecionados `MediaViewer.tsx`, `UserNotifications.tsx`, `Notifications.tsx`, `useFileUpload.ts`, `server/_core/app.ts`, `server/_core/trpc.ts`, `server/routers/files.ts` e `mediaAccess.postgres.test.ts`, antes de qualquer alteração Android.
+
+A PWA usa `fileKey` `uploads/...` e `/api/media?fileKey=...` para vídeo privado. O proxy reaplica autenticação, dispositivo confiável, tenant/role/delivery, confirmação de upload e repassa `Range`, `Content-Range`, `Content-Length`, `Content-Type` e `Accept-Ranges`. O teste PostgreSQL existente confirma `206`, `bytes 0-7/12` e oito bytes no endpoint protegido.
+
+A PWA atual não possui player de áudio: o `MediaViewer` só diferencia vídeo; arquivos não-vídeo são resolvidos por `upload.getFileUrl` e renderizados como imagem. O Android possui um caminho nativo adicional para áudio, mas isso não pode ser chamado de paridade PWA sem decisão funcional explícita. Também não há staging, credenciais, dispositivo ou arquivos privados reais autorizados nesta sessão para capturar `206` e reprodução efetiva no Android.
+
+Resultado da etapa: **APROVADO COM PENDÊNCIAS / não homologado integralmente**. A pendência é operacional para vídeo e de definição de produto para áudio; nenhuma alteração de produção foi feita nesta etapa.

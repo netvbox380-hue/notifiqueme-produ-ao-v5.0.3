@@ -149,3 +149,12 @@ O commit `2fc6120` integrou Logs e Segurança à navegação Compose ADMIN; `05f
 - **Segurança:** `NativeSecurityViewModel` chama somente `security.devices/events/revokeDevice/revokeAllDevices/regenerateKey`; `NativeSecurityContent` mostra dispositivos/eventos, confirma revogações/regeneração e permite ocultar/limpar a chave. A chave fica apenas em memória e não é copiada, persistida ou registrada. Status: **implementado, integrado, testado e homologado por CI**.
 
 Isso não substitui homologação operacional com serviço/staging autorizado, sessão ADMIN real e verificação de invalidação de dispositivos/chaves no ambiente implantado. Marketing, busca/threads do Histórico, cobrança e escopos Owner/Reseller permanecem parciais ou pendentes.
+
+
+## Etapa 6 — auditoria PWA de mídia privada
+
+A investigação direta da PWA confirmou que o vídeo privado usa `MediaViewer.tsx` com `fileKey` `uploads/...` e `/api/media?fileKey=...` como `src` de `<video>`, com `preload="metadata"`, controles, pausa, retomada, modal e fechamento. O proxy protegido em `server/_core/app.ts` reaplica autenticação/dispositivo/tenant/role/delivery e repassa Range e os cabeçalhos de resposta. `mediaAccess.postgres.test.ts` confirma `206`, `Content-Range: bytes 0-7/12` e corpo de oito bytes.
+
+A mesma investigação não encontrou player de áudio na PWA atual. O `MediaViewer` resolve apenas uploads não-vídeo com `upload.getFileUrl` e os renderiza como imagem. Consequentemente, a capacidade Android adicional para áudio não deve ser apresentada como paridade funcional PWA sem uma decisão de produto que primeiro altere a referência Web. O fluxo Android de vídeo permanece compatível por contrato, mas ainda falta homologação operacional com arquivo privado real, captura de Range/206 no dispositivo e testes de autorização contra serviço implantado.
+
+O relatório completo, com matriz PWA × Android, arquivos, headers, escopos e pendências, está em `ETAPA6_HOMOLOGACAO_MIDIA.md`. Status: **vídeo implementado/CI aprovado, homologação operacional pendente; áudio não é paridade PWA na implementação Web atual**.
