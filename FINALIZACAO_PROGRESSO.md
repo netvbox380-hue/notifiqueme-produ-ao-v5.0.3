@@ -333,3 +333,10 @@ Estado: tenants e admins OWNER/RESELLER estão **implementados, integrados e hom
 O commit `746c431` completou a fatia de edição básica e vencimento direto na gestão nativa. `NativeManagementViewModel` chama apenas `superadmin.updateTenant`/`superadmin.setExpiryDate` para OWNER e `reseller.updateTenant`/`reseller.setExpiryDate` para RESELLER; a UI valida formato básico de plano/status/data, sem substituir as validações server-side.
 
 O Android CI `49011627883` passou em debug/unit/lint/assemble, APK instrumentado e Compose API 26/API 36. O CI geral disparado para o estado de documentação anterior também permaneceu aprovado. Ainda faltam branding/logo e suporte, métricas equivalentes, atualização completa de admins e homologação operacional contra staging/contas autorizadas.
+
+
+## Atualização — branding textual e suporte Owner/Reseller
+
+O commit `64e5b90` ampliou a edição nativa de tenant com `brandName`, `brandPrimaryColor`, `supportPhone`, `pixKey` e `mercadoPagoLink`, todos encaminhados por `superadmin.updateTenant` ou `reseller.updateTenant` conforme o perfil. O upload de logo não foi simulado nem substituído por URL inventada; permanece dependente do lifecycle de storage real e de homologação autorizada.
+
+Android CI `49012281122` passou integralmente em debug/unit/lint/assemble e instrumentação API 26/API 36. Estado: branding textual implementado/integrado/homologado por CI; operação contra staging, logo/storage e métricas Owner/Reseller ainda pendentes.

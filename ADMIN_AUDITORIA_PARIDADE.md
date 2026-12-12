@@ -162,3 +162,10 @@ Pendências OWNER/RESELLER: editar tenant completo (nome, plano, status), vencim
 O commit `746c431` integrou à tela nativa de OWNER/RESELLER os contratos existentes `superadmin.updateTenant`, `reseller.updateTenant`, `superadmin.setExpiryDate` e `reseller.setExpiryDate`. A UI permite nome/plano/status e data UTC `AAAA-MM-DD`, inclusive limpar vencimento; não há regra de autorização duplicada no Android.
 
 O Android CI `49011627883` passou debug/unit/lint/assemble e instrumentação Compose API 26/API 36. Estado: **implementado, integrado, testado e homologado por CI**. Branding/logo, campos de suporte, métricas e homologação operacional real continuam pendentes.
+
+
+## Atualização — branding textual Owner/Reseller
+
+O commit `64e5b90` integrou nome de marca, cor primária, telefone de suporte, Pix e link Mercado Pago à edição nativa de tenants, por meio dos parâmetros existentes de `superadmin.updateTenant` e `reseller.updateTenant`. O link continua sujeito à sanitização e validação server-side; Billing não foi liberado para Owner/Reseller. Upload de logo não foi mascarado com URL manual e continua pendente por depender do storage/upload real.
+
+Android CI `49012281122` passou debug/unit/lint/assemble e instrumentação API 26/API 36. Estado: **branding textual implementado, integrado e homologado por CI**; faltam logo, métricas, edição completa de admins e homologação operacional com serviço implantado.

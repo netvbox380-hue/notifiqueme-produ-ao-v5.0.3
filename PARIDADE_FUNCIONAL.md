@@ -219,3 +219,10 @@ Android CI `49009776012` passou no primeiro commit em debug/unit/lint/assemble e
 O commit `746c431` adicionou os formulários nativos de edição básica (`name`, `plan`, `status`) e vencimento direto (`AAAA-MM-DD` UTC, inclusive remoção) para tenants Owner/Reseller. OWNER usa `superadmin.updateTenant`/`superadmin.setExpiryDate`; RESELLER usa `reseller.updateTenant`/`reseller.setExpiryDate`. A validação completa e o isolamento permanecem nos routers; o cliente não altera regras de status ou datas por conta própria.
 
 O Android CI `49011627883` passou integralmente em debug/unit/lint/assemble e Compose API 26/API 36. A fatia está **implementada, integrada, testada e homologada por CI**, mas ainda não há homologação operacional contra staging/contas reais. Branding, logo/storage, métricas e edição completa de admins continuam pendentes.
+
+
+## Atualização — branding textual e suporte Owner/Reseller
+
+O commit `64e5b90` integrou campos nativos para nome de marca, cor primária, telefone de suporte, chave Pix e link Mercado Pago, usando os parâmetros reais já aceitos por `superadmin.updateTenant` e `reseller.updateTenant`. Não foi criado upload de logo fictício: logo/storage permanece pendente até haver fluxo Android validado com storage autorizado.
+
+O Android CI `49012281122` passou integralmente em debug/unit/lint/assemble e instrumentação Compose API 26/API 36. A fatia textual está **implementada, integrada, testada e homologada por CI**; homologação operacional, upload de logo, métricas e demais campos avançados continuam pendentes.
