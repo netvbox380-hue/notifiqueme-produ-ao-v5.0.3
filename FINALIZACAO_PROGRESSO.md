@@ -242,3 +242,11 @@ Antes da integração dos DTOs de segurança foi preservado o checkpoint remoto 
 O commit `f34e3c0` integrou duas correções server-side. `tenant.listLogs` passou a usar projeção explícita, mantendo apenas campos funcionais, aplicando sanitização recursiva de JSON e redigindo formas textuais comuns de credenciais. `security.devices` deixou de devolver IP, criação e outros metadados não necessários; `security.events` passou a devolver somente ID, tipo e data. A autorização existente, o isolamento por tenant/administrador e os contratos funcionais foram preservados.
 
 Foi adicionada `server/routers/tenant.listLogs.security.test.ts`, com teste unitário de redaction e suíte PostgreSQL condicionada a banco isolado para paginação, isolamento entre tenants/admins e ausência de segredos. `npm run check` e o teste unitário passaram localmente; a suíte PostgreSQL foi ignorada no sandbox por ausência de `NOTIFIQUEME_TEST_PG_URL`. O CI Android de `dd31ff4` está em execução e o CI geral de `f34e3c0` está enfileirado; portanto Agendamentos e os DTOs de segurança aguardam a evidência oficial correspondente antes de serem classificados como homologados.
+
+## Atualização — Agendamentos ADMIN homologados por CI
+
+O Android CI `48991192730` passou integralmente no commit `0940312`: compilação debug, testes unitários, lint, assemble, APK de instrumentação e testes Compose em API 26 e API 36. O CI geral `48991192784` também passou.
+
+A falha inicial era composta por dois problemas de teste/UI: a barra com quatro ações excedia a largura de emuladores estreitos e o teste tentou chamar `setContent` duas vezes na mesma regra Compose. A navegação ADMIN agora permite rolagem horizontal; o teste aciona o botão real, verifica a transição observável e renderiza o `NativeSchedulesContent` carregado na mesma composição. Não houve mascaramento de falha de backend ou uso de dados simulados como prova.
+
+Agendamentos nativos ADMIN estão **implementados, integrados, testados e homologados por CI**. A homologação operacional contra serviço/staging autorizado — mutations reais, executor, recorrência, timezone, claims, deliveries e isolamento em dados reais — continua uma dependência externa e não é inferida apenas do CI. O próximo conjunto funcional permanece Logs/Security nativos e as frentes Owner/Reseller ainda parciais.

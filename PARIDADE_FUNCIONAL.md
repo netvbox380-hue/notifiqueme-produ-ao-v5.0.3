@@ -133,3 +133,9 @@ A frente está **implementada no working tree e aguardando Android CI**. Foram a
 O commit `dd31ff4` corrigiu a fixture instrumentada da navegação de Agendamentos com rolagem explícita antes do clique, sem mascarar falhas de produção. A implementação nativa continua aguardando o Android CI em API 26/API 36 e validação operacional das mutations, recorrência, timeline, executor, timezone e isolamento.
 
 O commit `f34e3c0` endureceu os contratos administrativos: `tenant.listLogs` usa DTO explícito e sanitização de detalhes; `security.devices` não devolve IP/metadados internos desnecessários; `security.events` não devolve metadata arbitrária. O teste unitário passou localmente e a suíte PostgreSQL de isolamento está condicionada ao banco isolado do CI. Isso reduz exposição de dados, mas não equivale à paridade nativa das telas Logs e Segurança, que ainda precisam de implementação Android real e homologação.
+
+## Homologação — Agendamentos ADMIN
+
+O commit `0940312` foi homologado pelo Android CI `48991192730` em API 26 e API 36; o CI geral `48991192784` também passou. A implementação nativa usa os procedures reais de schedules, transporte SuperJSON para datas, CRUD, recorrência, destinatários, pausa/retomada, exclusão, resumo e timeline.
+
+A barra de navegação ADMIN recebeu rolagem horizontal para telas estreitas. O teste instrumentado verifica o clique no botão real e, na mesma composição Compose, a renderização do estado vazio por `NativeSchedulesContent`. O estado é **implementado, integrado, testado e homologado por CI**; a operação contra staging/serviço autorizado com executor, timezone, claims, deliveries e dados reais continua pendente e não é presumida.
