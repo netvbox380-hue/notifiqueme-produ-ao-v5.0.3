@@ -79,6 +79,22 @@ class TrpcClientTest {
         assertEquals(2, data.getJSONObject("json").getInt("unreadCount"))
     }
 
+    @Test fun superjsonDateInputCarriesDateMetadata() {
+        val input = TrpcSuperJsonInput(
+            json = JSONObject().put("from", "2026-12-01T00:00:00.000Z"),
+            meta = JSONObject().put(
+                "values",
+                JSONObject().put("from", JSONArray().put("Date")),
+            ),
+        )
+        val envelope = JSONObject()
+            .put("json", input.json)
+            .put("meta", input.meta)
+        assertEquals("Date", envelope.getJSONObject("meta").getJSONObject("values")
+            .getJSONArray("from").getString(0))
+        assertEquals("2026-12-01T00:00:00.000Z", envelope.getJSONObject("json").getString("from"))
+    }
+
     @Test fun superjsonErrorEnvelopeIsReadableByClientContract() {
         val body = JSONObject(
             "{\"error\":{\"json\":{\"message\":\"Acesso não autorizado\",\"code\":\"FORBIDDEN\"," +

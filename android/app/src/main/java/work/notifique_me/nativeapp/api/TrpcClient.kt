@@ -34,6 +34,9 @@ internal fun interface TrpcSessionProvider {
     fun current(rejectedAccessToken: String?): NativeSession
 }
 
+/** Envelope para inputs que precisam dos metadados de tipo do transformer SuperJSON. */
+internal data class TrpcSuperJsonInput(val json: Any?, val meta: JSONObject)
+
 /**
  * Cliente tRPC v10 com transformer superjson, compatível com /api/trpc do backend existente.
  *
@@ -121,7 +124,12 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
     }
 
     private fun execute(method: String, procedure: String, input: Any?, session: NativeSession): Any? {
-        val envelope = JSONObject().put("json", input ?: JSONObject.NULL)
+        val envelope = when (input) {
+            is TrpcSuperJsonInput -> JSONObject()
+                .put("json", input.json ?: JSONObject.NULL)
+                .put("meta", input.meta)
+            else -> JSONObject().put("json", input ?: JSONObject.NULL)
+        }
         val query = if (method == "GET" && input != null)
             "?input=" + URLEncoder.encode(envelope.toString(), "UTF-8") else ""
         val connection = (URL("$origin/api/trpc/$procedure$query").openConnection() as HttpURLConnection).apply {

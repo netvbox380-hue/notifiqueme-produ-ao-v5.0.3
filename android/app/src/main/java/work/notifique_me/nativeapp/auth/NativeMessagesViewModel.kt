@@ -14,9 +14,13 @@ import work.notifique_me.nativeapp.BuildConfig
 import work.notifique_me.nativeapp.api.ManagedTrpcSessions
 import work.notifique_me.nativeapp.api.TrpcClient
 import work.notifique_me.nativeapp.api.TrpcException
+import work.notifique_me.nativeapp.api.TrpcSuperJsonInput
 import work.notifique_me.nativeapp.api.objects
 import work.notifique_me.nativeapp.api.stringOrNull
 import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 internal data class NativeSentMessage(
     val id: Long,
@@ -66,6 +70,8 @@ internal sealed interface NativeMessagesUiState {
         val deliveries: List<NativeDelivery> = emptyList(),
         val detailLoading: Boolean = false,
         val pageLoading: Boolean = false,
+        val purgeLoading: Boolean = false,
+        val purgeMessage: String? = null,
         val error: String? = null,
     ) : NativeMessagesUiState
 }
@@ -82,11 +88,13 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     private val mutableState = MutableStateFlow<NativeMessagesUiState>(NativeMessagesUiState.Hidden)
     val state = mutableState.asStateFlow()
     private var busy = false
+    private var purgeBusy = false
     private var generation = 0
 
     fun clear() {
         generation++
         busy = false
+        purgeBusy = false
         mutableState.value = NativeMessagesUiState.Hidden
     }
 
@@ -126,6 +134,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                         pageSize = pageSize,
                         selectedId = selectedId,
                         pageLoading = false,
+                        purgeMessage = (mutableState.value as? NativeMessagesUiState.Loaded)?.purgeMessage,
                     )
                     if (selectedId != null) loadDetails(selectedId)
                 }
@@ -169,6 +178,71 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     fun previousPage() {
         val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
         if (current.offset > 0) loadPage((current.offset - current.pageSize).coerceAtLeast(0))
+    }
+
+    fun purgeSent(mode: String, from: String? = null, to: String? = null, days: Int? = null) {
+        val mgr = manager ?: run {
+            mutableState.value = NativeMessagesUiState.Failed("Servidor não configurado.")
+            return
+        }
+        val current = mutableState.value as? NativeMessagesUiState.Loaded ?: return
+        if (purgeBusy) return
+        if (mode !in setOf("all", "range", "older_than_days")) {
+            mutableState.value = current.copy(purgeMessage = "Modo de limpeza inválido.")
+            return
+        }
+        val input = try {
+            buildPurgeInput(mode, from, to, days)
+        } catch (error: RuntimeException) {
+            mutableState.value = current.copy(purgeMessage = error.message ?: "Período inválido.")
+            return
+        }
+        purgeBusy = true
+        mutableState.value = current.copy(purgeLoading = true, purgeMessage = null, error = null)
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)).mutation("notifications.purgeSent", input)
+                        as? JSONObject ?: throw IllegalStateException("Resposta inválida do servidor.")
+                }
+                val deleted = result.optInt("deletedNotifications", 0)
+                val batches = result.optInt("batches", 0)
+                mutableState.value = (mutableState.value as? NativeMessagesUiState.Loaded)
+                    ?.copy(purgeLoading = false, purgeMessage = "Limpeza aceita: $deleted mensagem(ns), $batches lote(s).")
+                loadPage(current.offset)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                val message = friendlyMessage(error)
+                (mutableState.value as? NativeMessagesUiState.Loaded)?.let {
+                    mutableState.value = it.copy(purgeLoading = false, purgeMessage = message)
+                }
+            } finally {
+                purgeBusy = false
+            }
+        }
+    }
+
+    private fun buildPurgeInput(mode: String, from: String?, to: String?, days: Int?): Any {
+        val json = JSONObject().put("tenantId", JSONObject.NULL).put("mode", mode)
+        if (mode == "older_than_days") {
+            require(days != null && days in 1..3650) { "Informe entre 1 e 3650 dias." }
+            json.put("days", days)
+            return json
+        }
+        if (mode == "range") {
+            require(!from.isNullOrBlank() && !to.isNullOrBlank()) { "Informe as duas datas do período." }
+            val fromInstant = LocalDate.parse(from).atStartOfDay(ZoneOffset.UTC).toInstant()
+            val toInstant = LocalDate.parse(to).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().minusNanos(1)
+            require(!fromInstant.isAfter(toInstant)) { "A data inicial deve ser anterior à final." }
+            json.put("from", DateTimeFormatter.ISO_INSTANT.format(fromInstant))
+                .put("to", DateTimeFormatter.ISO_INSTANT.format(toInstant))
+            val values = JSONObject()
+                .put("from", org.json.JSONArray().put("Date"))
+                .put("to", org.json.JSONArray().put("Date"))
+            return TrpcSuperJsonInput(json, JSONObject().put("values", values))
+        }
+        return json
     }
 
     private fun loadDetails(notificationId: Long) {

@@ -217,4 +217,23 @@ class AuthContentTest {
         compose.onNodeWithText("Próxima").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(0, previousCalls); assertEquals(1, nextCalls) }
     }
+
+    @Test fun adminHistoryPurgeRequiresExplicitConfirmationText() {
+        var purgeCalls = 0
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                messagesState = NativeMessagesUiState.Loaded(messages = emptyList(), total = 0),
+                onMessagesPurge = { _, _, _, _ -> purgeCalls++ },
+            )
+        }
+
+        compose.onNodeWithText("Mensagens").performScrollTo().performClick()
+        compose.onNodeWithText("Limpar enviadas").performScrollTo().performClick()
+        compose.onNodeWithText("Digite APAGAR para confirmar").assertExists()
+        compose.onNodeWithText("Apagar").performClick()
+        compose.onNodeWithText("Digite APAGAR para confirmar.").assertExists()
+        compose.runOnIdle { assertEquals(0, purgeCalls) }
+    }
 }

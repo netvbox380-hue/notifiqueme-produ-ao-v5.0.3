@@ -173,6 +173,7 @@ private fun NotifiqueMeApp(
         onMessagesRefresh = messagesModel::refresh,
         onMessagesPreviousPage = messagesModel::previousPage,
         onMessagesNextPage = messagesModel::nextPage,
+        onMessagesPurge = messagesModel::purgeSent,
         onMessageDetails = messagesModel::openDetails,
         onCloseMessageDetails = messagesModel::closeDetails,
         onDashboardRefresh = model::refreshDashboard,
@@ -229,6 +230,7 @@ internal fun AuthContent(
     onMessagesRefresh: () -> Unit = {},
     onMessagesPreviousPage: () -> Unit = {},
     onMessagesNextPage: () -> Unit = {},
+    onMessagesPurge: (String, String?, String?, Int?) -> Unit = { _, _, _, _ -> },
     onMessageDetails: (Long) -> Unit = {},
     onCloseMessageDetails: () -> Unit = {},
     onDashboardRefresh: () -> Unit = {},
@@ -344,6 +346,7 @@ internal fun AuthContent(
                                             onRefresh = onMessagesRefresh,
                                             onPreviousPage = onMessagesPreviousPage,
                                             onNextPage = onMessagesNextPage,
+                                            onPurge = onMessagesPurge,
                                             onOpenDetails = onMessageDetails,
                                             onCloseDetails = onCloseMessageDetails,
                                         )
@@ -528,9 +531,17 @@ private fun NativeMessagesContent(
     onRefresh: () -> Unit,
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
+    onPurge: (String, String?, String?, Int?) -> Unit,
     onOpenDetails: (Long) -> Unit,
     onCloseDetails: () -> Unit,
 ) {
+    var purgeOpen by remember { mutableStateOf(false) }
+    var purgeMode by remember { mutableStateOf("all") }
+    var purgeFrom by remember { mutableStateOf("") }
+    var purgeTo by remember { mutableStateOf("") }
+    var purgeDays by remember { mutableStateOf("30") }
+    var purgeConfirmation by remember { mutableStateOf("") }
+    var purgeValidationError by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Mensagens enviadas", style = MaterialTheme.typography.titleLarge)
         when (state) {
@@ -549,7 +560,14 @@ private fun NativeMessagesContent(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("${state.total} mensagem(ns)")
-                    OutlinedButton(onClick = onRefresh) { Text("Atualizar") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onRefresh, enabled = !state.pageLoading && !state.purgeLoading) { Text("Atualizar") }
+                        OutlinedButton(onClick = {
+                            purgeValidationError = null
+                            purgeConfirmation = ""
+                            purgeOpen = true
+                        }, enabled = !state.pageLoading && !state.purgeLoading) { Text("Limpar enviadas") }
+                    }
                 }
                 val pageCount = if (state.total == 0) 1 else (state.total + state.pageSize - 1) / state.pageSize
                 val currentPage = if (state.total == 0) 1 else state.offset / state.pageSize + 1
@@ -575,6 +593,7 @@ private fun NativeMessagesContent(
                     }
                 }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.purgeMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 if (state.selectedId != null) {
                     OutlinedButton(onClick = onCloseDetails) { Text("Voltar à lista") }
                     val selected = state.messages.firstOrNull { it.id == state.selectedId }
@@ -621,6 +640,52 @@ private fun NativeMessagesContent(
                 }
             }
         }
+    }
+    if (purgeOpen) {
+        AlertDialog(
+            onDismissRequest = { if ((state as? NativeMessagesUiState.Loaded)?.purgeLoading != true) purgeOpen = false },
+            title = { Text("Apagar mensagens enviadas") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("A operação é permanente e apaga somente suas mensagens do tenant.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("all" to "Todas", "range" to "Período", "older_than_days" to "Antigas").forEach { (value, label) ->
+                            if (purgeMode == value) Button(onClick = { purgeMode = value }) { Text(label) }
+                            else OutlinedButton(onClick = { purgeMode = value }) { Text(label) }
+                        }
+                    }
+                    if (purgeMode == "range") {
+                        OutlinedTextField(value = purgeFrom, onValueChange = { purgeFrom = it }, label = { Text("De (AAAA-MM-DD)") }, singleLine = true)
+                        OutlinedTextField(value = purgeTo, onValueChange = { purgeTo = it }, label = { Text("Até (AAAA-MM-DD)") }, singleLine = true)
+                    }
+                    if (purgeMode == "older_than_days") {
+                        OutlinedTextField(value = purgeDays, onValueChange = { purgeDays = it.filter(Char::isDigit) }, label = { Text("Manter últimos dias") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    }
+                    OutlinedTextField(value = purgeConfirmation, onValueChange = { purgeConfirmation = it }, label = { Text("Digite APAGAR para confirmar") }, singleLine = true)
+                    purgeValidationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val days = purgeDays.toIntOrNull()
+                        purgeValidationError = when {
+                            purgeConfirmation != "APAGAR" -> "Digite APAGAR para confirmar."
+                            purgeMode == "range" && (purgeFrom.isBlank() || purgeTo.isBlank()) -> "Informe as duas datas."
+                            purgeMode == "older_than_days" && (days == null || days !in 1..3650) -> "Informe entre 1 e 3650 dias."
+                            else -> null
+                        }
+                        if (purgeValidationError == null) {
+                            onPurge(purgeMode, purgeFrom.ifBlank { null }, purgeTo.ifBlank { null }, days)
+                            purgeOpen = false
+                        }
+                    },
+                    enabled = (state as? NativeMessagesUiState.Loaded)?.purgeLoading != true,
+                ) { Text("Apagar") }
+            },
+            dismissButton = { TextButton(onClick = { purgeOpen = false }) { Text("Cancelar") } },
+        )
     }
 }
 
