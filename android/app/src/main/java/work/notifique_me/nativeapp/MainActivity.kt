@@ -5,13 +5,16 @@ import android.os.Handler
 import android.os.Looper
 import android.content.Context
 import android.content.Intent
+import android.util.Base64
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
@@ -233,6 +236,7 @@ private fun NotifiqueMeApp(
         onManagementRenewTenant = { tenantId, months -> signedInRole?.let { managementModel.renewTenant(it, tenantId, months) } },
         onManagementDeleteTenant = { tenantId -> signedInRole?.let { managementModel.deleteTenant(it, tenantId) } },
         onManagementUpdateTenant = { id, name, plan, status, brandName, color, phone, pix, mp -> signedInRole?.let { managementModel.updateTenant(it, id, name, plan, status, brandName, color, phone, pix, mp) } },
+        onManagementUploadLogo = { tenantId, filename, mimeType, fileData -> signedInRole?.let { managementModel.uploadLogo(it, tenantId, filename, mimeType, fileData) } },
         onManagementSetTenantExpiry = { id, expiresAt -> signedInRole?.let { managementModel.setTenantExpiry(it, id, expiresAt) } },
         onManagementCreateAdmin = { name, tenantId, login, password, email -> signedInRole?.let { managementModel.createAdmin(it, name, tenantId, login, password, email) } },
         onManagementUpdateAdmin = { id, name, email, tenantId, targetRole -> signedInRole?.let { managementModel.updateAdmin(it, id, name, email, tenantId, targetRole) } },
@@ -335,6 +339,7 @@ internal fun AuthContent(
     onManagementRenewTenant: (Long, Long) -> Unit = { _, _ -> },
     onManagementDeleteTenant: (Long) -> Unit = {},
     onManagementUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onManagementUploadLogo: (Long, String, String, String) -> Unit = { _, _, _, _ -> },
     onManagementSetTenantExpiry: (Long, String?) -> Unit = { _, _ -> },
     onManagementCreateAdmin: (String, Long?, String, String, String?) -> Unit = { _, _, _, _, _ -> },
     onManagementUpdateAdmin: (Long, String?, String?, Long?, String?) -> Unit = { _, _, _, _, _ -> },
@@ -567,6 +572,7 @@ internal fun AuthContent(
                                         onManagementRenewTenant,
                                         onManagementDeleteTenant,
                                         onManagementUpdateTenant,
+                                        onManagementUploadLogo,
                                         onManagementSetTenantExpiry,
                                         onManagementCreateAdmin,
                                         onManagementUpdateAdmin,
@@ -682,6 +688,7 @@ private fun NativeManagementContent(
     onRenewTenant: (Long, Long) -> Unit,
     onDeleteTenant: (Long) -> Unit,
     onUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit,
+    onUploadLogo: (Long, String, String, String) -> Unit,
     onSetTenantExpiry: (Long, String?) -> Unit,
     onCreateAdmin: (String, Long?, String, String, String?) -> Unit,
     onUpdateAdmin: (Long, String?, String?, Long?, String?) -> Unit,
@@ -705,6 +712,21 @@ private fun NativeManagementContent(
     var supportPhone by remember { mutableStateOf("") }
     var pixKey by remember { mutableStateOf("") }
     var mercadoPagoLink by remember { mutableStateOf("") }
+    var logoTenantId by remember { mutableStateOf<Long?>(null) }
+    val context = LocalContext.current
+    val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val mimeType = context.contentResolver.getType(uri) ?: error("Tipo de imagem não identificado")
+            require(mimeType in setOf("image/png", "image/jpeg", "image/webp")) { "Use PNG, JPG ou WebP" }
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Não foi possível ler a imagem")
+            require(bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) { "A logo deve ter no máximo 2 MB" }
+            val filename = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "logo"
+            val tenantId = logoTenantId ?: error("Cliente não selecionado")
+            onUploadLogo(tenantId, filename, mimeType, Base64.encodeToString(bytes, Base64.NO_WRAP))
+        }
+        logoTenantId = null
+    }
     var expiryTenantId by remember { mutableStateOf<Long?>(null) }
     var expiryDate by remember { mutableStateOf("") }
     var createAdminOpen by remember { mutableStateOf(false) }
@@ -762,6 +784,7 @@ private fun NativeManagementContent(
             OutlinedTextField(supportPhone, { supportPhone = it }, label = { Text("Telefone de suporte") }, singleLine = true)
             OutlinedTextField(pixKey, { pixKey = it }, label = { Text("Chave Pix") }, singleLine = true)
             OutlinedTextField(mercadoPagoLink, { mercadoPagoLink = it }, label = { Text("Link Mercado Pago HTTPS") }, singleLine = true)
+            OutlinedButton(onClick = { logoTenantId = id; logoPicker.launch("image/*") }) { Text("Selecionar logo (PNG/JPG/WebP, até 2 MB)") }
         } },
         confirmButton = { Button(onClick = {
             val plan = editPlan.trim().takeIf { it in setOf("basic", "pro", "enterprise") }

@@ -91,6 +91,11 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         client.mutation(if (role == "owner") "superadmin.updateTenant" else "reseller.updateTenant", input)
     }
 
+    fun uploadLogo(role: String, tenantId: Long, filename: String, mimeType: String, fileData: String) = mutate(role, "upload-logo") { client ->
+        val input = JSONObject().put("tenantId", tenantId).put("filename", filename).put("mimeType", mimeType).put("fileData", fileData)
+        client.mutation("tenant.uploadLogo", input)
+    }
+
     fun setTenantExpiry(role: String, tenantId: Long, expiresAt: String?) = mutate(role, "set-expiry") { client ->
         val input = JSONObject().put("id", tenantId).put("expiresAt", expiresAt ?: JSONObject.NULL)
         client.mutation(if (role == "owner") "superadmin.setExpiryDate" else "reseller.setExpiryDate", input)
