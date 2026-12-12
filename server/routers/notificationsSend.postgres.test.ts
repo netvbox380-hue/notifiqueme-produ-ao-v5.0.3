@@ -194,7 +194,7 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
         content: "Não deve alcançar grupo de outro tenant.",
         targetType: "groups",
         targetIds: [groupA.id],
-      })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       const foreignAfter = await db.select().from(deliveries)
         .where(inArray(deliveries.userId, [recipientB.id]));
