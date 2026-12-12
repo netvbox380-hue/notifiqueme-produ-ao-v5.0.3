@@ -352,3 +352,10 @@ A auditoria direta da PWA e do router confirmou que `notifications.list` não ac
 O Android agora consulta `superadmin.getStats`/`reseller.getStats` e exibe tenants, usuários e notificações na gestão nativa, reproduzindo os três cartões da PWA. OWNER também consulta `superadmin.listAdmins` e pode editar nome, e-mail, tenant e role `admin`/`reseller` através de `superadmin.updateAdmin`; RESELLER usa `reseller.updateAdmin` somente para admins no escopo da própria revenda. Reset de senha, remoção/rebaixamento, criação, branding e vencimento anteriores foram preservados.
 
 O router existente `superadmin.updateAdmin` foi corrigido para aceitar e persistir e-mail normalizado, compatível com o payload já enviado pela PWA. Não houve procedure nova, ampliação de permissões ou bypass de escopo. Foi adicionada cobertura instrumentada de métricas/editor e a suíte local Web passou `npm run check` e Vitest: 18 suítes/146 testes aprovados, 13 suítes/63 testes PostgreSQL ignorados por ausência de banco. A etapa aguarda os workflows Android e CI geral antes da classificação por CI.
+
+
+## Atualização — métricas, edição de admins e upload real de logo (2026-12-12)
+
+O commit `967a8ff` concluiu a fatia de métricas e edição de administradores OWNER/RESELLER. O commit `249bd69` conectou o editor nativo de tenants ao procedure existente `tenant.uploadLogo`, usando seletor de arquivo Android, validação local de PNG/JPEG/WebP e limite de 2 MB, base64 no payload tRPC e URL estável retornada pelo backend. O upload continua sujeito ao escopo server-side do router e ao lifecycle real de storage; não foi criada URL de storage, procedure fictícia ou permissão adicional.
+
+Evidências: Android CI `49014522603` e CI geral `49014522526` passaram para `967a8ff`; Android CI `49015168284` e CI geral `49015168326` passaram para `249bd69`. Os workflows cobriram debug, lint, unit, assemble, instrumentação Compose API 26/API 36, typecheck, testes, build de produção e suítes PostgreSQL. O upload está integrado e validado por CI; homologação operacional com storage/contas reais continua pendente.
