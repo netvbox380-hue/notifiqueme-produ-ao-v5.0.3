@@ -30,6 +30,11 @@ import work.notifique_me.nativeapp.auth.NativeSecurityUiState
 import work.notifique_me.nativeapp.auth.NativeMarketingData
 import work.notifique_me.nativeapp.auth.NativeMarketingTemplate
 import work.notifique_me.nativeapp.auth.NativeMarketingUiState
+import work.notifique_me.nativeapp.auth.NativeBillingData
+import work.notifique_me.nativeapp.auth.NativeBillingPack
+import work.notifique_me.nativeapp.auth.NativeBillingPayment
+import work.notifique_me.nativeapp.auth.NativeBillingPlan
+import work.notifique_me.nativeapp.auth.NativeBillingUiState
 
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
@@ -81,6 +86,31 @@ class AuthContentTest {
         compose.onNodeWithText("Remover modelo?").assertIsDisplayed()
         compose.onNodeWithText("Cancelar").performClick()
         compose.runOnIdle { assertEquals(null, removed) }
+    }
+
+    @Test fun adminBillingRendersStatusCatalogAndHistory() {
+        var selectedPlan: String? = null
+        var selectedPack: String? = null
+        compose.setContent {
+            NativeBillingContent(
+                state = NativeBillingUiState.Loaded(NativeBillingData(
+                    planName = "Pro", planPrice = "49.90", status = "active", daysRemaining = 20,
+                    dailyCredits = 100, maxRecipients = 500, maxUsers = 50, usage = 4, usageLimit = 100,
+                    usageRemaining = 96, walletBalance = 30, configured = true,
+                    plans = listOf(NativeBillingPlan("pro", "Pro", "49.90", 100, 50, 500)),
+                    packs = listOf(NativeBillingPack("extra-1000", 1000, "10.00")),
+                    history = listOf(NativeBillingPayment(9, "subscription", 4990, "pending", "2026-12-12")),
+                )),
+                onRefresh = {}, onPlanCheckout = { selectedPlan = it }, onCreditCheckout = { selectedPack = it },
+            )
+        }
+        compose.onNodeWithText("Plano e cobrança").assertIsDisplayed()
+        compose.onNodeWithText("Pro — R$ 49.90/mês").assertIsDisplayed()
+        compose.onNodeWithText("Uso hoje: 4 / 100 — restantes: 96").assertIsDisplayed()
+        compose.onNodeWithText("Assinar").performClick()
+        compose.onNodeWithText("Comprar").performClick()
+        compose.runOnIdle { assertEquals("pro", selectedPlan); assertEquals("extra-1000", selectedPack) }
+        compose.onNodeWithText("SUBSCRIPTION — R$ 49,90 — pending").assertIsDisplayed()
     }
 
     @Test fun administrativeChallengeRequiresExplicitKeyAndSupportsCancel() {

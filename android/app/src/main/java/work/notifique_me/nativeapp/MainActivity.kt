@@ -4,9 +4,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -55,6 +57,8 @@ import work.notifique_me.nativeapp.auth.NativeSecurityUiState
 import work.notifique_me.nativeapp.auth.NativeSecurityViewModel
 import work.notifique_me.nativeapp.auth.NativeMarketingUiState
 import work.notifique_me.nativeapp.auth.NativeMarketingViewModel
+import work.notifique_me.nativeapp.auth.NativeBillingUiState
+import work.notifique_me.nativeapp.auth.NativeBillingViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -77,6 +81,7 @@ private fun NotifiqueMeApp(
     logsModel: NativeLogsViewModel = viewModel(),
     securityModel: NativeSecurityViewModel = viewModel(),
     marketingModel: NativeMarketingViewModel = viewModel(),
+    billingModel: NativeBillingViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
@@ -88,8 +93,19 @@ private fun NotifiqueMeApp(
     val logsState by logsModel.state.collectAsStateWithLifecycle()
     val securityState by securityModel.state.collectAsStateWithLifecycle()
     val marketingState by marketingModel.state.collectAsStateWithLifecycle()
+    val billingState by billingModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
+
+    DisposableEffect(billingModel, context) {
+        billingModel.onCheckoutUrl = { raw ->
+            val uri = runCatching { Uri.parse(raw) }.getOrNull()
+            if (uri != null && uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.userInfo == null) {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+            }
+        }
+        onDispose { billingModel.onCheckoutUrl = null }
+    }
 
     // Inbox refresh depends on account identity/role, not transient installation-status
     // messages. This prevents unrelated auth UI updates from issuing duplicate API requests.
@@ -133,11 +149,14 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") marketingModel.refresh() else marketingModel.clear()
     }
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "admin") billingModel.refresh() else billingModel.clear()
+    }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
-    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, schedulesModel, logsModel, securityModel, marketingModel, context) {
+    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, schedulesModel, logsModel, securityModel, marketingModel, billingModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -193,7 +212,7 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-            onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); marketingModel.clear(); model.logout() },
+            onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); marketingModel.clear(); billingModel.clear(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
@@ -250,6 +269,10 @@ private fun NotifiqueMeApp(
         onMarketingDuplicateTemplate = marketingModel::duplicateTemplate,
         onMarketingRemoveTemplate = marketingModel::removeTemplate,
         onMarketingSaveFeedback = marketingModel::saveFeedback,
+        billingState = billingState,
+        onBillingRefresh = billingModel::refresh,
+        onBillingPlanCheckout = billingModel::createPlanCheckout,
+        onBillingCreditCheckout = billingModel::createCreditCheckout,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -288,6 +311,7 @@ internal fun AuthContent(
     logsState: NativeLogsUiState = NativeLogsUiState.Loading,
     securityState: NativeSecurityUiState = NativeSecurityUiState.Loading,
     marketingState: NativeMarketingUiState = NativeMarketingUiState.Hidden,
+    billingState: NativeBillingUiState = NativeBillingUiState.Hidden,
     onMessagesRefresh: () -> Unit = {},
     onMessagesPreviousPage: () -> Unit = {},
     onMessagesNextPage: () -> Unit = {},
@@ -334,6 +358,9 @@ internal fun AuthContent(
     onMarketingDuplicateTemplate: (Long) -> Unit = {},
     onMarketingRemoveTemplate: (Long) -> Unit = {},
     onMarketingSaveFeedback: (List<work.notifique_me.nativeapp.auth.NativeFeedbackPreset>) -> Unit = {},
+    onBillingRefresh: () -> Unit = {},
+    onBillingPlanCheckout: (String) -> Unit = {},
+    onBillingCreditCheckout: (String) -> Unit = {},
     onAdminSectionChanged: (String) -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
@@ -431,6 +458,8 @@ internal fun AuthContent(
                                         else OutlinedButton(onClick = { adminSection = "security" }) { Text("Segurança") }
                                         if (adminSection == "marketing") Button(onClick = { adminSection = "marketing" }) { Text("Marketing") }
                                         else OutlinedButton(onClick = { adminSection = "marketing" }) { Text("Marketing") }
+                                        if (adminSection == "billing") Button(onClick = { adminSection = "billing" }) { Text("Cobrança") }
+                                        else OutlinedButton(onClick = { adminSection = "billing" }) { Text("Cobrança") }
                                     }
                                     when (adminSection) {
                                         "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
@@ -477,6 +506,12 @@ internal fun AuthContent(
                                             onDuplicateTemplate = onMarketingDuplicateTemplate,
                                             onRemoveTemplate = onMarketingRemoveTemplate,
                                             onSaveFeedback = onMarketingSaveFeedback,
+                                        )
+                                        "billing" -> NativeBillingContent(
+                                            state = billingState,
+                                            onRefresh = onBillingRefresh,
+                                            onPlanCheckout = { plan -> onBillingPlanCheckout(plan) },
+                                            onCreditCheckout = { pack -> onBillingCreditCheckout(pack) },
                                         )
                                         else -> NativeAdminContent(
                                             state = adminState,
