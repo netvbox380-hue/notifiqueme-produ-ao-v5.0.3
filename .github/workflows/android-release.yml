@@ -25,7 +25,6 @@ jobs:
       EXPECTED_SHA1: "B51E3599B688ACF945C28EEC70E7FB4F12D94963"
       EXPECTED_SHA256: "5459AA99E57F27218E0DCD7A2B0FAAE28C2533BEC1EE16D26FBA36AAEEE935E1"
       EXPECTED_ALIAS: "android"
-      KEYSTORE: ${{ runner.temp }}/notifique-release.jks
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -76,6 +75,8 @@ jobs:
           echo "Tamanho Base64 (caracteres): ${#ANDROID_KEYSTORE_BASE64}"
       - name: Decode and validate official keystore
         shell: bash
+        env:
+          KEYSTORE: ${{ runner.temp }}/notifique-release.jks
         run: |
           set -euo pipefail
           umask 077
@@ -151,6 +152,8 @@ jobs:
       - name: Remove keystore from runner
         if: always()
         shell: bash
+        env:
+          KEYSTORE: ${{ runner.temp }}/notifique-release.jks
         run: |
           set +e
           if [ -f "$KEYSTORE" ]; then
