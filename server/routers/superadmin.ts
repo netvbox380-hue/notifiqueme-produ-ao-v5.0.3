@@ -253,7 +253,21 @@ export const superAdminRouter = router({
 
     try {
       return await db
-        .select()
+        .select({
+          id: users.id,
+          tenantId: users.tenantId,
+          createdByAdminId: users.createdByAdminId,
+          openId: users.openId,
+          name: users.name,
+          email: users.email,
+          loginMethod: users.loginMethod,
+          role: users.role,
+          announcementEnabled: users.announcementEnabled,
+          announcementBody: users.announcementBody,
+          createdAt: users.createdAt,
+          updatedAt: users.updatedAt,
+          lastSignedIn: users.lastSignedIn,
+        })
         .from(users)
         .where(or(eq(users.role, "admin"), eq(users.role, "reseller")))
         .orderBy(sql`${users.createdAt} DESC`);
@@ -271,7 +285,24 @@ export const superAdminRouter = router({
     if (!db) return [];
 
     try {
-      return await db.select().from(users).orderBy(sql`${users.createdAt} DESC`);
+      return await db
+        .select({
+          id: users.id,
+          tenantId: users.tenantId,
+          createdByAdminId: users.createdByAdminId,
+          openId: users.openId,
+          name: users.name,
+          email: users.email,
+          loginMethod: users.loginMethod,
+          role: users.role,
+          announcementEnabled: users.announcementEnabled,
+          announcementBody: users.announcementBody,
+          createdAt: users.createdAt,
+          updatedAt: users.updatedAt,
+          lastSignedIn: users.lastSignedIn,
+        })
+        .from(users)
+        .orderBy(sql`${users.createdAt} DESC`);
     } catch (error) {
       console.error("[SuperAdmin] Erro ao listar usuários:", error);
       return [];

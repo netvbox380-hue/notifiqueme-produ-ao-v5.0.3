@@ -410,7 +410,21 @@ getPlanLimits: protectedProcedure
     const tenantId = requireTenantAdmin(ctx);
 
     const rows = await db
-      .select()
+      .select({
+        id: users.id,
+        tenantId: users.tenantId,
+        createdByAdminId: users.createdByAdminId,
+        openId: users.openId,
+        name: users.name,
+        email: users.email,
+        loginMethod: users.loginMethod,
+        role: users.role,
+        announcementEnabled: users.announcementEnabled,
+        announcementBody: users.announcementBody,
+        createdAt: users.createdAt,
+        updatedAt: users.updatedAt,
+        lastSignedIn: users.lastSignedIn,
+      })
       .from(users)
       .where(and(eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))))
       .orderBy(sql`${users.createdAt} DESC`);
