@@ -34,6 +34,33 @@ class NativeInboxContentTest {
     // the viewport still has room to reveal its nested media actions.
     private val mediaActionContent = "Conteúdo privado de teste. ".repeat(30)
 
+
+    /**
+     * API 36 occasionally surfaces the Compose harness race "Detected
+     * multithreaded access to SnapshotStateObserver" when layout and semantics
+     * queries overlap on the emulator (it can even surface while an assertion
+     * message is built). The block is retried only for that harness exception;
+     * product assertions (AssertionError) fail on the first attempt.
+     */
+    private fun withoutSnapshotRace(attempts: Int = 3, block: () -> Unit) {
+        var last: Throwable? = null
+        repeat(attempts) {
+            try {
+                block()
+                return
+            } catch (error: Throwable) {
+                val race = generateSequence(error) { it.cause }.any { cause ->
+                    cause is IllegalArgumentException &&
+                        cause.message.orEmpty().contains("multithreaded access to SnapshotStateObserver")
+                }
+                if (!race) throw error
+                last = error
+                compose.waitForIdle()
+            }
+        }
+        throw last ?: IllegalStateException("snapshot race retry exhausted")
+    }
+
     private fun item(
         id: Long,
         title: String,
@@ -160,35 +187,37 @@ class NativeInboxContentTest {
         )
         val marked = mutableListOf<Long>()
         compose.setContent { NativeInboxContent(state.value, {}, { marked += it }, {}) }
+        withoutSnapshotRace {
 
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-1"))
-        compose.onNodeWithTag("inbox-item-1").assertIsDisplayed()
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeByFrame()
-        compose.mainClock.advanceTimeBy(700)
-        compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
+            compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-1"))
+            compose.onNodeWithTag("inbox-item-1").assertIsDisplayed()
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeBy(700)
+            compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
 
-        compose.runOnIdle {
-            state.value = NativeInboxUiState.Loaded(
-                items,
-                unreadCount = items.size,
-                nextOffset = null,
-                error = "Sem conexão.",
-            )
+            compose.runOnIdle {
+                state.value = NativeInboxUiState.Loaded(
+                    items,
+                    unreadCount = items.size,
+                    nextOffset = null,
+                    error = "Sem conexão.",
+                )
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(700)
+            compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
+
+            compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-30"))
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
+            compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-1"))
+            compose.onNodeWithTag("inbox-item-1").assertIsDisplayed()
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeBy(700)
+            compose.runOnIdle { assertEquals(2, marked.count { it == 1L }) }
         }
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(700)
-        compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
-
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-30"))
-        compose.mainClock.advanceTimeByFrame()
-        compose.runOnIdle { assertEquals(1, marked.count { it == 1L }) }
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-1"))
-        compose.onNodeWithTag("inbox-item-1").assertIsDisplayed()
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeByFrame()
-        compose.mainClock.advanceTimeBy(700)
-        compose.runOnIdle { assertEquals(2, marked.count { it == 1L }) }
     }
 
     @Test fun unreadSnapshotKeepsReadMessageUntilLeavingAndReenteringTab() {
@@ -493,8 +522,10 @@ class NativeInboxContentTest {
                 inboxState = NativeInboxUiState.Loaded(items, 120, null),
             )
         }
-        compose.onNodeWithTag("inbox-list").assertIsDisplayed()
-        compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-120"))
-        compose.onNodeWithTag("inbox-item-120").assertIsDisplayed()
+        withoutSnapshotRace {
+            compose.onNodeWithTag("inbox-list").assertIsDisplayed()
+            compose.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-item-120"))
+            compose.onNodeWithTag("inbox-item-120").assertIsDisplayed()
+        }
     }
 }
