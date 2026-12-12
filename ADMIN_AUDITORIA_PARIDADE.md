@@ -92,3 +92,8 @@ O Android CI `48973346740` aprovou debug/unit/lint/assemble e instrumentação A
 O commit `828deb3`, precedido pelo checkpoint `backup/main-pre-admin-history-attachment-preview-20261212`, ampliou o Histórico nativo de listagem para abertura real de anexos. A consulta continua em `files.listByNotificationId`, com autorização server-side por tenant e criador; o cliente não aceita origem externa para mídia privada e não expõe tokens em URLs. Imagens usam download autenticado limitado; áudio e vídeo usam a fonte `/api/media` com headers em memória e player nativo compartilhado com o Inbox.
 
 A ação está integrada ao detalhe, com estados de carregamento/erro e teste instrumentado. Android CI `48977410182` passou API 26 e API 36; CI geral `48977410185` passou typecheck, testes, build e PostgreSQL. O Histórico ainda permanece parcial por busca/threads, consultas dedicadas `feedbackSummary`/`feedbackResponders` e escopos owner/reseller não definidos. A homologação operacional com arquivos reais em serviço/staging autorizado continua pendente.
+
+
+## Atualização — feedbackSummary dedicado
+
+O Histórico nativo passou a consumir `notifications.feedbackSummary` por lote e exibir o resumo real de feedback nos cartões. O contrato limita IDs e aplica o escopo de admin/tenant no backend; o Android não infere nem amplia resultados. O commit `f2062b6` foi aprovado no Android CI `48978028144` (API 26/API 36) e no CI geral `48978028189`. `feedbackResponders` no detalhe continua pendente nesta etapa.

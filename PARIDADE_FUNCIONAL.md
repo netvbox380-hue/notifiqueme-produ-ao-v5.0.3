@@ -108,3 +108,8 @@ O retorno de `notifications.send` agora tem confirmação explícita de fila ace
 Após o checkpoint `backup/main-pre-admin-history-attachment-preview-20261212`, o commit `828deb3` concluiu a abertura nativa de anexos privados no detalhe do Histórico. `files.listByNotificationId` continua sendo a fonte autorizada; o Android valida o `fileKey`, baixa imagens por `NativeMediaClient.downloadImage` e abre áudio/vídeo com `authenticatedPlayback`/`VideoView` nativo, usando Bearer e `x-native-device` somente em memória. Nenhum token é incluído na URL, não há WebView nem endpoint novo.
 
 A implementação reutiliza o player nativo do Inbox, exibe carregamento/erro/fechamento e adiciona teste instrumentado da ação real de abertura. O Android CI `48977410182` passou debug/unit/lint/assemble e instrumentação Compose API 26/API 36; o CI geral `48977410185` passou typecheck, testes, build e homologações PostgreSQL. Formatos genéricos continuam informando indisponibilidade. Playback com arquivos privados reais em staging e resposta `206 Partial Content` ainda requer ambiente autorizado e não é inferido pelo CI.
+
+
+## Atualização — feedbackSummary no Histórico ADMIN
+
+O commit `f2062b6` passou a consultar `notifications.feedbackSummary` por lote ao carregar a página nativa e exibir os totais por mensagem. O cliente envia somente os IDs da página, interpreta o envelope `byId` de forma defensiva e não substitui a autorização server-side. Android CI `48978028144` e CI geral `48978028189` passaram integralmente; respondentes individuais ainda serão integrados ao detalhe.

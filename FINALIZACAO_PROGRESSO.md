@@ -213,3 +213,10 @@ A homologação operacional contra serviço/staging autorizado, especialmente co
 Antes desta frente foi preservado o checkpoint remoto `backup/main-pre-admin-history-attachment-preview-20261212`, apontando para o estado do commit `7daff4c`. O commit `828deb3` concluiu a ação nativa de abrir anexos listados no detalhe do Histórico: imagens são baixadas pelo `NativeMediaClient.downloadImage`; áudio e vídeo usam `authenticatedPlayback` com `VideoView` nativo e headers em memória. O player foi extraído para componente compartilhado com o Inbox. Não foi usado WebView, FCM, token em URL, endpoint fictício ou permissão ampliada.
 
 O teste instrumentado valida o callback real de abertura; os estados nativos cobrem carregamento, erro, preview e fechamento. Android CI `48977410182` passou integralmente com API 26/API 36; CI geral `48977410185` passou typecheck, testes, build e PostgreSQL. A frente está implementada, integrada, testada e homologada por CI. Ainda não se afirma homologação operacional Android contra staging: falta exercitar arquivos privados reais de áudio/vídeo e `206 Partial Content` em ambiente autorizado. Formatos genéricos seguem explicitamente indisponíveis.
+
+
+## Atualização — feedbackSummary dedicado no Histórico ADMIN
+
+O commit `f2062b6`, após o checkpoint `backup/main-pre-admin-history-feedback-dedicated-20261212`, integrou `notifications.feedbackSummary` ao carregamento paginado do Histórico. Cada página consulta os IDs reais retornados por `notifications.list`, e os cartões exibem somente os totais autorizados no envelope `byId`.
+
+Android CI `48978028144` passou debug/unit/lint/assemble e instrumentação Compose API 26/API 36; CI geral `48978028189` passou typecheck, testes, build e PostgreSQL. A fatia está implementada, integrada, testada e homologada por CI. Ainda falta integrar `feedbackResponders` ao detalhe e continuam pendentes busca/threads e homologação operacional contra staging.
