@@ -304,6 +304,28 @@ class AuthContentTest {
         compose.runOnIdle { assertEquals(0, purgeCalls) }
     }
 
+    @Test fun adminHistorySearchFiltersLoadedPageLocally() {
+        val matching = NativeSentMessage(41, "Renovação", "Seu plano vence amanhã", null, "1 usuário", 1, 0, 0, 0)
+        val other = NativeSentMessage(42, "Manutenção", "Janela neste domingo", null, "1 usuário", 1, 0, 0, 0)
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                messagesState = NativeMessagesUiState.Loaded(messages = listOf(matching, other), total = 2),
+            )
+        }
+
+        compose.onNodeWithText("Mensagens").performScrollTo().performClick()
+        compose.onNodeWithText("Renovação").assertIsDisplayed()
+        compose.onNodeWithText("Manutenção").assertIsDisplayed()
+        compose.onNodeWithTag("admin-history-search").performTextInput("renovação")
+        compose.onNodeWithText("Renovação").assertIsDisplayed()
+        compose.onNodeWithText("Manutenção").assertDoesNotExist()
+        compose.onNodeWithTag("admin-history-search").performTextClearance()
+        compose.onNodeWithTag("admin-history-search").performTextInput("inexistente")
+        compose.onNodeWithText("Nenhuma mensagem corresponde à busca.").assertIsDisplayed()
+    }
+
     @Test fun adminHistoryDetailRendersAttachmentsLoadedFromServerContract() {
         var openedAttachmentId = 0L
         val message = NativeSentMessage(31, "Aviso", "Conteúdo", null, "1 usuário", 1, 0, 0, 1)

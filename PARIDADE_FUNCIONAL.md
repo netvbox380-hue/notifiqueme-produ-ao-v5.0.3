@@ -226,3 +226,9 @@ O Android CI `49011627883` passou integralmente em debug/unit/lint/assemble e Co
 O commit `64e5b90` integrou campos nativos para nome de marca, cor primária, telefone de suporte, chave Pix e link Mercado Pago, usando os parâmetros reais já aceitos por `superadmin.updateTenant` e `reseller.updateTenant`. Não foi criado upload de logo fictício: logo/storage permanece pendente até haver fluxo Android validado com storage autorizado.
 
 O Android CI `49012281122` passou integralmente em debug/unit/lint/assemble e instrumentação Compose API 26/API 36. A fatia textual está **implementada, integrada, testada e homologada por CI**; homologação operacional, upload de logo, métricas e demais campos avançados continuam pendentes.
+
+## Atualização — busca local do Histórico ADMIN (2026-12-12)
+
+A auditoria direta de `client/src/pages/Notifications.tsx` e `server/routers/notifications.ts` confirmou que a PWA deriva sua busca/organização localmente sobre os registros carregados; o contrato registrado de `notifications.list` aceita somente `limit`, `offset` e `tenantId`, e não existe procedure de threads ou busca server-side. O Android passou a oferecer busca local por título, conteúdo e destinatário **somente na página já retornada** por `notifications.list`, com campo `admin-history-search` e estado explícito quando não há correspondência.
+
+Foi adicionado teste instrumentado para correspondência, exclusão de registros não correspondentes e estado vazio. Nenhuma procedure fictícia, parâmetro não suportado ou ampliação de escopo foi criada. Threads não foram simuladas: continuam lacuna de paridade porque não há modelo/contrato ativo que permita afirmar agrupamento equivalente com segurança. A busca não é pesquisa global entre páginas; essa limitação permanece explícita até existir contrato real ou decisão funcional para carregar/agrupar o conjunto completo.

@@ -340,3 +340,9 @@ O Android CI `49011627883` passou em debug/unit/lint/assemble, APK instrumentado
 O commit `64e5b90` ampliou a edição nativa de tenant com `brandName`, `brandPrimaryColor`, `supportPhone`, `pixKey` e `mercadoPagoLink`, todos encaminhados por `superadmin.updateTenant` ou `reseller.updateTenant` conforme o perfil. O upload de logo não foi simulado nem substituído por URL inventada; permanece dependente do lifecycle de storage real e de homologação autorizada.
 
 Android CI `49012281122` passou integralmente em debug/unit/lint/assemble e instrumentação API 26/API 36. Estado: branding textual implementado/integrado/homologado por CI; operação contra staging, logo/storage e métricas Owner/Reseller ainda pendentes.
+
+## Atualização — busca local do Histórico ADMIN (2026-12-12)
+
+Antes desta alteração foram confirmados `main`, HEAD local/remoto `0950fd515af2171d822d79b2acffa9d1c0f3b3b1`, checkpoint `backup/main-pre-reconciliation-20261212` em `2e7f44835d4f4297596ff72aaca791b040696814` e árvore com apenas artefatos não rastreados de `node_modules`.
+
+A auditoria direta da PWA e do router confirmou que `notifications.list` não aceita busca nem threads e que não existe procedure ativa para esse agrupamento. O Android agora filtra localmente título, conteúdo e destinatário dos registros da página carregada no Histórico ADMIN, com estado vazio específico e teste instrumentado em `AuthContentTest`. A mudança não cria endpoint, não altera backend e não amplia permissões. Threads e busca global entre páginas continuam pendentes por falta de contrato/modelo seguro; não foram declaradas como concluídas.

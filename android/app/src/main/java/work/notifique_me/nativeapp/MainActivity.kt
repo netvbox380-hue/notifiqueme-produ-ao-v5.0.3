@@ -878,6 +878,7 @@ private fun NativeMessagesContent(
     var purgeDays by remember { mutableStateOf("30") }
     var purgeConfirmation by remember { mutableStateOf("") }
     var purgeValidationError by remember { mutableStateOf<String?>(null) }
+    var historySearch by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Mensagens enviadas", style = MaterialTheme.typography.titleLarge)
         when (state) {
@@ -893,6 +894,13 @@ private fun NativeMessagesContent(
                 OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
             }
             is NativeMessagesUiState.Loaded -> {
+                OutlinedTextField(
+                    value = historySearch,
+                    onValueChange = { historySearch = it.take(120) },
+                    label = { Text("Buscar nesta página") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("admin-history-search"),
+                )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("${state.total} mensagem(ns)")
@@ -1016,10 +1024,15 @@ private fun NativeMessagesContent(
                     if (!state.detailLoading && state.deliveries.isEmpty() && state.summary != null) {
                         Text("Nenhuma entrega registrada para esta mensagem.")
                     }
-                } else if (state.messages.isEmpty()) {
-                    Text("Você ainda não enviou mensagens.")
                 } else {
-                    state.messages.forEach { message ->
+                    val normalizedSearch = historySearch.trim().lowercase()
+                    val visibleMessages = state.messages.filter { message ->
+                        normalizedSearch.isBlank() || listOf(message.title, message.content, message.recipientLabel)
+                            .any { it.lowercase().contains(normalizedSearch) }
+                    }
+                    if (visibleMessages.isEmpty()) {
+                        Text(if (state.messages.isEmpty()) "Você ainda não enviou mensagens." else "Nenhuma mensagem corresponde à busca.")
+                    } else visibleMessages.forEach { message ->
                         NativeSentMessageCard(message, onOpenDetails, state.feedbackSummary[message.id])
                     }
                 }

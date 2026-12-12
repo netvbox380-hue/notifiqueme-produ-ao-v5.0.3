@@ -169,3 +169,9 @@ O Android CI `49011627883` passou debug/unit/lint/assemble e instrumentação Co
 O commit `64e5b90` integrou nome de marca, cor primária, telefone de suporte, Pix e link Mercado Pago à edição nativa de tenants, por meio dos parâmetros existentes de `superadmin.updateTenant` e `reseller.updateTenant`. O link continua sujeito à sanitização e validação server-side; Billing não foi liberado para Owner/Reseller. Upload de logo não foi mascarado com URL manual e continua pendente por depender do storage/upload real.
 
 Android CI `49012281122` passou debug/unit/lint/assemble e instrumentação API 26/API 36. Estado: **branding textual implementado, integrado e homologado por CI**; faltam logo, métricas, edição completa de admins e homologação operacional com serviço implantado.
+
+## Atualização — Histórico: busca local e threads (2026-12-12)
+
+A comparação direta entre `Notifications.tsx`, `notifications.list` e o cliente Android confirmou que não há parâmetro server-side de busca nem procedure registrada para threads. A implementação nativa adicionou filtragem local por título, conteúdo e destinatário sobre a página efetivamente carregada, sem alterar contrato, autorização ou escopo; o teste instrumentado cobre correspondência e estado sem resultados.
+
+O status correto é **busca local por página implementada e testada; threads não implementadas por ausência de contrato/modelo ativo**. A solução não afirma busca global entre páginas nem inventa agrupamento. Homologação operacional com sessão ADMIN real/staging continua pendente, assim como qualquer decisão de produto necessária para threads globais.
