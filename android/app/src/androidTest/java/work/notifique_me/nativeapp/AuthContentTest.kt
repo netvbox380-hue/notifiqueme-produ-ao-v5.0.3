@@ -20,6 +20,13 @@ import work.notifique_me.nativeapp.auth.NativeInboxAttachment
 import work.notifique_me.nativeapp.auth.NativeDeliverySummary
 import work.notifique_me.nativeapp.auth.NativeSchedulesData
 import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
+import work.notifique_me.nativeapp.auth.NativeLog
+import work.notifique_me.nativeapp.auth.NativeLogsData
+import work.notifique_me.nativeapp.auth.NativeLogsUiState
+import work.notifique_me.nativeapp.auth.NativeSecurityData
+import work.notifique_me.nativeapp.auth.NativeSecurityDevice
+import work.notifique_me.nativeapp.auth.NativeSecurityEvent
+import work.notifique_me.nativeapp.auth.NativeSecurityUiState
 
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
@@ -289,5 +296,62 @@ class AuthContentTest {
         compose.runOnIdle { assertEquals("schedules", selectedSection) }
         compose.onNodeWithText("Nenhum agendamento criado.").assertIsDisplayed()
         compose.onNodeWithText("Novo").assertIsDisplayed()
+    }
+
+    @Test fun adminLogsFiltersExpandsDetailsAndPaginates() {
+        var previousCalls = 0
+        var nextCalls = 0
+        compose.setContent {
+            NativeLogsContent(
+                state = NativeLogsUiState.Loaded(
+                    NativeLogsData(
+                        logs = listOf(
+                            NativeLog(1, 9, 3, null, "user.updated", "user", 7, "{\"email\":\"redacted\"}", "2026-12-12"),
+                            NativeLog(2, 9, 3, null, "group.created", "group", 8, null, "2026-12-11"),
+                        ),
+                        total = 101,
+                        offset = 50,
+                    ),
+                ),
+                onRefresh = {},
+                onPrevious = { previousCalls++ },
+                onNext = { nextCalls++ },
+            )
+        }
+        compose.onNodeWithText("user.updated").assertIsDisplayed()
+        compose.onNodeWithText("Mostrar detalhes").performClick()
+        compose.onNodeWithText("{\"email\":\"redacted\"}").assertIsDisplayed()
+        compose.onNodeWithText("Buscar nos logs").performTextInput("group.created")
+        compose.onNodeWithText("user.updated").assertDoesNotExist()
+        compose.onNodeWithText("group.created").assertIsDisplayed()
+        compose.onNodeWithText("Anterior").performClick()
+        compose.onNodeWithText("Próxima").performClick()
+        compose.runOnIdle { assertEquals(1, previousCalls); assertEquals(1, nextCalls) }
+    }
+
+    @Test fun adminSecurityShowsEphemeralKeyAndConfirmsRevocation() {
+        var revokeAllCalls = 0
+        compose.setContent {
+            NativeSecurityContent(
+                state = NativeSecurityUiState.Loaded(
+                    NativeSecurityData(
+                        devices = listOf(NativeSecurityDevice(4, "Pixel CI", "Android", "agora")),
+                        events = listOf(NativeSecurityEvent(8, "device_revoked", "agora")),
+                        generatedKey = "KEY-ONLY-IN-MEMORY",
+                    ),
+                ),
+                onRefresh = {},
+                onRevokeDevice = {},
+                onRevokeAllDevices = { revokeAllCalls++ },
+                onRegenerateKey = {},
+                onHideGeneratedKey = {},
+            )
+        }
+        compose.onNodeWithText("KEY-ONLY-IN-MEMORY").assertIsDisplayed()
+        compose.onNodeWithText("Pixel CI").assertIsDisplayed()
+        compose.onNodeWithText("Revogar todos os aparelhos").performClick()
+        compose.onNodeWithText("Todos os aparelhos autorizados serão desconectados. Essa ação não pode ser desfeita.").assertIsDisplayed()
+        compose.onNodeWithText("Revogar todos").performClick()
+        compose.runOnIdle { assertEquals(1, revokeAllCalls) }
     }
 }

@@ -49,6 +49,10 @@ import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminViewModel
 import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
 import work.notifique_me.nativeapp.auth.NativeSchedulesViewModel
+import work.notifique_me.nativeapp.auth.NativeLogsUiState
+import work.notifique_me.nativeapp.auth.NativeLogsViewModel
+import work.notifique_me.nativeapp.auth.NativeSecurityUiState
+import work.notifique_me.nativeapp.auth.NativeSecurityViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -68,6 +72,8 @@ private fun NotifiqueMeApp(
     managementModel: NativeManagementViewModel = viewModel(),
     adminModel: NativeAdminViewModel = viewModel(),
     schedulesModel: NativeSchedulesViewModel = viewModel(),
+    logsModel: NativeLogsViewModel = viewModel(),
+    securityModel: NativeSecurityViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
@@ -76,6 +82,8 @@ private fun NotifiqueMeApp(
     val managementState by managementModel.state.collectAsStateWithLifecycle()
     val adminState by adminModel.state.collectAsStateWithLifecycle()
     val schedulesState by schedulesModel.state.collectAsStateWithLifecycle()
+    val logsState by logsModel.state.collectAsStateWithLifecycle()
+    val securityState by securityModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -112,11 +120,17 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") schedulesModel.refresh() else schedulesModel.clear()
     }
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "admin") logsModel.refresh() else logsModel.clear()
+    }
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "admin") securityModel.refresh() else securityModel.clear()
+    }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
-    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, schedulesModel, context) {
+    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, schedulesModel, logsModel, securityModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -160,7 +174,7 @@ private fun NotifiqueMeApp(
             override fun onLost(network: Network) { validated.set(false) }
         }
         connectivity.registerDefaultNetworkCallback(callback)
-        onDispose {
+            onDispose {
             active.set(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
             runCatching { connectivity.unregisterNetworkCallback(callback) }
@@ -172,7 +186,7 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-        onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); model.logout() },
+        onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
@@ -212,6 +226,16 @@ private fun NotifiqueMeApp(
         onSchedulesDelete = schedulesModel::delete,
         onSchedulesTimeline = schedulesModel::openTimeline,
         onSchedulesCloseTimeline = schedulesModel::closeTimeline,
+        logsState = logsState,
+        securityState = securityState,
+        onLogsRefresh = logsModel::refresh,
+        onLogsPrevious = logsModel::previous,
+        onLogsNext = logsModel::next,
+        onSecurityRefresh = securityModel::refresh,
+        onSecurityRevokeDevice = securityModel::revokeDevice,
+        onSecurityRevokeAll = securityModel::revokeAllDevices,
+        onSecurityRegenerateKey = securityModel::regenerateKey,
+        onSecurityHideGeneratedKey = securityModel::hideGeneratedKey,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -247,6 +271,8 @@ internal fun AuthContent(
     managementState: NativeManagementUiState = NativeManagementUiState.Hidden,
     adminState: NativeAdminUiState = NativeAdminUiState.Hidden,
     schedulesState: NativeSchedulesUiState = NativeSchedulesUiState.Hidden,
+    logsState: NativeLogsUiState = NativeLogsUiState.Loading,
+    securityState: NativeSecurityUiState = NativeSecurityUiState.Loading,
     onMessagesRefresh: () -> Unit = {},
     onMessagesPreviousPage: () -> Unit = {},
     onMessagesNextPage: () -> Unit = {},
@@ -279,6 +305,14 @@ internal fun AuthContent(
     onSchedulesDelete: (Long) -> Unit = {},
     onSchedulesTimeline: (Long) -> Unit = {},
     onSchedulesCloseTimeline: () -> Unit = {},
+    onLogsRefresh: () -> Unit = {},
+    onLogsPrevious: () -> Unit = {},
+    onLogsNext: () -> Unit = {},
+    onSecurityRefresh: () -> Unit = {},
+    onSecurityRevokeDevice: (Long) -> Unit = {},
+    onSecurityRevokeAll: () -> Unit = {},
+    onSecurityRegenerateKey: (Boolean) -> Unit = {},
+    onSecurityHideGeneratedKey: () -> Unit = {},
     onAdminSectionChanged: (String) -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
@@ -370,6 +404,10 @@ internal fun AuthContent(
                                         else OutlinedButton(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
                                         if (adminSection == "schedules") Button(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules"; onAdminSectionChanged("schedules") }) { Text("Agendamentos") }
                                         else OutlinedButton(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules"; onAdminSectionChanged("schedules") }) { Text("Agendamentos") }
+                                        if (adminSection == "logs") Button(onClick = { adminSection = "logs" }) { Text("Logs") }
+                                        else OutlinedButton(onClick = { adminSection = "logs" }) { Text("Logs") }
+                                        if (adminSection == "security") Button(onClick = { adminSection = "security" }) { Text("Segurança") }
+                                        else OutlinedButton(onClick = { adminSection = "security" }) { Text("Segurança") }
                                     }
                                     when (adminSection) {
                                         "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
@@ -393,6 +431,20 @@ internal fun AuthContent(
                                             onDelete = onSchedulesDelete,
                                             onTimeline = onSchedulesTimeline,
                                             onCloseTimeline = onSchedulesCloseTimeline,
+                                        )
+                                        "logs" -> NativeLogsContent(
+                                            state = logsState,
+                                            onRefresh = onLogsRefresh,
+                                            onPrevious = onLogsPrevious,
+                                            onNext = onLogsNext,
+                                        )
+                                        "security" -> NativeSecurityContent(
+                                            state = securityState,
+                                            onRefresh = onSecurityRefresh,
+                                            onRevokeDevice = onSecurityRevokeDevice,
+                                            onRevokeAllDevices = onSecurityRevokeAll,
+                                            onRegenerateKey = onSecurityRegenerateKey,
+                                            onHideGeneratedKey = onSecurityHideGeneratedKey,
                                         )
                                         else -> NativeAdminContent(
                                             state = adminState,
