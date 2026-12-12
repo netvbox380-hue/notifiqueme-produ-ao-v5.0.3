@@ -114,3 +114,11 @@ Foi concluída a auditoria paralela das nove áreas administrativas da PWA: Usu�
 Resultado: o Android possui somente uma fatia real de leitura de mensagens enviadas para `admin`, usando `notifications.list` e `notifications.deliveryMap`; owner/reseller possuem gestão read-only genérica. Não há paridade nativa completa nas demais áreas. Cards de dashboard, `getSubscription` incidental do Inbox e consultas genéricas de gestão não foram contados como telas equivalentes.
 
 A auditoria também identificou riscos que devem preceder novas telas: DTOs administrativos amplos potencialmente expondo `passwordHash`/segredos, divergências de escopo PWA/backend, procedures órfãs em `server/routers/users.ts`, validação de segmentos de Marketing, diferenças de escopo em schedules owner e inconsistências de UI para reseller. A ordem aprovada é corrigir contratos/DTOs e testes de isolamento, depois Usuários/Grupos, composição/envio e as demais áreas. O Android continuará sem WebView, sem FCM e usando a sessão protegida existente.
+
+## Atualização — minimização dos DTOs administrativos e CI geral
+
+O commit `173b58e59448d30fcf95058c02acc0bcd9c8f843` corrigiu os contratos de `tenant.listMyUsers`, `superadmin.listAdmins` e `superadmin.listAllUsers` para projeções explícitas. Os campos funcionais necessários foram preservados — IDs, tenant/creator IDs, login, nome, email, role, dados de anúncio e datas — e `passwordHash` deixou de fazer parte das três respostas. Nenhuma permissão, autenticação, sessão, estratégia de entrega ou contrato da PWA foi ampliado.
+
+O CI geral `48912993952` foi aprovado integralmente: typecheck, testes unitários/integrados, build de produção e regressões PostgreSQL de bootstrap/idempotência, rate limit, refresh nativo, autenticação HTTP, isolamento do Inbox, reset/revogação de sessão, controle de acesso de mídia e recuperação após indisponibilidade. O aviso de depreciação de Node 20 pertence à infraestrutura do workflow e não é falha do produto.
+
+Esta correção de segurança está implementada, integrada, testada e homologada no backend. A próxima frente funcional continua sendo Usuários e Grupos nativos para admin de tenant; playback privado real de áudio/vídeo com arquivos reais e `206 Partial Content` permanece uma pendência USER separada. As áreas administrativas ainda não implementadas não são consideradas concluídas.

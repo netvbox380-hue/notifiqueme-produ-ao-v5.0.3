@@ -24,7 +24,7 @@ A prioridade imediata é fechar segurança de contratos e escopos antes de ampli
 
 ## Riscos e correções de contrato identificados
 
-- Listagens administrativas precisam de DTOs explícitos. A auditoria encontrou uso de `select()` amplo em procedimentos de usuários/admins, com risco de expor `passwordHash`, tokens, chaves de autorização ou campos internos. O Android não deve reproduzir esse vazamento; primeiro deve-se corrigir ou encapsular a resposta no servidor.
+- Listagens administrativas precisam de DTOs explícitos. A auditoria encontrou uso de `select()` amplo em procedimentos de usuários/admins, com risco de expor `passwordHash`, tokens, chaves de autorização ou campos internos. As três listagens identificadas nesta etapa (`tenant.listMyUsers`, `superadmin.listAdmins` e `superadmin.listAllUsers`) já foram corrigidas com projeções explícitas no commit `173b58e`; `passwordHash` não é mais retornado por elas. Outras divergências de contrato ainda exigem investigação antes de novas superfícies.
 - `server/routers/users.ts` não está registrado no router principal; suas procedures não são contratos ativos e não podem ser usadas para criar uma falsa camada nativa.
 - Há divergências PWA/backend a confirmar: edição de email do owner, `lastSignedIn` definido na criação de usuário, pending incorreto no fluxo reseller, `schedules.delete` com escopo diferente das demais ações owner, item de grupos/rotas visível para roles que o backend rejeita e billing visualmente acessível ao reseller sem contrato faturável.
 - Marketing aceita segmentos como strings em algumas mutations e a duplicação de template precisa reutilizar o mesmo predicado de leitura; essas regras devem ser endurecidas antes da superfície nativa.
@@ -42,3 +42,9 @@ A prioridade imediata é fechar segurança de contratos e escopos antes de ampli
 7. Reauditar Owner e Reseller contra as áreas aplicáveis, executar CI completo e homologação cross-platform em cada pacote.
 
 Cada item só pode mudar de “ausente/parcial” para “integrado” após implementação nativa real, integração com procedures existentes, unit tests, lint/build, instrumentação API 26/API 36 e homologação funcional com dados isolados. APK/AAB de produção continua bloqueado até a conclusão integral e disponibilidade da keystore oficial.
+
+## Atualização de segurança e validação do backend
+
+O commit `173b58e59448d30fcf95058c02acc0bcd9c8f843` minimizou os DTOs de `tenant.listMyUsers`, `superadmin.listAdmins` e `superadmin.listAllUsers`. Foram preservados os campos funcionais usados pela gestão, sem ampliar escopo, role, tenant ou creator; `passwordHash` foi excluído das respostas. A alteração passou no CI geral `48912993952`, incluindo typecheck, testes unitários/integrados, build de produção e regressões PostgreSQL de isolamento, autenticação, sessões, mídia, rate limit e recuperação.
+
+O risco específico dessas três listagens está corrigido e homologado no backend. Isso não conclui a área ADMIN: criação/edição/remoção, Usuários/Grupos nativos, composição/envio, agendamentos, logs, marketing, segurança e cobrança continuam pendentes conforme a matriz acima.
