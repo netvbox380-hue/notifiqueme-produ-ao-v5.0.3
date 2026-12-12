@@ -10,6 +10,7 @@ import { sanitizeBrandingInput } from "../_core/branding";
 import { hashPassword, isValidLoginIdOrEmail, isValidPassword } from "../_core/password";
 import { assertUserInScopeOrThrow } from "../_core/ownership";
 import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
+import { normalizeSlug } from "../_core/slug";
 
 async function getCurrentResellerOrThrow(ctx: any) {
   if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
@@ -58,14 +59,23 @@ export const resellerRouter = router({
     return db.select().from(tenants).where(eq(tenants.resellerId as any, reseller.id)).orderBy(desc(tenants.createdAt));
   }),
 
-  createTenant: protectedProcedure.input(z.object({ name: z.string().min(1), slug: z.string().min(2), plan: z.enum(["basic","pro","enterprise"]).default("basic"), months: z.number().min(1).max(60).default(1) })).mutation(async ({ ctx, input }) => {
+  createTenant: protectedProcedure.input(z.object({ name: z.string().trim().min(1, "Nome é obrigatório").max(255), slug: z.string().min(1), plan: z.enum(["basic","pro","enterprise"]).default("basic"), months: z.number().min(1).max(60).default(1) })).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
+    const slug = normalizeSlug(input.slug);
+    if (!slug) throw new TRPCError({ code: "BAD_REQUEST", message: "Slug inválido. Use letras/números e hífen." });
+    const existing = await db.select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, slug)).limit(1);
+    if (existing.length) throw new TRPCError({ code: "CONFLICT", message: "Slug já existe. Escolha outro identificador." });
     const expiry = new Date(); expiry.setMonth(expiry.getMonth() + input.months);
-    const created = await db.insert(tenants).values({ name: input.name, slug: input.slug, plan: input.plan, resellerId: reseller.id as any, status: "active", subscriptionExpiresAt: expiry }).returning({ id: tenants.id });
-    return { success: true, id: created[0]?.id };
+    try {
+      const created = await db.insert(tenants).values({ name: input.name, slug, plan: input.plan, resellerId: reseller.id as any, status: "active", subscriptionExpiresAt: expiry }).returning({ id: tenants.id });
+      return { success: true, id: created[0]?.id };
+    } catch (error: any) {
+      if (error?.code === "23505") throw new TRPCError({ code: "CONFLICT", message: "Slug já existe. Escolha outro identificador." });
+      throw error;
+    }
   }),
 
-  updateTenant: protectedProcedure.input(z.object({ id: z.number(), name: z.string().optional(), plan: z.enum(["basic","pro","enterprise"]).optional(), status: z.enum(["active","suspended","expired"]).optional(), brandName: z.string().max(255).nullable().optional(), brandLogoUrl: z.string().max(500).nullable().optional(), brandPrimaryColor: z.string().max(32).nullable().optional(), supportPhone: z.string().max(64).nullable().optional(), pixKey: z.string().max(255).nullable().optional(), mercadoPagoLink: z.string().max(500).nullable().optional() })).mutation(async ({ ctx, input }) => {
+  updateTenant: protectedProcedure.input(z.object({ id: z.number(), name: z.string().trim().min(1, "Nome é obrigatório").max(255).optional(), plan: z.enum(["basic","pro","enterprise"]).optional(), status: z.enum(["active","suspended","expired"]).optional(), brandName: z.string().max(255).nullable().optional(), brandLogoUrl: z.string().max(500).nullable().optional(), brandPrimaryColor: z.string().max(32).nullable().optional(), supportPhone: z.string().max(64).nullable().optional(), pixKey: z.string().max(255).nullable().optional(), mercadoPagoLink: z.string().max(500).nullable().optional() })).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     await assertTenantBelongsToReseller(db, reseller.id, input.id);
     const patch: any = { updatedAt: new Date() };
@@ -95,7 +105,11 @@ export const resellerRouter = router({
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     await assertTenantBelongsToReseller(db, reseller.id, input.id);
     const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null;
-    await db.update(tenants).set({ subscriptionExpiresAt: expiresAt, updatedAt: new Date() }).where(and(eq(tenants.id, input.id), eq(tenants.resellerId as any, reseller.id)));
+    if (expiresAt && Number.isNaN(expiresAt.getTime())) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Data de vencimento inválida" });
+    }
+    const status = expiresAt && expiresAt > new Date() ? "active" : undefined;
+    await db.update(tenants).set({ subscriptionExpiresAt: expiresAt, ...(status ? { status } : {}), updatedAt: new Date() }).where(and(eq(tenants.id, input.id), eq(tenants.resellerId as any, reseller.id)));
     return { success: true };
   }),
 

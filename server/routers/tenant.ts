@@ -22,17 +22,10 @@ import { getTenantStatusInfo } from "../_core/tenantAccess";
 import { storagePut } from "../storage";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
+import { normalizeSlug } from "../_core/slug";
 
 
-function normalizeSlug(input: string) {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^a-z0-9-_]/g, "")
-    .replace(/-+/g, "-")
-    .replace(/^[-_]+|[-_]+$/g, "");
-}
+
 
 /**
  * Regra de isolamento do painel Admin:

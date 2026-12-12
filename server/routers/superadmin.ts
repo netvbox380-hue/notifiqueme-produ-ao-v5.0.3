@@ -9,16 +9,9 @@ import { TRPCError } from "@trpc/server";
 import { sanitizeBrandingInput } from "../_core/branding";
 import { isValidLoginIdOrEmail, isValidPassword, hashPassword } from "../_core/password";
 import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
+import { normalizeSlug } from "../_core/slug";
 
-function normalizeSlug(input: string) {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^a-z0-9-_]/g, "")
-    .replace(/-+/g, "-")
-    .replace(/^[-_]+|[-_]+$/g, "");
-}
+
 
 export const superAdminRouter = router({
   /**
