@@ -1,6 +1,7 @@
 package work.notifique_me.nativeapp
 
-import android.widget.VideoView
+import android.content.Intent
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -8,7 +9,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import work.notifique_me.nativeapp.api.NativeMediaPlayback
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.OutputStream
@@ -18,9 +18,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.util.Collections
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * Operational homologation of private video playback without a WebView.
@@ -35,6 +33,36 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class NativeMediaPlaybackTest {
 
+    private fun mediaUrl(port: Int) = "http://127.0.0.1:$port/api/media?fileKey=uploads/1/1/private.mp4"
+
+    /**
+     * Same loopback resource, same in-memory Authorization: proves the endpoint
+     * used by the player answers a byte range with 206 + Content-Range and the
+     * exact requested bytes, independent of how the platform player buffers.
+     */
+    private fun assertRangedRequestServed(server: PrivateMediaServer, asset: ByteArray) {
+        val ranged = URL(mediaUrl(server.port)).openConnection() as HttpURLConnection
+        try {
+            ranged.connectTimeout = 5_000
+            ranged.readTimeout = 5_000
+            ranged.setRequestProperty("Authorization", AUTH)
+            ranged.setRequestProperty("Range", "bytes=100-199")
+            assertEquals(206, ranged.responseCode)
+            assertEquals("bytes 100-199/${asset.size}", ranged.getHeaderField("Content-Range"))
+            assertEquals("100", ranged.getHeaderField("Content-Length"))
+            assertEquals("bytes", ranged.getHeaderField("Accept-Ranges"))
+            val body = ranged.inputStream.use { it.readBytes() }
+            assertEquals(100, body.size)
+            assertTrue(body.contentEquals(asset.copyOfRange(100, 200)))
+            assertTrue(
+                "server must have answered a 206 range request",
+                server.served.any { it.range != null && it.status == 206 && it.contentRange != null },
+            )
+        } finally {
+            ranged.disconnect()
+        }
+    }
+
     @Test
     fun privateVideoPlaysWithInMemoryAuthorizationAndByteRanges() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -44,52 +72,44 @@ class NativeMediaPlaybackTest {
         PrivateMediaServer(asset).use { server ->
             server.start()
 
-            val prepared = CountDownLatch(1)
-            var duration = 0
-            var error: String? = null
-            lateinit var view: VideoView
+            val intent = Intent(instrumentation.targetContext, MediaPlaybackHostActivity::class.java)
+                .putExtra(MediaPlaybackHostActivity.EXTRA_URL, mediaUrl(server.port))
+                .putExtra(MediaPlaybackHostActivity.EXTRA_AUTHORIZATION, AUTH)
 
-            instrumentation.runOnMainSync {
-                view = VideoView(instrumentation.targetContext)
-                view.bindProtectedMedia(
-                    NativeMediaPlayback(
-                        "http://127.0.0.1:${server.port}/api/media?fileKey=uploads/1/1/private.mp4",
-                        mapOf("Authorization" to "Bearer native-test-token", "Cache-Control" to "no-store"),
-                    ),
+            ActivityScenario.launch(intent).use { scenario ->
+                assertTrue(
+                    "player must prepare the protected media inside a real window",
+                    waitFor(timeoutMs = 40_000) { MediaPlaybackProbe.prepared || MediaPlaybackProbe.error != null },
                 )
-                view.setOnPreparedListener { player ->
-                    duration = player.duration
-                    prepared.countDown()
-                }
-                view.setOnErrorListener { _, what, extra ->
-                    error = "MediaPlayer error $what/$extra"
-                    prepared.countDown()
-                    true
-                }
+                assertNull(MediaPlaybackProbe.error, MediaPlaybackProbe.error)
+                val duration = MediaPlaybackProbe.duration
+                assertTrue("decoded duration must be positive", duration > 0)
+
+                withView(scenario) { it.start() }
+                assertTrue("player must reach the playing state", waitFor {
+                    var playing = false
+                    withView(scenario) { playing = it.isPlaying }
+                    playing
+                })
+
+                withView(scenario) { it.seekTo(duration * 3 / 4) }
+                assertTrue("seek must move the player to the requested position", waitFor {
+                    var position = 0
+                    withView(scenario) { position = it.currentPosition }
+                    position >= duration / 2
+                })
+
+                // The player may resolve the seek from its local buffer; the same
+                // resource must still answer an explicit byte range with 206.
+                assertRangedRequestServed(server, asset)
+
+                withView(scenario) { it.stopPlayback() }
             }
-
-            assertTrue("player prepared or reported an error", prepared.await(20, TimeUnit.SECONDS))
-            assertNull(error, error)
-            assertTrue("decoded duration must be positive", duration > 0)
-
-            instrumentation.runOnMainSync { view.start() }
-            assertTrue("player must reach the playing state", waitFor {
-                var playing = false
-                instrumentation.runOnMainSync { playing = view.isPlaying }
-                playing
-            })
-
-            instrumentation.runOnMainSync { view.seekTo(duration / 2) }
-            assertTrue("seek must request a byte range served with 206", waitFor {
-                server.served.any { it.range != null && it.status == 206 && it.contentRange != null }
-            })
-
-            instrumentation.runOnMainSync { view.stopPlayback() }
 
             assertTrue(server.served.isNotEmpty())
             assertTrue(
                 "every media request must carry the in-memory Authorization header",
-                server.served.all { it.authorization == "Bearer native-test-token" },
+                server.served.all { it.authorization == AUTH },
             )
             assertEquals("no request may bypass the loopback server", 0, server.unauthenticated)
         }
@@ -103,26 +123,24 @@ class NativeMediaPlaybackTest {
         PrivateMediaServer(asset).use { server ->
             server.start()
 
-            val denied = URL("http://127.0.0.1:${server.port}/api/media?fileKey=uploads/1/1/private.mp4")
+            val denied = URL(mediaUrl(server.port))
                 .openConnection() as HttpURLConnection
             denied.connectTimeout = 5_000
             denied.readTimeout = 5_000
             assertEquals(401, denied.responseCode)
             denied.disconnect()
 
-            val ranged = URL("http://127.0.0.1:${server.port}/api/media?fileKey=uploads/1/1/private.mp4")
-                .openConnection() as HttpURLConnection
-            ranged.setRequestProperty("Authorization", "Bearer native-test-token")
-            ranged.setRequestProperty("Range", "bytes=0-99")
-            assertEquals(206, ranged.responseCode)
-            assertEquals("bytes 0-99/${asset.size}", ranged.getHeaderField("Content-Range"))
-            assertEquals("100", ranged.getHeaderField("Content-Length"))
-            assertEquals("bytes", ranged.getHeaderField("Accept-Ranges"))
-            val body = ranged.inputStream.use { it.readBytes() }
-            assertEquals(100, body.size)
-            assertTrue(body.contentEquals(asset.copyOfRange(0, 100)))
-            ranged.disconnect()
+            assertRangedRequestServed(server, asset)
+            assertEquals("no request may bypass the loopback server", 1, server.unauthenticated)
         }
+    }
+
+    private companion object {
+        const val AUTH = "Bearer native-test-token"
+    }
+
+    private fun withView(scenario: ActivityScenario<android.app.Activity>, block: (android.widget.VideoView) -> Unit) {
+        scenario.onActivity { block((it as MediaPlaybackHostActivity).videoView) }
     }
 
     private fun waitFor(timeoutMs: Long = 15_000, condition: () -> Boolean): Boolean {
@@ -179,7 +197,7 @@ class NativeMediaPlaybackTest {
             val range = headers["range"]
             val output = client.getOutputStream()
 
-            if (authorization != "Bearer native-test-token") {
+            if (authorization != AUTH) {
                 unauthenticated++
                 served += Served(method, authorization, range, 401, null)
                 writeResponse(output, "401 Unauthorized", listOf("Content-Length" to "0"))

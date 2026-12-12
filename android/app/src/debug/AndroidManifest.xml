@@ -2,5 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Debug builds only: the private-media homologation test serves a real
          MP4 from 127.0.0.1. Release keeps android:usesCleartextTraffic="false". -->
-    <application android:networkSecurityConfig="@xml/network_security_config_debug" />
+    <application android:networkSecurityConfig="@xml/network_security_config_debug">
+        <!-- Debug-only window used by NativeMediaPlaybackTest so the platform
+             player receives a real Surface. Never part of release builds. -->
+        <activity
+            android:name=".MediaPlaybackHostActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+    </application>
 </manifest>
