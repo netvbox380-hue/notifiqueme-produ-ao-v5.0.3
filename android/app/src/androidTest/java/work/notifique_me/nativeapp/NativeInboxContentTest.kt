@@ -479,7 +479,7 @@ class NativeInboxContentTest {
                 onRefresh = {}, onMarkRead = {}, onLoadMore = {},
             )
         }
-        compose.onNodeWithText("www.example.com").assertIsDisplayed()
+        compose.onNodeWithText("Acesse www.example.com agora.", substring = true).assertIsDisplayed()
     }
 
     @Test fun largeInboxComposesRowsLazilyAndCanReachOlderItems() {

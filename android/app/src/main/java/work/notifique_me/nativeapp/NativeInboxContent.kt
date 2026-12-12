@@ -637,6 +637,10 @@ private val NATIVE_URL_REGEX = Regex("(https?://[^\\s]+|www\\.[^\\s]+)", RegexOp
 
 @Composable
 private fun LinkifiedText(text: String) {
+    if (!NATIVE_URL_REGEX.containsMatchIn(text)) {
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+        return
+    }
     val context = LocalContext.current
     val annotated = buildAnnotatedString {
         var cursor = 0
