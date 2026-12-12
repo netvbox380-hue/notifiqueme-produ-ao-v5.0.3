@@ -43,6 +43,8 @@ import work.notifique_me.nativeapp.auth.NativeSentMessage
 import work.notifique_me.nativeapp.auth.NativeDelivery
 import work.notifique_me.nativeapp.auth.NativeManagementUiState
 import work.notifique_me.nativeapp.auth.NativeManagementViewModel
+import work.notifique_me.nativeapp.auth.NativeAdminUiState
+import work.notifique_me.nativeapp.auth.NativeAdminViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -60,12 +62,14 @@ private fun NotifiqueMeApp(
     inboxModel: NativeInboxViewModel = viewModel(),
     messagesModel: NativeMessagesViewModel = viewModel(),
     managementModel: NativeManagementViewModel = viewModel(),
+    adminModel: NativeAdminViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
     val dashboardState by model.dashboardState.collectAsStateWithLifecycle()
     val messagesState by messagesModel.state.collectAsStateWithLifecycle()
     val managementState by managementModel.state.collectAsStateWithLifecycle()
+    val adminState by adminModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -96,11 +100,14 @@ private fun NotifiqueMeApp(
             managementModel.clear()
         }
     }
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "admin") adminModel.refresh() else adminModel.clear()
+    }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
 
-    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, context) {
+    DisposableEffect(lifecycleOwner, model, inboxModel, messagesModel, managementModel, adminModel, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -156,17 +163,28 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-        onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); model.logout() },
+        onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
         messagesState = messagesState,
         managementState = managementState,
+        adminState = adminState,
         onMessagesRefresh = messagesModel::refresh,
         onMessageDetails = messagesModel::openDetails,
         onCloseMessageDetails = messagesModel::closeDetails,
         onDashboardRefresh = model::refreshDashboard,
         onManagementRefresh = { signedInRole?.let(managementModel::refresh) },
+        onAdminRefresh = adminModel::refresh,
+        onAdminCreateUser = adminModel::createUser,
+        onAdminUpdateUser = adminModel::updateUser,
+        onAdminDeleteUser = adminModel::deleteUser,
+        onAdminCreateGroup = adminModel::createGroup,
+        onAdminUpdateGroup = adminModel::updateGroup,
+        onAdminDeleteGroup = adminModel::deleteGroup,
+        onAdminLoadMembers = adminModel::loadMembers,
+        onAdminSaveMembers = adminModel::saveMembers,
+        onAdminClearMembers = adminModel::clearSelection,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -200,11 +218,22 @@ internal fun AuthContent(
     dashboardState: NativeDashboardUiState = NativeDashboardUiState.Hidden,
     messagesState: NativeMessagesUiState = NativeMessagesUiState.Hidden,
     managementState: NativeManagementUiState = NativeManagementUiState.Hidden,
+    adminState: NativeAdminUiState = NativeAdminUiState.Hidden,
     onMessagesRefresh: () -> Unit = {},
     onMessageDetails: (Long) -> Unit = {},
     onCloseMessageDetails: () -> Unit = {},
     onDashboardRefresh: () -> Unit = {},
     onManagementRefresh: () -> Unit = {},
+    onAdminRefresh: () -> Unit = {},
+    onAdminCreateUser: (String, String, String, String?, Long?) -> Unit = { _, _, _, _, _ -> },
+    onAdminUpdateUser: (Long, String, String?) -> Unit = { _, _, _ -> },
+    onAdminDeleteUser: (Long) -> Unit = {},
+    onAdminCreateGroup: (String, String?) -> Unit = { _, _ -> },
+    onAdminUpdateGroup: (Long, String, String?) -> Unit = { _, _, _ -> },
+    onAdminDeleteGroup: (Long) -> Unit = {},
+    onAdminLoadMembers: (Long) -> Unit = {},
+    onAdminSaveMembers: (Long, Set<Long>) -> Unit = { _, _ -> },
+    onAdminClearMembers: () -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
     onInboxLoadMore: () -> Unit = {},
@@ -291,9 +320,26 @@ internal fun AuthContent(
                                         else OutlinedButton(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
                                         if (adminSection == "messages") Button(onClick = { adminSection = "messages" }) { Text("Mensagens") }
                                         else OutlinedButton(onClick = { adminSection = "messages" }) { Text("Mensagens") }
+                                        if (adminSection == "admin") Button(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
+                                        else OutlinedButton(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
                                     }
-                                    if (adminSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
-                                    else NativeMessagesContent(messagesState, onMessagesRefresh, onMessageDetails, onCloseMessageDetails)
+                                    when (adminSection) {
+                                        "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
+                                        "messages" -> NativeMessagesContent(messagesState, onMessagesRefresh, onMessageDetails, onCloseMessageDetails)
+                                        else -> NativeAdminContent(
+                                            state = adminState,
+                                            onRefresh = onAdminRefresh,
+                                            onCreateUser = onAdminCreateUser,
+                                            onUpdateUser = onAdminUpdateUser,
+                                            onDeleteUser = onAdminDeleteUser,
+                                            onCreateGroup = onAdminCreateGroup,
+                                            onUpdateGroup = onAdminUpdateGroup,
+                                            onDeleteGroup = onAdminDeleteGroup,
+                                            onLoadMembers = onAdminLoadMembers,
+                                            onSaveMembers = onAdminSaveMembers,
+                                            onClearMembers = onAdminClearMembers,
+                                        )
+                                    }
                                 } else if (screen.role == "owner" || screen.role == "reseller") {
                                     var managementSection by remember(screen.role) { mutableStateOf("dashboard") }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1,0 +1,320 @@
+package work.notifique_me.nativeapp
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import work.notifique_me.nativeapp.auth.NativeAdminGroup
+import work.notifique_me.nativeapp.auth.NativeAdminUiData
+import work.notifique_me.nativeapp.auth.NativeAdminUiState
+import work.notifique_me.nativeapp.auth.NativeAdminUser
+
+@Composable
+internal fun NativeAdminContent(
+    state: NativeAdminUiState,
+    onRefresh: () -> Unit,
+    onCreateUser: (String, String, String, String?, Long?) -> Unit,
+    onUpdateUser: (Long, String, String?) -> Unit,
+    onDeleteUser: (Long) -> Unit,
+    onCreateGroup: (String, String?) -> Unit,
+    onUpdateGroup: (Long, String, String?) -> Unit,
+    onDeleteGroup: (Long) -> Unit,
+    onLoadMembers: (Long) -> Unit,
+    onSaveMembers: (Long, Set<Long>) -> Unit,
+    onClearMembers: () -> Unit,
+) {
+    var tab by remember { mutableStateOf("users") }
+    var search by remember { mutableStateOf("") }
+    var createUserOpen by remember { mutableStateOf(false) }
+    var editingUser by remember { mutableStateOf<NativeAdminUser?>(null) }
+    var createGroupOpen by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<NativeAdminGroup?>(null) }
+    var deleteUser by remember { mutableStateOf<NativeAdminUser?>(null) }
+    var deleteGroup by remember { mutableStateOf<NativeAdminGroup?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            if (tab == "users") Button(onClick = { tab = "users" }) { Text("Usuários") }
+            else OutlinedButton(onClick = { tab = "users" }) { Text("Usuários") }
+            if (tab == "groups") Button(onClick = { tab = "groups" }) { Text("Grupos") }
+            else OutlinedButton(onClick = { tab = "groups" }) { Text("Grupos") }
+            Spacer(Modifier.weight(1f))
+            OutlinedButton(onClick = onRefresh) { Text("Atualizar") }
+        }
+        when (state) {
+            NativeAdminUiState.Hidden -> Unit
+            NativeAdminUiState.Loading -> {
+                CircularProgressIndicator(modifier = Modifier.padding(12.dp))
+                Text("Carregando usuários e grupos…")
+            }
+            is NativeAdminUiState.Failed -> {
+                Text(state.message, color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
+            }
+            is NativeAdminUiState.Loaded -> {
+                state.data.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.data.pendingAction?.let { Text("Salvando…", style = MaterialTheme.typography.bodySmall) }
+                if (tab == "users") {
+                    UsersPanel(state.data, search, { search = it }, { createUserOpen = true }, { editingUser = it }, { deleteUser = it }, onLoadMembers)
+                } else {
+                    GroupsPanel(state.data, search, { search = it }, { createGroupOpen = true }, { editingGroup = it }, { deleteGroup = it }, onLoadMembers)
+                }
+            }
+        }
+    }
+
+    if (createUserOpen || editingUser != null) {
+        UserDialog(
+            user = editingUser,
+            groups = (state as? NativeAdminUiState.Loaded)?.data?.groups.orEmpty(),
+            onDismiss = { createUserOpen = false; editingUser = null },
+            onCreate = onCreateUser,
+            onUpdate = onUpdateUser,
+        )
+    }
+    if (createGroupOpen || editingGroup != null) {
+        GroupDialog(
+            group = editingGroup,
+            onDismiss = { createGroupOpen = false; editingGroup = null },
+            onCreate = onCreateGroup,
+            onUpdate = onUpdateGroup,
+        )
+    }
+    deleteUser?.let { user ->
+        AlertDialog(
+            onDismissRequest = { deleteUser = null },
+            title = { Text("Remover usuário") },
+            text = { Text("Remover ${user.name}? As entregas dele também serão removidas.") },
+            confirmButton = { TextButton(onClick = { onDeleteUser(user.id); deleteUser = null }) { Text("Remover") } },
+            dismissButton = { TextButton(onClick = { deleteUser = null }) { Text("Cancelar") } },
+        )
+    }
+    deleteGroup?.let { group ->
+        AlertDialog(
+            onDismissRequest = { deleteGroup = null },
+            title = { Text("Remover grupo") },
+            text = { Text("Remover ${group.name}? Os vínculos dos membros serão removidos.") },
+            confirmButton = { TextButton(onClick = { onDeleteGroup(group.id); deleteGroup = null }) { Text("Remover") } },
+            dismissButton = { TextButton(onClick = { deleteGroup = null }) { Text("Cancelar") } },
+        )
+    }
+
+    val loaded = state as? NativeAdminUiState.Loaded
+    val selectedGroup = loaded?.data?.selectedGroupId
+    if (selectedGroup != null) {
+        val group = loaded.data.groups.firstOrNull { it.id == selectedGroup }
+        MembersDialog(
+            group = group,
+            users = loaded.data.users,
+            selectedIds = loaded.data.selectedMemberIds,
+            onToggle = { id ->
+                val next = loaded.data.selectedMemberIds.toMutableSet()
+                if (!next.add(id)) next.remove(id)
+                onSaveMembers(selectedGroup, next)
+            },
+            onDismiss = onClearMembers,
+        )
+    }
+}
+
+@Composable
+private fun UsersPanel(
+    data: NativeAdminUiData,
+    search: String,
+    onSearch: (String) -> Unit,
+    onCreate: () -> Unit,
+    onEdit: (NativeAdminUser) -> Unit,
+    onDelete: (NativeAdminUser) -> Unit,
+    onGroups: (Long) -> Unit,
+) {
+    val query = search.trim().lowercase()
+    val users = data.users.filter { query.isBlank() || listOf(it.name, it.login, it.email.orEmpty(), it.groupNames.joinToString()).joinToString(" ").lowercase().contains(query) }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("${users.size} usuário(s) • ${data.groupedUsers} em grupos", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = onCreate) { Text("Novo usuário") }
+    }
+    OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), label = { Text("Buscar usuário") }, singleLine = true)
+    users.forEach { user ->
+        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(user.name, style = MaterialTheme.typography.titleMedium)
+                Text(user.email ?: user.login, style = MaterialTheme.typography.bodySmall)
+                Text("Grupos: ${user.groupNames.joinToString().ifBlank { "Nenhum" }}", style = MaterialTheme.typography.bodySmall)
+                Text("Leitura: ${user.readRate}% • ${user.readCount}/${user.deliveredCount} lidas", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onGroups(user.id) }) { Text("Grupos") }
+                    OutlinedButton(onClick = { onEdit(user) }) { Text("Editar") }
+                    TextButton(onClick = { onDelete(user) }) { Text("Remover") }
+                }
+            }
+        }
+    }
+    if (users.isEmpty()) Text("Nenhum usuário encontrado.")
+}
+
+@Composable
+private fun GroupsPanel(
+    data: NativeAdminUiData,
+    search: String,
+    onSearch: (String) -> Unit,
+    onCreate: () -> Unit,
+    onEdit: (NativeAdminGroup) -> Unit,
+    onDelete: (NativeAdminGroup) -> Unit,
+    onMembers: (Long) -> Unit,
+) {
+    val query = search.trim().lowercase()
+    val groups = data.groups.filter { query.isBlank() || listOf(it.name, it.description.orEmpty(), it.id.toString()).joinToString(" ").lowercase().contains(query) }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("${groups.size} grupo(s) • ${data.groupedUsers} usuário(s) vinculados", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = onCreate) { Text("Novo grupo") }
+    }
+    OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), label = { Text("Buscar grupo") }, singleLine = true)
+    groups.forEach { group ->
+        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(group.name, style = MaterialTheme.typography.titleMedium)
+                group.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                Text("${group.memberCount} membro(s) • leitura ${group.readRate}%", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onMembers(group.id) }) { Text("Membros") }
+                    OutlinedButton(onClick = { onEdit(group) }) { Text("Editar") }
+                    TextButton(onClick = { onDelete(group) }) { Text("Remover") }
+                }
+            }
+        }
+    }
+    if (groups.isEmpty()) Text("Nenhum grupo encontrado.")
+}
+
+@Composable
+private fun UserDialog(
+    user: NativeAdminUser?,
+    groups: List<NativeAdminGroup>,
+    onDismiss: () -> Unit,
+    onCreate: (String, String, String, String?, Long?) -> Unit,
+    onUpdate: (Long, String, String?) -> Unit,
+) {
+    var name by remember(user?.id) { mutableStateOf(user?.name.orEmpty()) }
+    var login by remember(user?.id) { mutableStateOf(user?.login.orEmpty()) }
+    var password by remember(user?.id) { mutableStateOf("") }
+    var email by remember(user?.id) { mutableStateOf(user?.email.orEmpty()) }
+    var groupId by remember(user?.id) { mutableStateOf<Long?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (user == null) "Novo usuário" else "Editar usuário") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true)
+                if (user == null) {
+                    OutlinedTextField(login, { login = it }, label = { Text("Login") }, singleLine = true)
+                    OutlinedTextField(password, { password = it }, label = { Text("Senha") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    Text("A senha será enviada somente nesta requisição autenticada; não é copiada nem persistida pelo app.", style = MaterialTheme.typography.bodySmall)
+                    if (groups.isNotEmpty()) {
+                        Text("Grupo inicial opcional:", style = MaterialTheme.typography.bodySmall)
+                        groups.forEach { group ->
+                            Row {
+                                Checkbox(checked = groupId == group.id, onCheckedChange = { groupId = if (it) group.id else null })
+                                Text(group.name, modifier = Modifier.padding(top = 12.dp))
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(email, { email = it }, label = { Text("E-mail opcional") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.trim().isBlank()) return@TextButton
+                if (user == null) {
+                    if (login.trim().isBlank() || password.isBlank()) return@TextButton
+                    onCreate(name.trim(), login.trim(), password, email.trim().ifBlank { null }, groupId)
+                } else onUpdate(user.id, name.trim(), email.trim().ifBlank { null })
+                onDismiss()
+            }) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun GroupDialog(
+    group: NativeAdminGroup?,
+    onDismiss: () -> Unit,
+    onCreate: (String, String?) -> Unit,
+    onUpdate: (Long, String, String?) -> Unit,
+) {
+    var name by remember(group?.id) { mutableStateOf(group?.name.orEmpty()) }
+    var description by remember(group?.id) { mutableStateOf(group?.description.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (group == null) "Novo grupo" else "Editar grupo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true)
+                OutlinedTextField(description, { description = it }, label = { Text("Descrição opcional") })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.trim().isBlank()) return@TextButton
+                if (group == null) onCreate(name.trim(), description.trim().ifBlank { null })
+                else onUpdate(group.id, name.trim(), description.trim().ifBlank { null })
+                onDismiss()
+            }) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun MembersDialog(
+    group: NativeAdminGroup?,
+    users: List<NativeAdminUser>,
+    selectedIds: Set<Long>,
+    onToggle: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Membros — ${group?.name ?: "Grupo"}") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                users.forEach { user ->
+                    Row {
+                        Checkbox(checked = selectedIds.contains(user.id), onCheckedChange = { onToggle(user.id) })
+                        Text(user.name, modifier = Modifier.padding(top = 12.dp))
+                    }
+                    HorizontalDivider()
+                }
+                if (users.isEmpty()) Text("Nenhum usuário no tenant.")
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+    )
+}

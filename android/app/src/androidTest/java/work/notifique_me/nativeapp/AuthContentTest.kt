@@ -8,6 +8,10 @@ import org.junit.Rule
 import org.junit.Test
 import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.NativeLoginResult
+import work.notifique_me.nativeapp.auth.NativeAdminGroup
+import work.notifique_me.nativeapp.auth.NativeAdminUiData
+import work.notifique_me.nativeapp.auth.NativeAdminUiState
+import work.notifique_me.nativeapp.auth.NativeAdminUser
 
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
@@ -102,6 +106,29 @@ class AuthContentTest {
             )
         }
         compose.runOnIdle { assertEquals(false to false, received) }
+    }
+
+    @Test fun adminNavigationRendersRealUsersAndGroupsSection() {
+        compose.setContent {
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                adminState = NativeAdminUiState.Loaded(
+                    NativeAdminUiData(
+                        users = listOf(NativeAdminUser(7, "Usuário CI", "ci-user", "ci@example.com", null, listOf("Equipe"), 80, 5, 4, 0)),
+                        groups = listOf(NativeAdminGroup(3, "Equipe", "Grupo de teste", 1, 80)),
+                        totalGroups = 1,
+                        groupedUsers = 1,
+                    )
+                ),
+            )
+        }
+
+        compose.onNodeWithText("Usuários/Grupos").performClick()
+        compose.onNodeWithText("Usuário CI").assertIsDisplayed()
+        compose.onAllNodesWithText("Grupos").onFirst().performClick()
+        compose.onNodeWithText("Equipe").assertIsDisplayed()
+        compose.onNodeWithText("Membros").assertIsDisplayed()
     }
 
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {
