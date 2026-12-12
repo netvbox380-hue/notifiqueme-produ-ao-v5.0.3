@@ -170,7 +170,9 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
       expect(createdDeliveries.map((row) => row.userId).sort()).toEqual(
         [recipientA1.id, recipientA2.id].sort(),
       );
-      expect(createdDeliveries.every((row) => row.tenantId === tenantA.id && row.status === "sent")).toBe(true);
+      // send() commits the Inbox rows as sent; the immediate durable worker may
+      // already have processed them before the caller returns, yielding delivered.
+      expect(createdDeliveries.every((row) => row.tenantId === tenantA.id && row.status === "delivered")).toBe(true);
       expect(createdDeliveries.map((row) => row.userId)).not.toContain(recipientB.id);
 
       const [linkedFile] = await db.select().from(files).where(eq(files.id, attachment.id));
