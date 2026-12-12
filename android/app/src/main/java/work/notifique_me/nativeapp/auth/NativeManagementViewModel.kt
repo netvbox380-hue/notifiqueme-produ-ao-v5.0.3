@@ -23,6 +23,8 @@ internal data class NativeManagementRow(
     val title: String,
     val detail: String,
     val meta: String? = null,
+    val kind: String = "user",
+    val tenantId: Long? = null,
 )
 
 internal data class NativeManagementSection(
@@ -78,6 +80,19 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
     fun updateTenant(role: String, tenantId: Long, name: String?, plan: String?, status: String?) = mutate(role, "update-tenant") { client ->
         val input = JSONObject().put("id", tenantId).putOptional("name", name).putOptional("plan", plan).putOptional("status", status)
         client.mutation(if (role == "owner") "superadmin.updateTenant" else "reseller.updateTenant", input)
+    }
+
+    fun createAdmin(role: String, name: String, tenantId: Long?, loginId: String, password: String, email: String?) = mutate(role, "create-admin") { client ->
+        val input = JSONObject().put("name", name).putOptionalLong("tenantId", tenantId).put("loginId", loginId).put("password", password).putOptional("email", email).put("role", "admin")
+        client.mutation(if (role == "owner") "superadmin.createAdmin" else "reseller.createAdmin", input)
+    }
+
+    fun deleteAdmin(role: String, id: Long) = mutate(role, "delete-admin") { client ->
+        client.mutation(if (role == "owner") "superadmin.deleteAdmin" else "reseller.deleteAdmin", id)
+    }
+
+    fun resetAdminPassword(role: String, id: Long, password: String) = mutate(role, "reset-admin-password") { client ->
+        client.mutation(if (role == "owner") "superadmin.resetAdminPassword" else "reseller.resetAdminPassword", JSONObject().put("id", id).put("password", password))
     }
 
     fun refresh(role: String) {
@@ -180,12 +195,15 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
                     title = json.optString("name", "Cliente sem nome"),
                     detail = "Slug: ${json.optString("slug", "—")}",
                     meta = "Plano: ${json.optString("plan", "—")} • Status: ${json.optString("status", "—")}",
+                    kind = "tenant",
                 )
                 else -> NativeManagementRow(
                     id = id,
                     title = json.optString("name").takeUnless { it.isBlank() } ?: json.optString("openId", "Usuário"),
                     detail = json.optString("email").takeUnless { it.isBlank() } ?: json.optString("openId", "Sem e-mail"),
                     meta = "Perfil: ${json.optString("role", "—")} • Tenant: ${json.optLong("tenantId").takeIf { it > 0 } ?: "—"}",
+                    kind = json.optString("role", "user"),
+                    tenantId = json.optLong("tenantId").takeIf { it > 0 },
                 )
             }
         }
@@ -210,5 +228,9 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
 
     private fun JSONObject.putOptional(key: String, value: String?): JSONObject = apply {
         if (value.isNullOrBlank()) put(key, JSONObject.NULL) else put(key, value)
+    }
+
+    private fun JSONObject.putOptionalLong(key: String, value: Long?): JSONObject = apply {
+        if (value != null && value > 0) put(key, value)
     }
 }

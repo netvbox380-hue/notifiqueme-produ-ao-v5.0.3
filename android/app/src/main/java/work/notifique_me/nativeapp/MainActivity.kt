@@ -232,6 +232,9 @@ private fun NotifiqueMeApp(
         onManagementCreateTenant = { name, slug, plan, months -> signedInRole?.let { managementModel.createTenant(it, name, slug, plan, months) } },
         onManagementRenewTenant = { tenantId, months -> signedInRole?.let { managementModel.renewTenant(it, tenantId, months) } },
         onManagementDeleteTenant = { tenantId -> signedInRole?.let { managementModel.deleteTenant(it, tenantId) } },
+        onManagementCreateAdmin = { name, tenantId, login, password, email -> signedInRole?.let { managementModel.createAdmin(it, name, tenantId, login, password, email) } },
+        onManagementDeleteAdmin = { id -> signedInRole?.let { managementModel.deleteAdmin(it, id) } },
+        onManagementResetAdminPassword = { id, password -> signedInRole?.let { managementModel.resetAdminPassword(it, id, password) } },
         onAdminRefresh = adminModel::refresh,
         onAdminCreateUser = adminModel::createUser,
         onAdminUpdateUser = adminModel::updateUser,
@@ -328,6 +331,9 @@ internal fun AuthContent(
     onManagementCreateTenant: (String, String, String, Long) -> Unit = { _, _, _, _ -> },
     onManagementRenewTenant: (Long, Long) -> Unit = { _, _ -> },
     onManagementDeleteTenant: (Long) -> Unit = {},
+    onManagementCreateAdmin: (String, Long?, String, String, String?) -> Unit = { _, _, _, _, _ -> },
+    onManagementDeleteAdmin: (Long) -> Unit = {},
+    onManagementResetAdminPassword: (Long, String) -> Unit = { _, _ -> },
     onAdminRefresh: () -> Unit = {},
     onAdminCreateUser: (String, String, String, String?, Long?) -> Unit = { _, _, _, _, _ -> },
     onAdminUpdateUser: (Long, String, String?) -> Unit = { _, _, _ -> },
@@ -553,6 +559,9 @@ internal fun AuthContent(
                                         onManagementCreateTenant,
                                         onManagementRenewTenant,
                                         onManagementDeleteTenant,
+                                        onManagementCreateAdmin,
+                                        onManagementDeleteAdmin,
+                                        onManagementResetAdminPassword,
                                     )
                                 } else {
                                     NativeDashboardContent(dashboardState, onDashboardRefresh)
@@ -661,6 +670,9 @@ private fun NativeManagementContent(
     onCreateTenant: (String, String, String, Long) -> Unit,
     onRenewTenant: (Long, Long) -> Unit,
     onDeleteTenant: (Long) -> Unit,
+    onCreateAdmin: (String, Long?, String, String, String?) -> Unit,
+    onDeleteAdmin: (Long) -> Unit,
+    onResetAdminPassword: (Long, String) -> Unit,
 ) {
     var createOpen by remember { mutableStateOf(false) }
     var createName by remember { mutableStateOf("") }
@@ -670,6 +682,15 @@ private fun NativeManagementContent(
     var renewTenantId by remember { mutableStateOf<Long?>(null) }
     var renewMonths by remember { mutableStateOf("1") }
     var deleteTenantId by remember { mutableStateOf<Long?>(null) }
+    var createAdminOpen by remember { mutableStateOf(false) }
+    var adminName by remember { mutableStateOf("") }
+    var adminTenantId by remember { mutableStateOf("") }
+    var adminLogin by remember { mutableStateOf("") }
+    var adminPassword by remember { mutableStateOf("") }
+    var adminEmail by remember { mutableStateOf("") }
+    var resetAdminId by remember { mutableStateOf<Long?>(null) }
+    var resetPassword by remember { mutableStateOf("") }
+    var deleteAdminId by remember { mutableStateOf<Long?>(null) }
 
     if (createOpen) AlertDialog(
         onDismissRequest = { createOpen = false },
@@ -700,11 +721,43 @@ private fun NativeManagementContent(
         confirmButton = { Button(onClick = { onDeleteTenant(id); deleteTenantId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Remover") } },
         dismissButton = { OutlinedButton(onClick = { deleteTenantId = null }) { Text("Cancelar") } },
     ) }
+    if (createAdminOpen) AlertDialog(
+        onDismissRequest = { createAdminOpen = false }, title = { Text("Novo administrador") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(adminName, { adminName = it }, label = { Text("Nome") }, singleLine = true)
+            OutlinedTextField(adminTenantId, { adminTenantId = it.filter(Char::isDigit) }, label = { Text("ID do tenant") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            OutlinedTextField(adminLogin, { adminLogin = it }, label = { Text("Login") }, singleLine = true)
+            OutlinedTextField(adminPassword, { adminPassword = it }, label = { Text("Senha") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+            OutlinedTextField(adminEmail, { adminEmail = it }, label = { Text("E-mail opcional") }, singleLine = true)
+        } },
+        confirmButton = { Button(onClick = {
+            val tenantId = adminTenantId.toLongOrNull()
+            if (adminName.isNotBlank() && tenantId != null && adminLogin.isNotBlank() && adminPassword.length >= 4) {
+                onCreateAdmin(adminName.trim(), tenantId, adminLogin.trim(), adminPassword, adminEmail.trim().ifBlank { null }); createAdminOpen = false
+            }
+        }) { Text("Criar") } },
+        dismissButton = { OutlinedButton(onClick = { createAdminOpen = false }) { Text("Cancelar") } },
+    )
+    resetAdminId?.let { id -> AlertDialog(
+        onDismissRequest = { resetAdminId = null }, title = { Text("Redefinir senha") },
+        text = { OutlinedTextField(resetPassword, { resetPassword = it }, label = { Text("Nova senha") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) },
+        confirmButton = { Button(onClick = { if (resetPassword.length >= 4) { onResetAdminPassword(id, resetPassword); resetAdminId = null } }) { Text("Salvar") } },
+        dismissButton = { OutlinedButton(onClick = { resetAdminId = null }) { Text("Cancelar") } },
+    ) }
+    deleteAdminId?.let { id -> AlertDialog(
+        onDismissRequest = { deleteAdminId = null }, title = { Text("Remover administrador?") },
+        text = { Text("O administrador será rebaixado para usuário e os dispositivos confiáveis serão revogados.") },
+        confirmButton = { Button(onClick = { onDeleteAdmin(id); deleteAdminId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Remover") } },
+        dismissButton = { OutlinedButton(onClick = { deleteAdminId = null }) { Text("Cancelar") } },
+    ) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Gestão", style = MaterialTheme.typography.titleLarge)
-            Button(onClick = { createOpen = true }) { Text("Novo cliente") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { createOpen = true }) { Text("Novo cliente") }
+                Button(onClick = { createAdminOpen = true }) { Text("Novo admin") }
+            }
         }
         when (state) {
             NativeManagementUiState.Hidden -> Unit
@@ -738,6 +791,12 @@ private fun NativeManagementContent(
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             OutlinedButton(onClick = { renewMonths = "1"; renewTenantId = row.id }) { Text("Renovar") }
                                             OutlinedButton(onClick = { deleteTenantId = row.id }) { Text("Remover") }
+                                        }
+                                    }
+                                    if (row.kind == "admin" || row.kind == "reseller") {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { resetPassword = ""; resetAdminId = row.id }) { Text("Resetar senha") }
+                                            OutlinedButton(onClick = { deleteAdminId = row.id }) { Text("Remover admin") }
                                         }
                                     }
                                 }
