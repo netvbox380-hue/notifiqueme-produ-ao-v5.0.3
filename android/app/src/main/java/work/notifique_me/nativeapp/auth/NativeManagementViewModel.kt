@@ -82,6 +82,11 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         client.mutation(if (role == "owner") "superadmin.updateTenant" else "reseller.updateTenant", input)
     }
 
+    fun setTenantExpiry(role: String, tenantId: Long, expiresAt: String?) = mutate(role, "set-expiry") { client ->
+        val input = JSONObject().put("id", tenantId).put("expiresAt", expiresAt ?: JSONObject.NULL)
+        client.mutation(if (role == "owner") "superadmin.setExpiryDate" else "reseller.setExpiryDate", input)
+    }
+
     fun createAdmin(role: String, name: String, tenantId: Long?, loginId: String, password: String, email: String?) = mutate(role, "create-admin") { client ->
         val input = JSONObject().put("name", name).putOptionalLong("tenantId", tenantId).put("loginId", loginId).put("password", password).putOptional("email", email).put("role", "admin")
         client.mutation(if (role == "owner") "superadmin.createAdmin" else "reseller.createAdmin", input)
@@ -227,7 +232,7 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
     }
 
     private fun JSONObject.putOptional(key: String, value: String?): JSONObject = apply {
-        if (value.isNullOrBlank()) put(key, JSONObject.NULL) else put(key, value)
+        if (!value.isNullOrBlank()) put(key, value)
     }
 
     private fun JSONObject.putOptionalLong(key: String, value: Long?): JSONObject = apply {

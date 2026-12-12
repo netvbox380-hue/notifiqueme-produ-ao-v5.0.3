@@ -232,6 +232,8 @@ private fun NotifiqueMeApp(
         onManagementCreateTenant = { name, slug, plan, months -> signedInRole?.let { managementModel.createTenant(it, name, slug, plan, months) } },
         onManagementRenewTenant = { tenantId, months -> signedInRole?.let { managementModel.renewTenant(it, tenantId, months) } },
         onManagementDeleteTenant = { tenantId -> signedInRole?.let { managementModel.deleteTenant(it, tenantId) } },
+        onManagementUpdateTenant = { id, name, plan, status -> signedInRole?.let { managementModel.updateTenant(it, id, name, plan, status) } },
+        onManagementSetTenantExpiry = { id, expiresAt -> signedInRole?.let { managementModel.setTenantExpiry(it, id, expiresAt) } },
         onManagementCreateAdmin = { name, tenantId, login, password, email -> signedInRole?.let { managementModel.createAdmin(it, name, tenantId, login, password, email) } },
         onManagementDeleteAdmin = { id -> signedInRole?.let { managementModel.deleteAdmin(it, id) } },
         onManagementResetAdminPassword = { id, password -> signedInRole?.let { managementModel.resetAdminPassword(it, id, password) } },
@@ -331,6 +333,8 @@ internal fun AuthContent(
     onManagementCreateTenant: (String, String, String, Long) -> Unit = { _, _, _, _ -> },
     onManagementRenewTenant: (Long, Long) -> Unit = { _, _ -> },
     onManagementDeleteTenant: (Long) -> Unit = {},
+    onManagementUpdateTenant: (Long, String?, String?, String?) -> Unit = { _, _, _, _ -> },
+    onManagementSetTenantExpiry: (Long, String?) -> Unit = { _, _ -> },
     onManagementCreateAdmin: (String, Long?, String, String, String?) -> Unit = { _, _, _, _, _ -> },
     onManagementDeleteAdmin: (Long) -> Unit = {},
     onManagementResetAdminPassword: (Long, String) -> Unit = { _, _ -> },
@@ -559,6 +563,8 @@ internal fun AuthContent(
                                         onManagementCreateTenant,
                                         onManagementRenewTenant,
                                         onManagementDeleteTenant,
+                                        onManagementUpdateTenant,
+                                        onManagementSetTenantExpiry,
                                         onManagementCreateAdmin,
                                         onManagementDeleteAdmin,
                                         onManagementResetAdminPassword,
@@ -670,6 +676,8 @@ private fun NativeManagementContent(
     onCreateTenant: (String, String, String, Long) -> Unit,
     onRenewTenant: (Long, Long) -> Unit,
     onDeleteTenant: (Long) -> Unit,
+    onUpdateTenant: (Long, String?, String?, String?) -> Unit,
+    onSetTenantExpiry: (Long, String?) -> Unit,
     onCreateAdmin: (String, Long?, String, String, String?) -> Unit,
     onDeleteAdmin: (Long) -> Unit,
     onResetAdminPassword: (Long, String) -> Unit,
@@ -682,6 +690,12 @@ private fun NativeManagementContent(
     var renewTenantId by remember { mutableStateOf<Long?>(null) }
     var renewMonths by remember { mutableStateOf("1") }
     var deleteTenantId by remember { mutableStateOf<Long?>(null) }
+    var editTenantId by remember { mutableStateOf<Long?>(null) }
+    var editName by remember { mutableStateOf("") }
+    var editPlan by remember { mutableStateOf("") }
+    var editStatus by remember { mutableStateOf("") }
+    var expiryTenantId by remember { mutableStateOf<Long?>(null) }
+    var expiryDate by remember { mutableStateOf("") }
     var createAdminOpen by remember { mutableStateOf(false) }
     var adminName by remember { mutableStateOf("") }
     var adminTenantId by remember { mutableStateOf("") }
@@ -720,6 +734,29 @@ private fun NativeManagementContent(
         text = { Text("A remoção rebaixa usuários vinculados e não pode ser desfeita pelo aplicativo.") },
         confirmButton = { Button(onClick = { onDeleteTenant(id); deleteTenantId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Remover") } },
         dismissButton = { OutlinedButton(onClick = { deleteTenantId = null }) { Text("Cancelar") } },
+    ) }
+    editTenantId?.let { id -> AlertDialog(
+        onDismissRequest = { editTenantId = null }, title = { Text("Editar cliente") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(editName, { editName = it }, label = { Text("Nome (opcional)") }, singleLine = true)
+            OutlinedTextField(editPlan, { editPlan = it }, label = { Text("Plano: basic, pro ou enterprise") }, singleLine = true)
+            OutlinedTextField(editStatus, { editStatus = it }, label = { Text("Status: active, suspended ou expired") }, singleLine = true)
+        } },
+        confirmButton = { Button(onClick = {
+            val plan = editPlan.trim().takeIf { it in setOf("basic", "pro", "enterprise") }
+            val status = editStatus.trim().takeIf { it in setOf("active", "suspended", "expired") }
+            onUpdateTenant(id, editName.trim().ifBlank { null }, plan, status); editTenantId = null
+        }) { Text("Salvar") } },
+        dismissButton = { OutlinedButton(onClick = { editTenantId = null }) { Text("Cancelar") } },
+    ) }
+    expiryTenantId?.let { id -> AlertDialog(
+        onDismissRequest = { expiryTenantId = null }, title = { Text("Vencimento") },
+        text = { OutlinedTextField(expiryDate, { expiryDate = it.take(10) }, label = { Text("Data UTC AAAA-MM-DD; vazio remove") }, singleLine = true) },
+        confirmButton = { Button(onClick = {
+            val value = expiryDate.trim().takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }?.plus("T00:00:00.000Z")
+            if (expiryDate.isBlank() || value != null) { onSetTenantExpiry(id, value); expiryTenantId = null }
+        }) { Text("Salvar") } },
+        dismissButton = { OutlinedButton(onClick = { expiryTenantId = null }) { Text("Cancelar") } },
     ) }
     if (createAdminOpen) AlertDialog(
         onDismissRequest = { createAdminOpen = false }, title = { Text("Novo administrador") },
@@ -789,6 +826,8 @@ private fun NativeManagementContent(
                                     row.meta?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                     if (section.title.startsWith("Clientes")) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { editName = ""; editPlan = ""; editStatus = ""; editTenantId = row.id }) { Text("Editar") }
+                                            OutlinedButton(onClick = { expiryDate = ""; expiryTenantId = row.id }) { Text("Vencimento") }
                                             OutlinedButton(onClick = { renewMonths = "1"; renewTenantId = row.id }) { Text("Renovar") }
                                             OutlinedButton(onClick = { deleteTenantId = row.id }) { Text("Remover") }
                                         }
