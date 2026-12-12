@@ -323,7 +323,9 @@ class AuthContentTest {
         compose.onNodeWithText("{\"email\":\"redacted\"}").assertIsDisplayed()
         compose.onNodeWithText("Buscar nos logs").performTextInput("group.created")
         compose.onNodeWithText("user.updated").assertDoesNotExist()
-        compose.onNodeWithText("group.created").assertIsDisplayed()
+        // The filter field and the matching card both expose the query as text.
+        compose.onAllNodesWithText("group.created").assertCountEquals(2)
+        compose.onNodeWithText("Entidade: group #8").assertIsDisplayed()
         compose.onNodeWithText("Anterior").performClick()
         compose.onNodeWithText("Próxima").performClick()
         compose.runOnIdle { assertEquals(1, previousCalls); assertEquals(1, nextCalls) }
