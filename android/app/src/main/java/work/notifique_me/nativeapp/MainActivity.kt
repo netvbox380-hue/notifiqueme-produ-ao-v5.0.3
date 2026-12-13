@@ -928,7 +928,10 @@ private fun NativeManagementContent(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("owner-edit-admin"),
                     ) { Text("Editar admin") }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     NativeManagementMetric("Clientes", state.stats.totalTenants)
                     NativeManagementMetric("Usuários", state.stats.totalUsers)
                     NativeManagementMetric("Notificações", state.stats.totalNotifications)
