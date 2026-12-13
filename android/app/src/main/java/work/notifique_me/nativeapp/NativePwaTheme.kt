@@ -1,53 +1,56 @@
 package work.notifique_me.nativeapp
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
 
-private val PwaBlack = Color(0xFF000000)
-private val PwaCard = Color(0xFF262626)
-private val PwaPrimary = Color(0xFFFF3A2D)
-private val PwaPrimaryHover = Color(0xFFFF665B)
-private val PwaMuted = Color(0xFF404040)
-private val PwaMutedText = Color(0xFFA6A6A6)
-private val PwaBorder = Color(0xFF333333)
-private val PwaWhite = Color(0xFFFFFFFF)
-
+/**
+ * Material colour scheme derived from the PWA CSS variables (Pwa object).
+ * Keeping this mapping central guarantees that every Material component
+ * (dialogs, text fields, progress indicators) uses the same palette.
+ */
 internal val NotifiqueMePwaColorScheme = darkColorScheme(
-    primary = PwaPrimary,
-    onPrimary = PwaWhite,
-    primaryContainer = PwaPrimary,
-    onPrimaryContainer = PwaWhite,
-    secondary = PwaPrimaryHover,
-    onSecondary = PwaWhite,
-    background = PwaBlack,
-    onBackground = PwaWhite,
-    surface = PwaBlack,
-    onSurface = PwaWhite,
-    surfaceVariant = PwaCard,
-    onSurfaceVariant = Color(0xFFE0E0E0),
-    outline = PwaBorder,
-    outlineVariant = PwaMuted,
-    error = PwaPrimary,
-    onError = PwaWhite,
+    primary = Pwa.Primary,
+    onPrimary = Pwa.Foreground,
+    primaryContainer = Pwa.Primary,
+    onPrimaryContainer = Pwa.Foreground,
+    secondary = Pwa.PrimaryHover,
+    onSecondary = Pwa.Foreground,
+    secondaryContainer = Pwa.Secondary,
+    onSecondaryContainer = Pwa.SecondaryForeground,
+    background = Pwa.Background,
+    onBackground = Pwa.Foreground,
+    surface = Pwa.Background,
+    onSurface = Pwa.Foreground,
+    surfaceVariant = Pwa.Card,
+    onSurfaceVariant = Pwa.Foreground,
+    outline = Pwa.Border,
+    outlineVariant = Pwa.Muted,
+    error = Pwa.Primary,
+    onError = Pwa.Foreground,
 )
 
-private val PwaTypography = Typography().let { base ->
-    base.copy(
-        headlineLarge = base.headlineLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-        headlineMedium = base.headlineMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-        headlineSmall = base.headlineSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-        titleLarge = base.titleLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-        titleMedium = base.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-    )
-}
+private val PwaTypography = Typography(
+    headlineLarge = TextStyle(fontFamily = Pwa.Mono, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 40.sp),
+    headlineMedium = TextStyle(fontFamily = Pwa.Mono, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp),
+    headlineSmall = TextStyle(fontFamily = Pwa.Mono, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp),
+    titleLarge = TextStyle(fontFamily = Pwa.Mono, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp),
+    titleMedium = TextStyle(fontFamily = Pwa.Mono, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp),
+    titleSmall = TextStyle(fontFamily = Pwa.Sans, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+    bodyLarge = TextStyle(fontFamily = Pwa.Sans, fontSize = 16.sp, lineHeight = 24.sp),
+    bodyMedium = TextStyle(fontFamily = Pwa.Sans, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontFamily = Pwa.Sans, fontSize = 12.sp, lineHeight = 16.sp),
+    labelLarge = TextStyle(fontFamily = Pwa.Sans, fontWeight = FontWeight.Medium, fontSize = 14.sp),
+    labelMedium = TextStyle(fontFamily = Pwa.Sans, fontWeight = FontWeight.Medium, fontSize = 12.sp),
+    labelSmall = TextStyle(fontFamily = Pwa.Sans, fontWeight = FontWeight.Medium, fontSize = 11.sp),
+)
 
 @Composable
 internal fun NotifiqueMePwaTheme(content: @Composable () -> Unit) {

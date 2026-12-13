@@ -1,0 +1,664 @@
+package work.notifique_me.nativeapp
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Business
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import work.notifique_me.nativeapp.auth.AuthScreenState
+import work.notifique_me.nativeapp.auth.NativeAdminAttachment
+import work.notifique_me.nativeapp.auth.NativeAdminUiState
+import work.notifique_me.nativeapp.auth.NativeBillingUiState
+import work.notifique_me.nativeapp.auth.NativeDashboardUiState
+import work.notifique_me.nativeapp.auth.NativeFeedbackPreset
+import work.notifique_me.nativeapp.auth.NativeInboxAttachment
+import work.notifique_me.nativeapp.auth.NativeLogsUiState
+import work.notifique_me.nativeapp.auth.NativeManagementUiState
+import work.notifique_me.nativeapp.auth.NativeMarketingUiState
+import work.notifique_me.nativeapp.auth.NativeMessagesUiState
+import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
+import work.notifique_me.nativeapp.auth.NativeSecurityUiState
+
+internal data class NativeAppActions(
+    val onMessagesRefresh: () -> Unit = {},
+    val onMessagesPreviousPage: () -> Unit = {},
+    val onMessagesNextPage: () -> Unit = {},
+    val onMessagesPurge: (String, String?, String?, Int?) -> Unit = { _, _, _, _ -> },
+    val onMessagesSearch: (String) -> Unit = { _ -> },
+    val onMessageDetails: (Long) -> Unit = { _ -> },
+    val onCloseMessageDetails: () -> Unit = {},
+    val onOpenAttachment: (NativeInboxAttachment) -> Unit = { _ -> },
+    val onCloseAttachmentPreview: () -> Unit = {},
+    val onDashboardRefresh: () -> Unit = {},
+    val onManagementRefresh: () -> Unit = {},
+    val onManagementCreateTenant: (String, String, String, Long) -> Unit = { _, _, _, _ -> },
+    val onManagementRenewTenant: (Long, Long) -> Unit = { _, _ -> },
+    val onManagementDeleteTenant: (Long) -> Unit = { _ -> },
+    val onManagementUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    val onManagementUploadLogo: (Long, String, String, String) -> Unit = { _, _, _, _ -> },
+    val onManagementSetTenantExpiry: (Long, String?) -> Unit = { _, _ -> },
+    val onManagementCreateAdmin: (String, Long?, String, String, String?) -> Unit = { _, _, _, _, _ -> },
+    val onManagementUpdateAdmin: (Long, String?, String?, Long?, String?) -> Unit = { _, _, _, _, _ -> },
+    val onManagementDeleteAdmin: (Long) -> Unit = { _ -> },
+    val onManagementResetAdminPassword: (Long, String) -> Unit = { _, _ -> },
+    val onAdminRefresh: () -> Unit = {},
+    val onAdminCreateUser: (String, String, String, String?, Long?) -> Unit = { _, _, _, _, _ -> },
+    val onAdminUpdateUser: (Long, String, String?) -> Unit = { _, _, _ -> },
+    val onAdminDeleteUser: (Long) -> Unit = { _ -> },
+    val onAdminCreateGroup: (String, String?) -> Unit = { _, _ -> },
+    val onAdminUpdateGroup: (Long, String, String?) -> Unit = { _, _, _ -> },
+    val onAdminDeleteGroup: (Long) -> Unit = { _ -> },
+    val onAdminLoadMembers: (Long) -> Unit = { _ -> },
+    val onAdminSaveMembers: (Long, Set<Long>) -> Unit = { _, _ -> },
+    val onAdminLoadUserGroups: (Long) -> Unit = { _ -> },
+    val onAdminSaveUserGroups: (Long, Set<Long>) -> Unit = { _, _ -> },
+    val onAdminClearMembers: () -> Unit = {},
+    val onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>) -> Unit = { _, _, _, _, _, _ -> },
+    val onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
+    val onAdminRemoveAttachment: (Long) -> Unit = { _ -> },
+    val onSchedulesRefresh: () -> Unit = {},
+    val onSchedulesCreate: (String, String, String, String, Set<Long>, String, String, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    val onSchedulesUpdate: (Long, String, String, String, String, Set<Long>, String, String, String?, Boolean?) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    val onSchedulesToggle: (Long, Boolean) -> Unit = { _, _ -> },
+    val onSchedulesDelete: (Long) -> Unit = { _ -> },
+    val onSchedulesTimeline: (Long) -> Unit = { _ -> },
+    val onSchedulesCloseTimeline: () -> Unit = {},
+    val onLogsRefresh: () -> Unit = {},
+    val onLogsPrevious: () -> Unit = {},
+    val onLogsNext: () -> Unit = {},
+    val onSecurityRefresh: () -> Unit = {},
+    val onSecurityRevokeDevice: (Long) -> Unit = { _ -> },
+    val onSecurityRevokeAll: () -> Unit = {},
+    val onSecurityRegenerateKey: (Boolean) -> Unit = { _ -> },
+    val onSecurityHideGeneratedKey: () -> Unit = {},
+    val onMarketingRefresh: () -> Unit = {},
+    val onMarketingSelectSegment: (String) -> Unit = { _ -> },
+    val onMarketingCreateTemplate: (String, String, String?, String, String) -> Unit = { _, _, _, _, _ -> },
+    val onMarketingDuplicateTemplate: (Long) -> Unit = { _ -> },
+    val onMarketingRemoveTemplate: (Long) -> Unit = { _ -> },
+    val onMarketingSaveFeedback: (List<work.notifique_me.nativeapp.auth.NativeFeedbackPreset>) -> Unit = { _ -> },
+    val onBillingRefresh: () -> Unit = {},
+    val onBillingPlanCheckout: (String) -> Unit = { _ -> },
+    val onBillingCreditCheckout: (String) -> Unit = { _ -> },
+    val onAdminSectionChanged: (String) -> Unit = { _ -> },
+    val onNavigate: (NativePage) -> Unit = { _ -> },
+)
+
+/** Inner padding of DashboardLayout `<main className="p-3 md:p-6">`. */
+internal fun pwaMainPadding(window: PwaWindowInfo) = if (window.compact) 12.dp else 24.dp
+
+/**
+ * Scrollable page body that mirrors the PWA main area. Pages that manage their own
+ * scrolling (inbox, conversation split view) use [PwaFillPage] instead.
+ */
+@Composable
+internal fun PwaPage(
+    window: PwaWindowInfo,
+    spacing: androidx.compose.ui.unit.Dp = 24.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(pwaMainPadding(window)),
+        verticalArrangement = Arrangement.spacedBy(spacing),
+        content = content,
+    )
+}
+
+/** Non-scrolling page body for pages with their own list/detail scrolling. */
+@Composable
+internal fun PwaFillPage(window: PwaWindowInfo, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(pwaMainPadding(window)),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        content = content,
+    )
+}
+
+@Composable
+internal fun NativeSignedOutContent(
+    state: AuthScreenState,
+    onLogin: (String, String) -> Unit,
+    onAuthorize: (String) -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    Box(
+        Modifier.fillMaxSize().background(Pwa.Background).padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.widthIn(max = 448.dp).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.pwa_logo),
+                contentDescription = null,
+                modifier = Modifier.size(96.dp),
+            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PwaText("NOTIFIQUE-ME", style = Pwa.H1.copy(fontWeight = FontWeight.Bold), color = Pwa.Foreground)
+                PwaText("Sistema de notificações", style = Pwa.BodySm, color = Pwa.MutedForeground)
+            }
+            when (state) {
+                AuthScreenState.Loading -> PwaLoadingRow("Verificando sessão…")
+                AuthScreenState.Unconfigured -> BrutalistCard {
+                    PwaText("Servidor não configurado", style = Pwa.H3)
+                    Spacer(Modifier.height(8.dp))
+                    PwaText("Este aplicativo não tem uma URL de API válida. Reinstale a versão oficial.", style = Pwa.BodySm, color = Pwa.MutedForeground)
+                }
+                is AuthScreenState.Login -> LoginCard(state.error, onLogin)
+                is AuthScreenState.Challenge -> ChallengeCard(state, onAuthorize, onCancel)
+                is AuthScreenState.Blocked -> BrutalistCard {
+                    PwaText("Acesso bloqueado", style = Pwa.H3)
+                    Spacer(Modifier.height(8.dp))
+                    PwaText(state.message, style = Pwa.BodySm, color = Pwa.Primary)
+                    Spacer(Modifier.height(16.dp))
+                    PwaPrimaryButton(
+                        text = if (state.logoutPending) "Saindo…" else "Sair",
+                        onClick = onLogout,
+                        enabled = !state.logoutPending,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (state.logoutPending) {
+                        Spacer(Modifier.height(8.dp))
+                        PwaTextButton("Tentar novamente", onRetry)
+                    }
+                }
+                is AuthScreenState.SignedIn -> PwaLoadingRow("Abrindo painel…")
+            }
+            PwaText("Problemas para entrar? Contate seu administrador.", style = Pwa.BodyXs, color = Pwa.MutedForeground)
+        }
+    }
+}
+
+@Composable
+private fun LoginCard(error: String?, onLogin: (String, String) -> Unit) {
+    var login by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    BrutalistCard(modifier = Modifier.fillMaxWidth()) {
+        PwaText("ENTRAR", style = Pwa.H3)
+        Spacer(Modifier.height(16.dp))
+        PwaTextField(
+            value = login,
+            onValueChange = { login = it.take(254) },
+            label = "Usuário ou e-mail",
+            modifier = Modifier.testTag("login-id"),
+        )
+        Spacer(Modifier.height(12.dp))
+        PwaTextField(
+            value = password,
+            onValueChange = { password = it.take(1024) },
+            label = "Senha",
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.testTag("login-password"),
+        )
+        error?.let {
+            Spacer(Modifier.height(12.dp))
+            PwaText(it, style = Pwa.BodySm, color = Pwa.Primary)
+        }
+        Spacer(Modifier.height(16.dp))
+        PwaPrimaryButton(
+            text = "Entrar",
+            onClick = { val secret = password; password = ""; onLogin(login, secret) },
+            enabled = login.isNotBlank() && password.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun ChallengeCard(state: AuthScreenState.Challenge, authorize: (String) -> Unit, cancel: () -> Unit) {
+    var key by remember { mutableStateOf("") }
+    BrutalistCard(modifier = Modifier.fillMaxWidth()) {
+        PwaText("AUTORIZAR APARELHO", style = Pwa.H3)
+        Spacer(Modifier.height(12.dp))
+        if (state.challenge.setupRequired) {
+            PwaText("Guarde sua chave em local seguro. Ela não será exibida novamente pelo servidor.", style = Pwa.BodySm, color = Pwa.MutedForeground)
+            Spacer(Modifier.height(8.dp))
+            PwaText(state.challenge.initialAuthorizationKey ?: "Chave indisponível", style = Pwa.BodySm.copy(fontWeight = FontWeight.Bold))
+        } else {
+            PwaText("Informe sua chave administrativa para continuar.", style = Pwa.BodySm, color = Pwa.MutedForeground)
+        }
+        Spacer(Modifier.height(12.dp))
+        PwaTextField(
+            value = key,
+            onValueChange = { key = it.take(64) },
+            label = "Chave de autorização",
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.testTag("device-key"),
+        )
+        state.error?.let {
+            Spacer(Modifier.height(12.dp))
+            PwaText(it, style = Pwa.BodySm, color = Pwa.Primary)
+        }
+        Spacer(Modifier.height(16.dp))
+        PwaPrimaryButton(
+            text = "Autorizar",
+            onClick = { val secret = key; key = ""; authorize(secret) },
+            enabled = key.length >= 8,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        PwaOutlineButton("Cancelar", cancel, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+internal fun NativeSignedInContent(
+    page: NativePage,
+    user: AuthScreenState.SignedIn,
+    window: PwaWindowInfo,
+    dashboardState: NativeDashboardUiState,
+    messagesState: NativeMessagesUiState,
+    managementState: NativeManagementUiState,
+    adminState: NativeAdminUiState,
+    schedulesState: NativeSchedulesUiState,
+    logsState: NativeLogsUiState,
+    securityState: NativeSecurityUiState,
+    marketingState: NativeMarketingUiState,
+    billingState: NativeBillingUiState,
+    shellInfo: NativeShellInfo?,
+    actions: NativeAppActions,
+) {
+    when (page) {
+        NativePage.Dashboard -> NativeDashboardPage(dashboardState, user, shellInfo, window, actions)
+        NativePage.Users -> {
+            if (user.role == "reseller") {
+                NativeManagementPage("reseller", managementState, window, actions)
+            } else {
+                PwaPage(window) {
+                    PwaPageHeader("USUÁRIOS", "Gerencie os usuários do seu tenant.", compact = window.compact)
+                    NativeAdminContent(
+                        state = adminState,
+                        onRefresh = actions.onAdminRefresh,
+                        onCreateUser = actions.onAdminCreateUser,
+                        onUpdateUser = actions.onAdminUpdateUser,
+                        onDeleteUser = actions.onAdminDeleteUser,
+                        onCreateGroup = actions.onAdminCreateGroup,
+                        onUpdateGroup = actions.onAdminUpdateGroup,
+                        onDeleteGroup = actions.onAdminDeleteGroup,
+                        onLoadMembers = actions.onAdminLoadMembers,
+                        onSaveMembers = actions.onAdminSaveMembers,
+                        onLoadUserGroups = actions.onAdminLoadUserGroups,
+                        onSaveUserGroups = actions.onAdminSaveUserGroups,
+                        onClearMembers = actions.onAdminClearMembers,
+                        onSendNotification = actions.onAdminSendNotification,
+                        onUploadAttachment = actions.onAdminUploadAttachment,
+                        onRemoveAttachment = actions.onAdminRemoveAttachment,
+                        initialTab = "users",
+                        showTabs = false,
+                    )
+                }
+            }
+        }
+        NativePage.Groups -> PwaPage(window) {
+            PwaPageHeader("GRUPOS", "Organize usuários em grupos de entrega.", compact = window.compact)
+            NativeAdminContent(
+                state = adminState,
+                onRefresh = actions.onAdminRefresh,
+                onCreateUser = actions.onAdminCreateUser,
+                onUpdateUser = actions.onAdminUpdateUser,
+                onDeleteUser = actions.onAdminDeleteUser,
+                onCreateGroup = actions.onAdminCreateGroup,
+                onUpdateGroup = actions.onAdminUpdateGroup,
+                onDeleteGroup = actions.onAdminDeleteGroup,
+                onLoadMembers = actions.onAdminLoadMembers,
+                onSaveMembers = actions.onAdminSaveMembers,
+                onLoadUserGroups = actions.onAdminLoadUserGroups,
+                onSaveUserGroups = actions.onAdminSaveUserGroups,
+                onClearMembers = actions.onAdminClearMembers,
+                onSendNotification = actions.onAdminSendNotification,
+                onUploadAttachment = actions.onAdminUploadAttachment,
+                onRemoveAttachment = actions.onAdminRemoveAttachment,
+                initialTab = "groups",
+                showTabs = false,
+            )
+        }
+        NativePage.Messages -> PwaPage(window) {
+            PwaPageHeader("MENSAGENS", "Envie notificações para usuários, grupos ou todos.", compact = window.compact)
+            NativeComposerPage(
+                state = adminState,
+                onRefresh = actions.onAdminRefresh,
+                onSend = actions.onAdminSendNotification,
+                onUpload = actions.onAdminUploadAttachment,
+                onRemoveAttachment = actions.onAdminRemoveAttachment,
+            )
+        }
+        NativePage.Conversations -> PwaPage(window) {
+            PwaPageHeader("CONVERSAS", "Acompanhe as conversas enviadas e as leituras.", compact = window.compact)
+            NativeMessagesContent(
+                state = messagesState,
+                onRefresh = actions.onMessagesRefresh,
+                onPreviousPage = actions.onMessagesPreviousPage,
+                onNextPage = actions.onMessagesNextPage,
+                onPurge = actions.onMessagesPurge,
+                onOpenDetails = actions.onMessageDetails,
+                onCloseDetails = actions.onCloseMessageDetails,
+                onOpenAttachment = actions.onOpenAttachment,
+                onCloseAttachmentPreview = actions.onCloseAttachmentPreview,
+            )
+        }
+        NativePage.Marketing -> PwaPage(window) {
+            PwaPageHeader("CENTRAL DE MARKETING", "Templates, segmentos e feedbacks.", compact = window.compact)
+            NativeMarketingContent(
+                state = marketingState,
+                onRefresh = actions.onMarketingRefresh,
+                onSelectSegment = actions.onMarketingSelectSegment,
+                onCreateTemplate = actions.onMarketingCreateTemplate,
+                onDuplicateTemplate = actions.onMarketingDuplicateTemplate,
+                onRemoveTemplate = actions.onMarketingRemoveTemplate,
+                onSaveFeedback = actions.onMarketingSaveFeedback,
+            )
+        }
+        NativePage.Referrals -> PwaPage(window) {
+            PwaPageHeader("INDICAÇÕES", "Convide novos clientes e acompanhe o status.", compact = window.compact)
+            NativeReferralsPage(window)
+        }
+        NativePage.Schedule -> PwaPage(window) {
+            PwaPageHeader("AGENDAMENTOS", "Programe notificações para envio automático.", compact = window.compact)
+            NativeSchedulesContent(
+                state = schedulesState,
+                onRefresh = actions.onSchedulesRefresh,
+                onCreate = actions.onSchedulesCreate,
+                onUpdate = actions.onSchedulesUpdate,
+                onToggle = actions.onSchedulesToggle,
+                onDelete = actions.onSchedulesDelete,
+                onTimeline = actions.onSchedulesTimeline,
+                onCloseTimeline = actions.onSchedulesCloseTimeline,
+            )
+        }
+        NativePage.History -> PwaPage(window) {
+            PwaPageHeader("HISTÓRICO", "Histórico completo de entregas, leituras e anexos.", compact = window.compact)
+            NativeMessagesContent(
+                state = messagesState,
+                onRefresh = actions.onMessagesRefresh,
+                onPreviousPage = actions.onMessagesPreviousPage,
+                onNextPage = actions.onMessagesNextPage,
+                onPurge = actions.onMessagesPurge,
+                onOpenDetails = actions.onMessageDetails,
+                onCloseDetails = actions.onCloseMessageDetails,
+                onOpenAttachment = actions.onOpenAttachment,
+                onCloseAttachmentPreview = actions.onCloseAttachmentPreview,
+                onHistorySearch = actions.onMessagesSearch,
+            )
+        }
+        NativePage.Logs -> PwaPage(window) {
+            PwaPageHeader("LOGS", "Registro de atividades e eventos de entrega.", compact = window.compact)
+            NativeLogsContent(
+                state = logsState,
+                onRefresh = actions.onLogsRefresh,
+                onPrevious = actions.onLogsPrevious,
+                onNext = actions.onLogsNext,
+            )
+        }
+        NativePage.Subscription -> PwaPage(window) {
+            PwaPageHeader("PLANO & COBRANÇA", "Plano atual, créditos e histórico de cobrança.", compact = window.compact)
+            NativeBillingContent(
+                state = billingState,
+                onRefresh = actions.onBillingRefresh,
+                onPlanCheckout = actions.onBillingPlanCheckout,
+                onCreditCheckout = actions.onBillingCreditCheckout,
+            )
+        }
+        NativePage.Security -> PwaPage(window) {
+            PwaPageHeader("SEGURANÇA", "Dispositivos autorizados e chaves de acesso.", compact = window.compact)
+            NativeSecurityContent(
+                state = securityState,
+                onRefresh = actions.onSecurityRefresh,
+                onRevokeDevice = actions.onSecurityRevokeDevice,
+                onRevokeAllDevices = actions.onSecurityRevokeAll,
+                onRegenerateKey = actions.onSecurityRegenerateKey,
+                onHideGeneratedKey = actions.onSecurityHideGeneratedKey,
+            )
+        }
+        NativePage.OwnerArea -> NativeManagementPage(
+            managerRole = if (user.role == "reseller") "reseller" else "owner",
+            state = managementState,
+            window = window,
+            actions = actions,
+        )
+        NativePage.Inbox -> PwaEmptyState("Abrindo notificações…")
+    }
+}
+
+@Composable
+private fun NativeManagementPage(
+    managerRole: String,
+    state: NativeManagementUiState,
+    window: PwaWindowInfo,
+    actions: NativeAppActions,
+) {
+    PwaPage(window) {
+        PwaPageHeader(
+            title = if (managerRole == "reseller") "ÁREA DA REVENDA" else "ÁREA DO DONO",
+            subtitle = if (managerRole == "reseller") "Gerencie os clientes e administradores da sua revenda." else "Gestão global de clientes, administradores e assinaturas.",
+            compact = window.compact,
+        )
+        NativeManagementContent(
+            managerRole = managerRole,
+            state = state,
+            onRefresh = actions.onManagementRefresh,
+            onCreateTenant = actions.onManagementCreateTenant,
+            onRenewTenant = actions.onManagementRenewTenant,
+            onDeleteTenant = actions.onManagementDeleteTenant,
+            onUpdateTenant = actions.onManagementUpdateTenant,
+            onUploadLogo = actions.onManagementUploadLogo,
+            onSetTenantExpiry = actions.onManagementSetTenantExpiry,
+            onCreateAdmin = actions.onManagementCreateAdmin,
+            onUpdateAdmin = actions.onManagementUpdateAdmin,
+            onDeleteAdmin = actions.onManagementDeleteAdmin,
+            onResetAdminPassword = actions.onManagementResetAdminPassword,
+        )
+    }
+}
+
+@Composable
+private fun NativeReferralsPage(window: PwaWindowInfo) {
+    BrutalistCard {
+        PwaText("PROGRAMA DE INDICAÇÕES", style = Pwa.H2)
+        Spacer(Modifier.height(8.dp))
+        PwaText(
+            "Cada indicação gera um link de convite com validade própria. O convidado cria a conta pelo link e você acompanha o status aqui.",
+            style = Pwa.BodySm,
+            color = Pwa.MutedForeground,
+        )
+    }
+}
+
+/** Dashboard exactly as client/src/pages/Dashboard.tsx (cards, banners and quick actions). */
+@Composable
+internal fun NativeDashboardPage(
+    state: NativeDashboardUiState,
+    user: AuthScreenState.SignedIn,
+    info: NativeShellInfo?,
+    window: PwaWindowInfo,
+    actions: NativeAppActions,
+) {
+    val isOwner = user.role == "owner"
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(pwaMainPadding(window) + 32.dp),
+    ) {
+        PwaPageHeader(title = "DASHBOARD", accentWidth = 128.dp, compact = window.compact)
+        Spacer(Modifier.height(16.dp))
+        Row {
+            PwaText("Bem-vindo, ", style = Pwa.Body, color = Pwa.MutedForeground)
+            PwaText(
+                text = if (isOwner) "Super Admin" else user.name.nativeDisplay("Admin"),
+                style = Pwa.Body.copy(fontWeight = FontWeight.Bold),
+                color = Pwa.Primary,
+            )
+            PwaText(
+                text = if (isOwner) "! Você tem acesso total ao sistema." else "! Marca/Tenant: ${info?.brandName.nativeDisplay("N/A")}",
+                style = Pwa.Body,
+                color = Pwa.MutedForeground,
+            )
+        }
+        if (isOwner) {
+            Spacer(Modifier.height(24.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Pwa.Primary.copy(alpha = 0.10f))
+                    .border(2.dp, Pwa.Primary)
+                    .padding(16.dp),
+            ) {
+                PwaText(
+                    text = "👑 Modo Super Admin: Você pode gerenciar todos os tenants, criar novos clientes e administradores.",
+                    style = Pwa.BodySm,
+                )
+            }
+        }
+        if (!isOwner && info != null) {
+            Spacer(Modifier.height(24.dp))
+            PwaSurface(background = Pwa.Secondary, borderColor = Pwa.Border, padding = 16.dp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Row {
+                            PwaText("Plano: ", style = Pwa.BodySm.copy(fontWeight = FontWeight.Bold))
+                            PwaText((info.plan ?: "—").uppercase(), style = Pwa.BodySm.copy(fontWeight = FontWeight.Bold), color = Pwa.Primary)
+                        }
+                        PwaText("Status: ${info.status.nativeDisplay("—")}", style = Pwa.BodyXs, color = Pwa.MutedForeground)
+                        info.supportPhone?.nativeDisplay()?.takeIf { it.isNotEmpty() }?.let {
+                            PwaText("Suporte: $it", style = Pwa.BodyXs, color = Pwa.MutedForeground)
+                        }
+                    }
+                    val days = info.daysRemaining
+                    if (days != null && days < 30) {
+                        PwaText("⚠️ $days dias restantes", style = Pwa.BodySm.copy(fontWeight = FontWeight.Bold), color = Pwa.Primary)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        when (state) {
+            NativeDashboardUiState.Hidden, NativeDashboardUiState.Loading -> PwaLoadingRow("Carregando indicadores…")
+            is NativeDashboardUiState.Failed -> PwaErrorPanel(state.message, actions.onDashboardRefresh)
+            is NativeDashboardUiState.Loaded -> {
+                val cards = if (isOwner) listOf(
+                    DashboardCard("Total de Clientes", state.totalTenants.toString(), "Tenants ativos", Icons.Outlined.Business, Pwa.Cyan),
+                    DashboardCard("Total de Usuários", state.totalUsers.toString(), "Em todos os tenants", Icons.Outlined.People, Pwa.Green),
+                    DashboardCard("Notificações Enviadas", state.totalNotifications.toString(), "Total no sistema", Icons.Outlined.Notifications, Pwa.Primary),
+                    DashboardCard("Seu Papel", "OWNER", "Super Administrador", Icons.Outlined.Shield, Pwa.Yellow),
+                ) else listOf(
+                    DashboardCard("Usuários do Tenant", state.users.toString(), "Usuários ativos", Icons.Outlined.People, Pwa.Green),
+                    DashboardCard("Notificações Enviadas", state.notifications.toString(), "Total enviadas", Icons.Outlined.Notifications, Pwa.Primary),
+                    DashboardCard("Agendamentos", state.pendingSchedules.toString(), "Pendentes de envio", Icons.Outlined.Schedule, Pwa.Yellow),
+                    DashboardCard("Taxa de Leitura", "${state.readRate}%", "Mensagens lidas", Icons.Outlined.CheckCircle, Pwa.Green),
+                )
+                val columns = when {
+                    window.expanded -> 4
+                    window.medium -> 2
+                    else -> 1
+                }
+                PwaGrid(cards, columns) { card ->
+                    PwaStatCard(card.title, card.value, card.subtitle, card.icon, card.color)
+                }
+            }
+        }
+        Spacer(Modifier.height(32.dp))
+        PwaSectionTitle("AÇÕES RÁPIDAS")
+        Spacer(Modifier.height(16.dp))
+        val quickActions = if (isOwner) listOf(
+            QuickAction("Gerenciar Clientes", "Criar e administrar tenants", Icons.Outlined.Business, NativePage.OwnerArea),
+            QuickAction("Assinaturas", "Renovar e gerenciar planos", Icons.Outlined.CalendarMonth, NativePage.Subscription),
+            QuickAction("Usuários", "Ver todos os usuários", Icons.Outlined.People, NativePage.Users),
+        ) else listOf(
+            QuickAction("Enviar mensagem", "Abrir nova conversa com seus usuários", Icons.Outlined.Send, NativePage.Messages),
+            QuickAction("Gerenciar Usuários", "Adicionar e remover", Icons.Outlined.People, NativePage.Users),
+            QuickAction("Agendar Envio", "Programar notificações", Icons.Outlined.Schedule, NativePage.Schedule),
+        )
+        PwaGrid(quickActions, if (window.compact) 1 else 3, gap = 16.dp) { action ->
+            BrutalistCard(
+                modifier = Modifier.clickable { actions.onNavigate(action.page) },
+                padding = 16.dp,
+            ) {
+                Icon(action.icon, contentDescription = null, tint = Pwa.Primary, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.height(8.dp))
+                PwaText(action.title, style = Pwa.Body.copy(fontWeight = FontWeight.Bold))
+                PwaText(action.subtitle, style = Pwa.BodyXs, color = Pwa.MutedForeground)
+            }
+        }
+        Spacer(Modifier.height(32.dp))
+        PwaSectionTitle("INFORMAÇÕES DA CONTA")
+        Spacer(Modifier.height(16.dp))
+        BrutalistCard {
+            PwaGrid(
+                listOf(
+                    "Nome" to user.name.nativeDisplay("N/A"),
+                    "Email" to user.email.nativeDisplay("N/A"),
+                    "Papel" to user.role.uppercase(),
+                    "Tenant ID" to (info?.tenantId?.toString() ?: "Sistema"),
+                ),
+                if (window.compact) 2 else 4,
+                gap = 16.dp,
+            ) { (label, value) ->
+                PwaField(
+                    label = label,
+                    value = value,
+                    valueColor = if (label == "Papel") Pwa.Primary else Pwa.Foreground,
+                )
+            }
+        }
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+private data class DashboardCard(
+    val title: String,
+    val value: String,
+    val subtitle: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val color: Color,
+)
+
+private data class QuickAction(
+    val title: String,
+    val subtitle: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val page: NativePage,
+)

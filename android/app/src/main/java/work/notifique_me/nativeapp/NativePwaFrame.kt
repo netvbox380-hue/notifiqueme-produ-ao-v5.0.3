@@ -9,120 +9,352 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.CardGiftcard
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import work.notifique_me.nativeapp.auth.AuthScreenState
 
+private val SidebarWidth = 256.dp // --sidebar-width: 16rem
+private val MobileDrawerWidth = 288.dp // --sidebar-width-mobile: 18rem
+
+/**
+ * Application shell reproduced from client/src/components/DashboardLayout.tsx:
+ * a fixed 16rem sidebar from the md breakpoint (768dp), and below it a sticky
+ * top bar with the drawer trigger, brand, account e-mail and the logout button.
+ */
 @Composable
 internal fun NativePwaFrame(
     user: AuthScreenState.SignedIn?,
-    selectedSection: String,
-    onNavigate: (String) -> Unit,
+    navItems: List<NativeNavItem>,
+    selected: NativePage,
+    info: NativeShellInfo?,
+    onNavigate: (NativePage) -> Unit,
     onLogout: () -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable (PwaWindowInfo) -> Unit,
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val compact = maxWidth < 700.dp
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Pwa.Background)
+            .windowInsetsPadding(WindowInsets.statusBars),
+    ) {
+        val window = PwaWindowInfo(maxWidth)
         if (user == null) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { content() }
-        } else if (compact) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                NativePwaMobileHeader(user = user, onLogout = onLogout)
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) { content() }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { content(window) }
+            return@BoxWithConstraints
+        }
+        if (window.compact) {
+            val drawerState = rememberDrawerState(DrawerValue.Closed)
+            val scope = rememberCoroutineScope()
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                scrimColor = Color.Black.copy(alpha = 0.7f),
+                drawerContent = {
+                    ModalDrawerSheet(
+                        drawerContainerColor = Pwa.Sidebar,
+                        drawerShape = PwaRect,
+                        modifier = Modifier.width(MobileDrawerWidth),
+                    ) {
+                        SidebarPanel(
+                            user = user,
+                            navItems = navItems,
+                            selected = selected,
+                            info = info,
+                            onNavigate = {
+                                onNavigate(it)
+                                scope.launch { drawerState.close() }
+                            },
+                            onLogout = onLogout,
+                        )
+                    }
+                },
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    MobileTopBar(user = user, info = info, onMenu = { scope.launch { drawerState.open() } }, onLogout = onLogout)
+                    Box(Modifier.weight(1f).fillMaxWidth()) { content(window) }
+                }
             }
         } else {
-            Row(modifier = Modifier.fillMaxSize()) {
-                NativePwaSidebar(user, selectedSection, onNavigate, onLogout)
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) { content() }
+            Row(Modifier.fillMaxSize()) {
+                SidebarPanel(
+                    user = user,
+                    navItems = navItems,
+                    selected = selected,
+                    info = info,
+                    onNavigate = onNavigate,
+                    onLogout = onLogout,
+                    modifier = Modifier.width(SidebarWidth).fillMaxHeight(),
+                )
+                Box(Modifier.weight(1f).fillMaxHeight()) { content(window) }
             }
         }
     }
 }
 
 @Composable
-private fun NativePwaSidebar(
+private fun SidebarPanel(
     user: AuthScreenState.SignedIn,
-    selectedSection: String,
-    onNavigate: (String) -> Unit,
+    navItems: List<NativeNavItem>,
+    selected: NativePage,
+    info: NativeShellInfo?,
+    onNavigate: (NativePage) -> Unit,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val brandColor = info?.brandPrimaryColor?.let(::parseHexColor)
+    val brandName = info?.brandName?.nativeDisplay(NATIVE_BRAND_FALLBACK) ?: NATIVE_BRAND_FALLBACK
+    Column(modifier.fillMaxHeight().background(Pwa.Sidebar)) {
+        // SidebarHeader: border-b-2 p-4 with px-2 py-2 inner block.
+        Column(Modifier.fillMaxWidth().padding(16.dp).padding(horizontal = 8.dp, vertical = 8.dp)) {
+            if (brandColor != null) {
+                Box(Modifier.padding(bottom = 12.dp).height(6.dp).width(80.dp).background(brandColor))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BrandLogo(url = info?.brandLogoUrl, size = 48.dp, brandColor = brandColor)
+                Column(Modifier.weight(1f)) {
+                    PwaText(
+                        brandName,
+                        style = Pwa.H3.copy(fontSize = 20.sp, lineHeight = 24.sp),
+                        color = brandColor ?: Pwa.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    PwaText(nativePanelLabel(user.role), style = Pwa.BodyXs, color = Pwa.MutedForeground)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            RoleBadge(user.role)
+        }
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Pwa.Border))
+        // SidebarContent: min-h-0 flex-1 overflow-y-auto p-2 / menu p-2.
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            navItems.forEach { item -> SidebarNavItem(item, selected == item.page) { onNavigate(item.page) } }
+        }
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Pwa.Border))
+        // SidebarFooter: border-t-2 p-4, safe area respected by the activity insets.
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(Modifier.padding(horizontal = 8.dp)) {
+                PwaText(user.name.nativeDisplay("Usuário"), style = Pwa.BodySm.copy(fontFamily = Pwa.Mono), color = Pwa.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PwaText(user.email.nativeDisplay(""), style = Pwa.BodyXs, color = Pwa.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                PwaText(user.role.nativeDisplay("user").uppercase(), style = Pwa.BodyXs.copy(fontWeight = FontWeight.Bold), color = Pwa.Primary)
+            }
+            info?.supportPhone?.nativeDisplay()?.takeIf { it.isNotEmpty() }?.let { phone ->
+                Spacer(Modifier.height(12.dp))
+                Column(Modifier.fillMaxWidth().border(2.dp, Pwa.Border).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PwaText("SUPORTE", style = Pwa.Caption.copy(fontWeight = FontWeight.Bold), color = Pwa.MutedForeground)
+                    PwaText(phone, style = Pwa.BodySm.copy(fontWeight = FontWeight.Medium), color = Pwa.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            LogoutButton(onLogout, fullWidth = true)
+        }
+    }
+}
+
+@Composable
+private fun SidebarNavItem(item: NativeNavItem, active: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp) // h-11
+            .background(if (active) Pwa.Primary else Color.Transparent)
+            .border(2.dp, if (active) Pwa.Primary else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            item.icon,
+            contentDescription = null,
+            tint = if (active) Color.White else if (item.ownerOnly) Pwa.Primary else Pwa.Foreground,
+            modifier = Modifier.size(20.dp),
+        )
+        PwaText(
+            item.label,
+            modifier = Modifier.weight(1f),
+            style = Pwa.Label.copy(fontWeight = if (item.ownerOnly) FontWeight.SemiBold else FontWeight.Medium),
+            color = if (active) Color.White else if (item.ownerOnly) Pwa.Primary else Pwa.Foreground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (item.ownerOnly) {
+            Icon(Icons.Outlined.Star, contentDescription = null, tint = if (active) Color.White else Pwa.Primary, modifier = Modifier.size(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun RoleBadge(role: String) {
+    val (background, foreground, icon) = when (role) {
+        "owner" -> Triple(Pwa.Primary, Color.White, Icons.Outlined.Star)
+        "reseller" -> Triple(Pwa.Muted, Pwa.Foreground, Icons.Outlined.Shield)
+        "admin" -> Triple(Pwa.Secondary, Pwa.SecondaryForeground, null)
+        else -> Triple(Pwa.Muted, Pwa.Foreground, null)
+    }
+    PwaBadge(nativeRoleBadge(role), background = background, foreground = foreground, icon = icon)
+}
+
+@Composable
+private fun MobileTopBar(
+    user: AuthScreenState.SignedIn,
+    info: NativeShellInfo?,
+    onMenu: () -> Unit,
     onLogout: () -> Unit,
 ) {
-    val items = when (user.role) {
-        "owner" -> listOf("dashboard" to "Dashboard", "management" to "Área do Dono")
-        "reseller" -> listOf("dashboard" to "Dashboard", "management" to "Área da Revenda")
-        "admin" -> listOf(
-            "dashboard" to "Dashboard", "admin" to "Usuários", "groups" to "Grupos",
-            "messages" to "Mensagens", "conversations" to "Conversas", "marketing" to "Central de Marketing",
-            "schedules" to "Agendamentos", "history" to "Histórico", "logs" to "Logs",
-            "billing" to "Plano & Cobrança", "security" to "Segurança",
-        )
-        else -> listOf("inbox" to "Minhas notificações")
-    }
-    Column(
-        modifier = Modifier.width(280.dp).fillMaxHeight().background(Color(0xFF0D0D0D)).border(2.dp, MaterialTheme.colorScheme.outline),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("N", modifier = Modifier.background(MaterialTheme.colorScheme.primary).padding(horizontal = 13.dp, vertical = 9.dp), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                Column {
-                    Text("NOTIFIQUE-ME", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(roleLabel(user.role), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+    val brandColor = info?.brandPrimaryColor?.let(::parseHexColor)
+    Column(Modifier.fillMaxWidth().background(Pwa.Background)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(onClick = onMenu, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Menu, contentDescription = "Abrir menu", tint = Pwa.Foreground)
             }
-            Text(
-                roleBadge(user.role),
-                modifier = Modifier.padding(top = 12.dp).background(if (user.role == "owner" || user.role == "admin") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 8.dp, vertical = 4.dp),
-                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp,
-            )
-        }
-        Spacer(Modifier.height(2.dp).fillMaxWidth().background(MaterialTheme.colorScheme.outline))
-        Column(modifier = Modifier.weight(1f).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            items.forEach { (key, label) ->
-                val active = selectedSection == key || (key == "admin" && selectedSection == "groups")
-                Row(
-                    modifier = Modifier.fillMaxWidth().background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent).clickable { onNavigate(key) }.padding(horizontal = 12.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("•", color = if (active) Color.White else MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 10.dp))
-                    Text(label, color = if (active) Color.White else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-                }
+            BrandLogo(url = info?.brandLogoUrl, size = 32.dp, brandColor = brandColor, borderWidth = 1.dp)
+            Column(Modifier.weight(1f)) {
+                PwaText(
+                    info?.brandName?.nativeDisplay(NATIVE_BRAND_FALLBACK) ?: NATIVE_BRAND_FALLBACK,
+                    style = Pwa.BodySm.copy(fontWeight = FontWeight.Bold),
+                    color = brandColor ?: Pwa.Foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                PwaText(user.email.nativeDisplay(""), style = Pwa.Caption, color = Pwa.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            PwaOutlineButton("Sair", onLogout)
         }
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(user.name.ifBlank { "Usuário" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-            Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            Text(user.role.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-            Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).clickable { onLogout() }.border(2.dp, MaterialTheme.colorScheme.outline).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("↪", color = MaterialTheme.colorScheme.onSurface)
-                Text("Sair da conta", modifier = Modifier.padding(start = 10.dp))
-            }
-        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Pwa.Border))
     }
 }
 
 @Composable
-private fun NativePwaMobileHeader(user: AuthScreenState.SignedIn, onLogout: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).border(2.dp, MaterialTheme.colorScheme.outline).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("N", modifier = Modifier.background(MaterialTheme.colorScheme.primary).padding(horizontal = 9.dp, vertical = 5.dp), color = Color.White, fontWeight = FontWeight.Bold)
-        Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
-            Text("NOTIFIQUE-ME", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
-                Text("Sair da conta", modifier = Modifier.clickable { onLogout() }.border(2.dp, MaterialTheme.colorScheme.outline).padding(horizontal = 10.dp, vertical = 7.dp), fontWeight = FontWeight.Bold)
+private fun LogoutButton(onLogout: () -> Unit, fullWidth: Boolean) {
+    Row(
+        modifier = Modifier
+            .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = 44.dp)
+            .border(2.dp, Pwa.Border)
+            .clickable(onClick = onLogout)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Outlined.Logout, contentDescription = null, tint = Pwa.Foreground, modifier = Modifier.size(18.dp))
+        PwaText("Sair", style = Pwa.Label, color = Pwa.Foreground)
     }
 }
 
-private fun roleLabel(role: String) = when (role) { "owner" -> "Super Admin Panel"; "reseller" -> "Reseller Panel"; "admin" -> "Admin Panel"; else -> "Área do usuário" }
-private fun roleBadge(role: String) = when (role) { "owner" -> "♛ OWNER"; "reseller" -> "✓ REVENDA"; "admin" -> "ADMIN"; else -> "USER" }
+@Composable
+private fun BrandLogo(url: String?, size: Dp, brandColor: Color?, borderWidth: Dp = 2.dp) {
+    val modifier = Modifier.size(size).background(Pwa.Background).border(borderWidth, Pwa.Border)
+    val resolved = url?.nativeDisplay()?.takeIf { it.isNotEmpty() }
+    if (resolved != null) {
+        AsyncImage(
+            model = resolved,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    } else {
+        androidx.compose.foundation.Image(
+            painter = painterResource(R.drawable.pwa_logo),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    }
+}
+
+/** Parses #RRGGBB / #RGB brand colours; invalid values fall back to the default theme. */
+internal fun parseHexColor(raw: String?): Color? {
+    val value = raw?.nativeDisplay()?.removePrefix("#") ?: return null
+    return when (value.length) {
+        6 -> runCatching { Color(android.graphics.Color.parseColor("#$value")) }.getOrNull()
+        3 -> runCatching {
+            val expanded = value.map { "$it$it" }.joinToString("")
+            Color(android.graphics.Color.parseColor("#$expanded"))
+        }.getOrNull()
+        else -> null
+    }
+}
+
+/** Small helper used by pages that need the same icon in headers. */
+internal fun nativePageIcon(page: NativePage): ImageVector = when (page) {
+    NativePage.Dashboard -> Icons.Outlined.Dashboard
+    NativePage.Users -> Icons.Outlined.People
+    NativePage.Groups -> Icons.Outlined.Groups
+    NativePage.Messages -> Icons.Outlined.Send
+    NativePage.Conversations -> Icons.Outlined.Forum
+    NativePage.Marketing -> Icons.Outlined.Campaign
+    NativePage.Referrals -> Icons.Outlined.CardGiftcard
+    NativePage.Schedule -> Icons.Outlined.CalendarMonth
+    NativePage.History -> Icons.Outlined.History
+    NativePage.Logs -> Icons.Outlined.Description
+    NativePage.Subscription -> Icons.Outlined.ShoppingCart
+    NativePage.Security -> Icons.Outlined.Shield
+    NativePage.OwnerArea -> Icons.Outlined.AdminPanelSettings
+    NativePage.Inbox -> Icons.Outlined.Notifications
+}

@@ -1,5 +1,8 @@
 package work.notifique_me.nativeapp
 
+import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -97,6 +100,7 @@ private fun NotifiqueMeApp(
     billingModel: NativeBillingViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    val shellInfo by model.shellState.collectAsStateWithLifecycle()
     val inboxState by inboxModel.state.collectAsStateWithLifecycle()
     val dashboardState by model.dashboardState.collectAsStateWithLifecycle()
     val messagesState by messagesModel.state.collectAsStateWithLifecycle()
@@ -136,6 +140,11 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole in setOf("admin", "owner", "reseller")) model.refreshDashboard()
         else model.clearDashboard()
+    }
+    // Brand, plan strip and plan-gated navigation come from tenant.getSubscription,
+    // exactly like DashboardLayout.tsx in the PWA.
+    LaunchedEffect(signedInRole) {
+        if (signedInRole != null && signedInRole != "user") model.refreshShell() else model.clearShell()
     }
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") messagesModel.refresh() else messagesModel.clear()
@@ -225,7 +234,7 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-            onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); marketingModel.clear(); billingModel.clear(); model.logout() },
+            onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); marketingModel.clear(); billingModel.clear(); model.clearShell(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
@@ -297,6 +306,7 @@ private fun NotifiqueMeApp(
         onBillingRefresh = billingModel::refresh,
         onBillingPlanCheckout = billingModel::createPlanCheckout,
         onBillingCreditCheckout = billingModel::createCreditCheckout,
+        shellInfo = shellInfo,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -413,32 +423,15 @@ internal fun AuthContent(
     onInboxPlayMedia: (Long, String, String) -> Unit = { _, _, _ -> },
     onInboxRetryMedia: () -> Unit = {},
     onInboxCloseMedia: () -> Unit = {},
+    shellInfo: NativeShellInfo? = null,
+    onNavigate: (NativePage) -> Unit = {},
 ) {
     NotifiqueMePwaTheme {
         Scaffold { insets ->
-            val userScreen = state as? AuthScreenState.SignedIn
-            var adminSection by remember { mutableStateOf("dashboard") }
-            var managementSection by remember { mutableStateOf("dashboard") }
-            NativePwaFrame(
-                user = userScreen,
-                selectedSection = when {
-                    userScreen?.role == "admin" -> adminSection
-                    userScreen?.role == "owner" || userScreen?.role == "reseller" -> managementSection
-                    else -> "inbox"
-                },
-                onNavigate = { selected ->
-                    when (userScreen?.role) {
-                        "admin" -> {
-                            adminSection = if (selected == "history" || selected == "groups") "messages" else selected
-                            onAdminSectionChanged(adminSection)
-                        }
-                        "owner", "reseller" -> managementSection = selected
-                    }
-                },
-                onLogout = onLogout,
-            ) {
-            Box(modifier = Modifier.fillMaxSize().padding(insets).imePadding()) {
-                if (userScreen != null && userScreen.role == "user") {
+            val user = state as? AuthScreenState.SignedIn
+            if (user != null && user.role == "user") {
+                // /my-notifications is rendered without the dashboard shell in the PWA.
+                Box(Modifier.fillMaxSize().background(Pwa.Background).padding(insets)) {
                     NativeInboxContent(
                         state = inboxState,
                         onRefresh = onInboxRefresh,
@@ -458,184 +451,143 @@ internal fun AuthContent(
                         onPlayMedia = onInboxPlayMedia,
                         onRetryMedia = onInboxRetryMedia,
                         onCloseMedia = onInboxCloseMedia,
-                        modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxSize().padding(24.dp),
-                        headerContent = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                                    Surface(color = MaterialTheme.colorScheme.primary, shape = MaterialTheme.shapes.small) {
-                                        Text("N", modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
-                                    }
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("NOTIFIQUE-ME", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                                    Text("Olá, ${userScreen.name}", style = MaterialTheme.typography.bodyLarge)
-                                    Text("Área do usuário", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        },
+                        modifier = Modifier.fillMaxSize(),
+                        headerContent = { NativeUserHeader(user, notificationSettings) },
                         footerContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                notificationSettings(!userScreen.installationRevoked, userScreen.installationRegistered)
-                                userScreen.installationStatus?.let { Text(it) }
+                                notificationSettings(!user.installationRevoked, user.installationRegistered)
+                                user.installationStatus?.let { PwaText(it, style = Pwa.BodyXs, color = Pwa.MutedForeground) }
                             }
                         },
                     )
-                } else {
-                    Column(
-                        modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxWidth()
-                            .verticalScroll(rememberScrollState()).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(color = MaterialTheme.colorScheme.primary, shape = MaterialTheme.shapes.small) {
-                                Text("N", modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
-                            }
-                            Text("NOTIFIQUE-ME", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                        when (val screen = state) {
-                            AuthScreenState.Loading -> { CircularProgressIndicator(); Text("Verificando sessão…") }
-                            AuthScreenState.Unconfigured -> Text("Este APK de desenvolvimento não possui servidor configurado.")
-                            is AuthScreenState.Login -> LoginForm(screen.error, onLogin)
-                            is AuthScreenState.Challenge -> ChallengeForm(screen, onAuthorize, onCancel)
-                            is AuthScreenState.SignedIn -> {
-                                Text("Olá, ${screen.name}", style = MaterialTheme.typography.titleLarge)
-                                Text(when (screen.role) {
-                                    "owner" -> "Área do proprietário"
-                                    "reseller" -> "Área do revendedor"
-                                    "admin" -> "Área administrativa"
-                                    else -> "Área do usuário"
-                                })
-                                if (screen.role == "admin") {
-                                    Row(modifier = Modifier.testTag("admin-navigation-row").horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (adminSection == "dashboard") Button(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
-                                        else OutlinedButton(onClick = { adminSection = "dashboard" }) { Text("Dashboard") }
-                                        if (adminSection == "messages") Button(onClick = { adminSection = "messages" }) { Text("Mensagens") }
-                                        else OutlinedButton(onClick = { adminSection = "messages" }) { Text("Mensagens") }
-                                        if (adminSection == "admin") Button(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
-                                        else OutlinedButton(onClick = { adminSection = "admin" }) { Text("Usuários/Grupos") }
-                                        if (adminSection == "schedules") Button(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules"; onAdminSectionChanged("schedules") }) { Text("Agendamentos") }
-                                        else OutlinedButton(modifier = Modifier.testTag("admin-schedules-navigation"), onClick = { adminSection = "schedules"; onAdminSectionChanged("schedules") }) { Text("Agendamentos") }
-                                        if (adminSection == "logs") Button(onClick = { adminSection = "logs" }) { Text("Logs") }
-                                        else OutlinedButton(onClick = { adminSection = "logs" }) { Text("Logs") }
-                                        if (adminSection == "security") Button(onClick = { adminSection = "security" }) { Text("Segurança") }
-                                        else OutlinedButton(onClick = { adminSection = "security" }) { Text("Segurança") }
-                                        if (adminSection == "marketing") Button(onClick = { adminSection = "marketing" }) { Text("Marketing") }
-                                        else OutlinedButton(onClick = { adminSection = "marketing" }) { Text("Marketing") }
-                                        if (adminSection == "billing") Button(onClick = { adminSection = "billing" }) { Text("Cobrança") }
-                                        else OutlinedButton(onClick = { adminSection = "billing" }) { Text("Cobrança") }
-                                    }
-                                    when (adminSection) {
-                                        "dashboard" -> NativeDashboardContent(dashboardState, onDashboardRefresh)
-                                        "messages" -> NativeMessagesContent(
-                                            state = messagesState,
-                                            onRefresh = onMessagesRefresh,
-                                            onPreviousPage = onMessagesPreviousPage,
-                                            onNextPage = onMessagesNextPage,
-                                            onPurge = onMessagesPurge,
-                                            onOpenDetails = onMessageDetails,
-                                            onCloseDetails = onCloseMessageDetails,
-                                            onOpenAttachment = onOpenAttachment,
-                                            onCloseAttachmentPreview = onCloseAttachmentPreview,
-                                            onHistorySearch = onMessagesSearch,
-                                        )
-                                        "schedules" -> NativeSchedulesContent(
-                                            state = schedulesState,
-                                            onRefresh = onSchedulesRefresh,
-                                            onCreate = onSchedulesCreate,
-                                            onUpdate = onSchedulesUpdate,
-                                            onToggle = onSchedulesToggle,
-                                            onDelete = onSchedulesDelete,
-                                            onTimeline = onSchedulesTimeline,
-                                            onCloseTimeline = onSchedulesCloseTimeline,
-                                        )
-                                        "logs" -> NativeLogsContent(
-                                            state = logsState,
-                                            onRefresh = onLogsRefresh,
-                                            onPrevious = onLogsPrevious,
-                                            onNext = onLogsNext,
-                                        )
-                                        "security" -> NativeSecurityContent(
-                                            state = securityState,
-                                            onRefresh = onSecurityRefresh,
-                                            onRevokeDevice = onSecurityRevokeDevice,
-                                            onRevokeAllDevices = onSecurityRevokeAll,
-                                            onRegenerateKey = onSecurityRegenerateKey,
-                                            onHideGeneratedKey = onSecurityHideGeneratedKey,
-                                        )
-                                        "marketing" -> NativeMarketingContent(
-                                            state = marketingState,
-                                            onRefresh = onMarketingRefresh,
-                                            onSelectSegment = onMarketingSelectSegment,
-                                            onCreateTemplate = onMarketingCreateTemplate,
-                                            onDuplicateTemplate = onMarketingDuplicateTemplate,
-                                            onRemoveTemplate = onMarketingRemoveTemplate,
-                                            onSaveFeedback = onMarketingSaveFeedback,
-                                        )
-                                        "billing" -> NativeBillingContent(
-                                            state = billingState,
-                                            onRefresh = onBillingRefresh,
-                                            onPlanCheckout = { plan -> onBillingPlanCheckout(plan) },
-                                            onCreditCheckout = { pack -> onBillingCreditCheckout(pack) },
-                                        )
-                                        else -> NativeAdminContent(
-                                            state = adminState,
-                                            onRefresh = onAdminRefresh,
-                                            onCreateUser = onAdminCreateUser,
-                                            onUpdateUser = onAdminUpdateUser,
-                                            onDeleteUser = onAdminDeleteUser,
-                                            onCreateGroup = onAdminCreateGroup,
-                                            onUpdateGroup = onAdminUpdateGroup,
-                                            onDeleteGroup = onAdminDeleteGroup,
-                                            onLoadMembers = onAdminLoadMembers,
-                                            onSaveMembers = onAdminSaveMembers,
-                                            onLoadUserGroups = onAdminLoadUserGroups,
-                                            onSaveUserGroups = onAdminSaveUserGroups,
-                                            onClearMembers = onAdminClearMembers,
-                                            onSendNotification = onAdminSendNotification,
-                                            onUploadAttachment = onAdminUploadAttachment,
-                                            onRemoveAttachment = onAdminRemoveAttachment,
-                                        )
-                                    }
-                                } else if (screen.role == "owner" || screen.role == "reseller") {
-                                    if (managementSection == "management") NativeManagementContent(
-                                            screen.role,
-                                            managementState,
-                                            onManagementRefresh,
-                                            onManagementCreateTenant,
-                                            onManagementRenewTenant,
-                                            onManagementDeleteTenant,
-                                            onManagementUpdateTenant,
-                                            onManagementUploadLogo,
-                                            onManagementSetTenantExpiry,
-                                            onManagementCreateAdmin,
-                                            onManagementUpdateAdmin,
-                                            onManagementDeleteAdmin,
-                                            onManagementResetAdminPassword,
-                                        )
-                                    else NativeDashboardContent(dashboardState, onDashboardRefresh)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (managementSection == "dashboard") Button(onClick = { managementSection = "dashboard" }) { Text("Dashboard") }
-                                        else OutlinedButton(onClick = { managementSection = "dashboard" }) { Text("Dashboard") }
-                                        if (managementSection == "management") Button(onClick = { managementSection = "management" }) { Text("Gestão") }
-                                        else OutlinedButton(onClick = { managementSection = "management" }) { Text("Gestão" ) }
-                                    }
-                                } else {
-                                    NativeDashboardContent(dashboardState, onDashboardRefresh)
-                                }
-                                notificationSettings(!screen.installationRevoked, screen.installationRegistered)
-                                screen.installationStatus?.let { Text(it) }
-                                OutlinedButton(onClick = onLogout) { Text("Sair") }
-                            }
-                            is AuthScreenState.Blocked -> {
-                                Text(screen.message, color = MaterialTheme.colorScheme.error)
-                                Button(onClick = onRetry) { Text("Tentar novamente") }
-                                if (!screen.logoutPending) OutlinedButton(onClick = onLogout) { Text("Sair") }
-                            }
-                        }
+                }
+                return@Scaffold
+            }
+            val landing = if (user != null) nativeLandingPage(user.role) else NativePage.Dashboard
+            var currentPage by rememberSaveable(user?.role) { mutableStateOf(landing) }
+            val navItems = nativeNavItems(user?.role ?: "", shellInfo)
+            LaunchedEffect(user?.role, navItems) {
+                if (user != null && navItems.none { it.page == currentPage }) {
+                    currentPage = navItems.firstOrNull()?.page ?: landing
+                }
+            }
+            BackHandler(enabled = user != null && currentPage != landing) { currentPage = landing }
+            NativePwaFrame(
+                user = user,
+                navItems = navItems,
+                selected = currentPage,
+                info = shellInfo,
+                onNavigate = {
+                    currentPage = it
+                    onNavigate(it)
+                },
+                onLogout = onLogout,
+            ) { window ->
+                Box(Modifier.fillMaxSize().padding(insets)) {
+                    if (user == null) {
+                        NativeSignedOutContent(state, onLogin, onAuthorize, onCancel, onRetry, onLogout)
+                    } else {
+                        NativeSignedInContent(
+                            page = currentPage,
+                            user = user,
+                            window = window,
+                            dashboardState = dashboardState,
+                            messagesState = messagesState,
+                            managementState = managementState,
+                            adminState = adminState,
+                            schedulesState = schedulesState,
+                            logsState = logsState,
+                            securityState = securityState,
+                            marketingState = marketingState,
+                            billingState = billingState,
+                            shellInfo = shellInfo,
+                            actions = NativeAppActions(
+                                onMessagesRefresh = onMessagesRefresh,
+                                onMessagesPreviousPage = onMessagesPreviousPage,
+                                onMessagesNextPage = onMessagesNextPage,
+                                onMessagesPurge = onMessagesPurge,
+                                onMessagesSearch = onMessagesSearch,
+                                onMessageDetails = onMessageDetails,
+                                onCloseMessageDetails = onCloseMessageDetails,
+                                onOpenAttachment = onOpenAttachment,
+                                onCloseAttachmentPreview = onCloseAttachmentPreview,
+                                onDashboardRefresh = onDashboardRefresh,
+                                onManagementRefresh = onManagementRefresh,
+                                onManagementCreateTenant = onManagementCreateTenant,
+                                onManagementRenewTenant = onManagementRenewTenant,
+                                onManagementDeleteTenant = onManagementDeleteTenant,
+                                onManagementUpdateTenant = onManagementUpdateTenant,
+                                onManagementUploadLogo = onManagementUploadLogo,
+                                onManagementSetTenantExpiry = onManagementSetTenantExpiry,
+                                onManagementCreateAdmin = onManagementCreateAdmin,
+                                onManagementUpdateAdmin = onManagementUpdateAdmin,
+                                onManagementDeleteAdmin = onManagementDeleteAdmin,
+                                onManagementResetAdminPassword = onManagementResetAdminPassword,
+                                onAdminRefresh = onAdminRefresh,
+                                onAdminCreateUser = onAdminCreateUser,
+                                onAdminUpdateUser = onAdminUpdateUser,
+                                onAdminDeleteUser = onAdminDeleteUser,
+                                onAdminCreateGroup = onAdminCreateGroup,
+                                onAdminUpdateGroup = onAdminUpdateGroup,
+                                onAdminDeleteGroup = onAdminDeleteGroup,
+                                onAdminLoadMembers = onAdminLoadMembers,
+                                onAdminSaveMembers = onAdminSaveMembers,
+                                onAdminLoadUserGroups = onAdminLoadUserGroups,
+                                onAdminSaveUserGroups = onAdminSaveUserGroups,
+                                onAdminClearMembers = onAdminClearMembers,
+                                onAdminSendNotification = onAdminSendNotification,
+                                onAdminUploadAttachment = onAdminUploadAttachment,
+                                onAdminRemoveAttachment = onAdminRemoveAttachment,
+                                onSchedulesRefresh = onSchedulesRefresh,
+                                onSchedulesCreate = onSchedulesCreate,
+                                onSchedulesUpdate = onSchedulesUpdate,
+                                onSchedulesToggle = onSchedulesToggle,
+                                onSchedulesDelete = onSchedulesDelete,
+                                onSchedulesTimeline = onSchedulesTimeline,
+                                onSchedulesCloseTimeline = onSchedulesCloseTimeline,
+                                onLogsRefresh = onLogsRefresh,
+                                onLogsPrevious = onLogsPrevious,
+                                onLogsNext = onLogsNext,
+                                onSecurityRefresh = onSecurityRefresh,
+                                onSecurityRevokeDevice = onSecurityRevokeDevice,
+                                onSecurityRevokeAll = onSecurityRevokeAll,
+                                onSecurityRegenerateKey = onSecurityRegenerateKey,
+                                onSecurityHideGeneratedKey = onSecurityHideGeneratedKey,
+                                onMarketingRefresh = onMarketingRefresh,
+                                onMarketingSelectSegment = onMarketingSelectSegment,
+                                onMarketingCreateTemplate = onMarketingCreateTemplate,
+                                onMarketingDuplicateTemplate = onMarketingDuplicateTemplate,
+                                onMarketingRemoveTemplate = onMarketingRemoveTemplate,
+                                onMarketingSaveFeedback = onMarketingSaveFeedback,
+                                onBillingRefresh = onBillingRefresh,
+                                onBillingPlanCheckout = onBillingPlanCheckout,
+                                onBillingCreditCheckout = onBillingCreditCheckout,
+                                onAdminSectionChanged = onAdminSectionChanged,
+                                onNavigate = onNavigate,
+                            ),
+                        )
                     }
                 }
             }
-            }
+        }
+    }
+}
+
+/** Brand block shown above the login card (PWA login card has no shell). */
+@Composable
+private fun NativeUserHeader(
+    user: AuthScreenState.SignedIn,
+    notificationSettings: @Composable (Boolean, Boolean) -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.pwa_logo),
+            contentDescription = null,
+            modifier = Modifier.size(42.dp),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            PwaText("NOTIFIQUE-ME", style = Pwa.H3, color = Pwa.Primary)
+            PwaText("Olá, ${user.name.nativeDisplay("Usuário")}", style = Pwa.BodySm)
         }
     }
 }
@@ -721,7 +673,7 @@ private fun NativeDashboardContent(
 
 
 @Composable
-private fun NativeManagementContent(
+internal fun NativeManagementContent(
     managerRole: String,
     state: NativeManagementUiState,
     onRefresh: () -> Unit,
@@ -997,7 +949,7 @@ private fun NativeManagementMetric(label: String, value: Long) {
 }
 
 @Composable
-private fun NativeMessagesContent(
+internal fun NativeMessagesContent(
     state: NativeMessagesUiState,
     onRefresh: () -> Unit,
     onPreviousPage: () -> Unit,

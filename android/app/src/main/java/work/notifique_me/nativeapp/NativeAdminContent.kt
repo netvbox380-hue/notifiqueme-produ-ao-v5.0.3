@@ -75,8 +75,10 @@ internal fun NativeAdminContent(
     onSendNotification: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
     onUploadAttachment: (String, String, ByteArray) -> Unit,
     onRemoveAttachment: (Long) -> Unit,
+    initialTab: String = "users",
+    showTabs: Boolean = true,
 ) {
-    var tab by remember { mutableStateOf("users") }
+    var tab by remember(initialTab) { mutableStateOf(initialTab) }
     var search by remember { mutableStateOf("") }
     var createUserOpen by remember { mutableStateOf(false) }
     var editingUser by remember { mutableStateOf<NativeAdminUser?>(null) }
@@ -86,7 +88,7 @@ internal fun NativeAdminContent(
     var deleteGroup by remember { mutableStateOf<NativeAdminGroup?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (showTabs) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             if (tab == "users") Button(onClick = { tab = "users" }) { Text("Usuários") }
             else OutlinedButton(onClick = { tab = "users" }) { Text("Usuários") }
             if (tab == "groups") Button(onClick = { tab = "groups" }) { Text("Grupos") }
@@ -187,6 +189,29 @@ internal fun NativeAdminContent(
             },
             onDismiss = onClearMembers,
         )
+    }
+}
+
+/** Standalone composer page (PWA /messages and /conversations "Enviar mensagem"). */
+@Composable
+internal fun NativeComposerPage(
+    state: NativeAdminUiState,
+    onRefresh: () -> Unit,
+    onSend: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
+    onUpload: (String, String, ByteArray) -> Unit,
+    onRemoveAttachment: (Long) -> Unit,
+) {
+    when (state) {
+        NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
+        NativeAdminUiState.Loading -> PwaLoadingRow("Carregando destinatários…")
+        is NativeAdminUiState.Failed -> PwaErrorPanel(state.message, onRefresh)
+        is NativeAdminUiState.Loaded -> {
+            state.data.error?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Primary) }
+            state.data.successMessage?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Green) }
+            PwaSurface {
+                SendPanel(state.data, onSend, onUpload, onRemoveAttachment)
+            }
+        }
     }
 }
 

@@ -9,6 +9,7 @@ import org.json.JSONObject
 import work.notifique_me.nativeapp.api.ManagedTrpcSessions
 import work.notifique_me.nativeapp.api.TrpcClient
 import work.notifique_me.nativeapp.api.TrpcException
+import work.notifique_me.nativeapp.api.stringOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +34,18 @@ internal data class NativeDashboardMetric(val label: String, val value: String)
 internal sealed interface NativeDashboardUiState {
     data object Hidden : NativeDashboardUiState
     data object Loading : NativeDashboardUiState
-    data class Loaded(val metrics: List<NativeDashboardMetric>) : NativeDashboardUiState
+    data class Loaded(
+        val metrics: List<NativeDashboardMetric> = emptyList(),
+        /** tenant.getStats users */
+        val users: Long = 0,
+        val notifications: Long = 0,
+        val pendingSchedules: Long = 0,
+        val readRate: Int = 0,
+        /** superadmin/reseller counters */
+        val totalTenants: Long = 0,
+        val totalUsers: Long = 0,
+        val totalNotifications: Long = 0,
+    ) : NativeDashboardUiState
     data class Failed(val message: String) : NativeDashboardUiState
 }
 
@@ -46,6 +58,9 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     val dashboardState = mutableDashboard.asStateFlow()
     private var dashboardBusy = false
     private var dashboardGeneration = 0
+    private val mutableShell = MutableStateFlow<work.notifique_me.nativeapp.NativeShellInfo?>(null)
+    val shellState = mutableShell.asStateFlow()
+    private var shellGeneration = 0
     private var busy = false
     init { restore() }
 
@@ -97,7 +112,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         mutableDashboard.value = NativeDashboardUiState.Loading
         viewModelScope.launch {
             try {
-                val metrics = withContext(Dispatchers.IO) {
+                val loaded = withContext(Dispatchers.IO) {
                     val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(mgr))
                     fun objectResult(procedure: String): JSONObject =
                         client.query(procedure) as? JSONObject
@@ -109,37 +124,55 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                         "admin" -> {
                             val stats = objectResult("tenant.getStats")
                             val overview = objectResult("tenant.adminOverview")
-                            listOf(
-                                NativeDashboardMetric("Usuários", number(stats, "users")),
-                                NativeDashboardMetric("Notificações", number(stats, "notifications")),
-                                NativeDashboardMetric("Grupos", number(stats, "groups")),
-                                NativeDashboardMetric("Agendamentos ativos", number(stats, "pendingSchedules")),
-                                NativeDashboardMetric("Entregas", number(stats, "deliveriesTotal")),
-                                NativeDashboardMetric("Taxa de leitura", "${stats.optInt("readRate", 0)}%"),
-                                NativeDashboardMetric("Usuários sem grupo", number(overview, "usersWithoutGroup")),
-                                NativeDashboardMetric("Usuários sem leitura", number(overview, "usersNeverRead")),
+                            NativeDashboardUiState.Loaded(
+                                metrics = listOf(
+                                    NativeDashboardMetric("Usuários", number(stats, "users")),
+                                    NativeDashboardMetric("Notificações", number(stats, "notifications")),
+                                    NativeDashboardMetric("Grupos", number(stats, "groups")),
+                                    NativeDashboardMetric("Agendamentos ativos", number(stats, "pendingSchedules")),
+                                    NativeDashboardMetric("Entregas", number(stats, "deliveriesTotal")),
+                                    NativeDashboardMetric("Taxa de leitura", "${stats.optInt("readRate", 0)}%"),
+                                    NativeDashboardMetric("Usuários sem grupo", number(overview, "usersWithoutGroup")),
+                                    NativeDashboardMetric("Usuários sem leitura", number(overview, "usersNeverRead")),
+                                ),
+                                users = stats.optLong("users", 0L),
+                                notifications = stats.optLong("notifications", 0L),
+                                pendingSchedules = stats.optLong("pendingSchedules", 0L),
+                                readRate = stats.optInt("readRate", 0),
+                                totalTenants = 1L,
+                                totalUsers = stats.optLong("users", 0L),
+                                totalNotifications = stats.optLong("notifications", 0L),
                             )
                         }
                         "owner" -> {
                             val stats = objectResult("superadmin.getStats")
-                            listOf(
-                                NativeDashboardMetric("Clientes (tenants)", number(stats, "totalTenants")),
-                                NativeDashboardMetric("Usuários", number(stats, "totalUsers")),
-                                NativeDashboardMetric("Notificações", number(stats, "totalNotifications")),
+                            NativeDashboardUiState.Loaded(
+                                metrics = listOf(
+                                    NativeDashboardMetric("Clientes (tenants)", number(stats, "totalTenants")),
+                                    NativeDashboardMetric("Usuários", number(stats, "totalUsers")),
+                                    NativeDashboardMetric("Notificações", number(stats, "totalNotifications")),
+                                ),
+                                totalTenants = stats.optLong("totalTenants", 0L),
+                                totalUsers = stats.optLong("totalUsers", 0L),
+                                totalNotifications = stats.optLong("totalNotifications", 0L),
                             )
                         }
                         "reseller" -> {
                             val stats = objectResult("reseller.getStats")
-                            listOf(
-                                NativeDashboardMetric("Clientes (tenants)", number(stats, "totalTenants")),
-                                NativeDashboardMetric("Usuários", number(stats, "totalUsers")),
+                            NativeDashboardUiState.Loaded(
+                                metrics = listOf(
+                                    NativeDashboardMetric("Clientes (tenants)", number(stats, "totalTenants")),
+                                    NativeDashboardMetric("Usuários", number(stats, "totalUsers")),
+                                ),
+                                totalTenants = stats.optLong("totalTenants", 0L),
+                                totalUsers = stats.optLong("totalUsers", 0L),
                             )
                         }
-                        else -> emptyList()
+                        else -> NativeDashboardUiState.Loaded()
                     }
                 }
                 if (generation == dashboardGeneration) {
-                    mutableDashboard.value = NativeDashboardUiState.Loaded(metrics)
+                    mutableDashboard.value = loaded
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
@@ -167,6 +200,55 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         dashboardGeneration++
         dashboardBusy = false
         mutableDashboard.value = NativeDashboardUiState.Hidden
+    }
+
+    /**
+     * Loads the same tenant subscription used by DashboardLayout.tsx to render the
+     * brand, plan strip and the plan-gated navigation items.
+     */
+    fun refreshShell() {
+        val signedIn = mutableState.value as? AuthScreenState.SignedIn
+        if (signedIn == null || signedIn.role == "user") {
+            clearShell()
+            return
+        }
+        val mgr = manager ?: return
+        val generation = ++shellGeneration
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                runCatching {
+                    val client = TrpcClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(mgr))
+                    (client.query("tenant.getSubscription") as? JSONObject)?.let { parseShellInfo(it, signedIn.role) }
+                }.getOrNull()
+            }
+            if (generation == shellGeneration) mutableShell.value = info
+        }
+    }
+
+    fun clearShell() {
+        shellGeneration++
+        mutableShell.value = null
+    }
+
+    private fun parseShellInfo(json: JSONObject, role: String): work.notifique_me.nativeapp.NativeShellInfo {
+        val branding = json.optJSONObject("branding")
+        val limits = json.optJSONObject("limits")
+        val brandName = branding?.stringOrNull("brandName")
+            ?: json.stringOrNull("name")
+            ?: work.notifique_me.nativeapp.NATIVE_BRAND_FALLBACK
+        return work.notifique_me.nativeapp.NativeShellInfo(
+            brandName = if (role == "owner") work.notifique_me.nativeapp.NATIVE_BRAND_FALLBACK else brandName,
+            brandLogoUrl = branding?.stringOrNull("brandLogoUrl"),
+            brandPrimaryColor = branding?.stringOrNull("brandPrimaryColor"),
+            supportPhone = branding?.stringOrNull("supportPhone"),
+            plan = json.stringOrNull("plan"),
+            status = json.stringOrNull("status"),
+            daysRemaining = if (json.has("daysRemaining") && !json.isNull("daysRemaining")) json.optInt("daysRemaining") else null,
+            scheduling = limits?.let { if (it.has("scheduling")) it.optBoolean("scheduling", true) else true } ?: true,
+            deliveryReports = limits?.let { if (it.has("deliveryReports")) it.optBoolean("deliveryReports", true) else true } ?: true,
+            isSuperAdmin = json.optBoolean("isSuperAdmin", false),
+            tenantId = json.stringOrNull("id")?.toLongOrNull(),
+        )
     }
 
     fun login(loginId: String, password: String) {
