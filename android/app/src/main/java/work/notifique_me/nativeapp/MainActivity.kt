@@ -404,18 +404,30 @@ internal fun AuthContent(
     onInboxRetryMedia: () -> Unit = {},
     onInboxCloseMedia: () -> Unit = {},
 ) {
-        MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFFFF3A2D), onPrimary = Color.White,
-        secondary = Color(0xFFFF6B5F), onSecondary = Color.White,
-        background = Color(0xFF000000), onBackground = Color.White,
-        surface = Color(0xFF000000), onSurface = Color.White,
-        surfaceVariant = Color(0xFF171717), onSurfaceVariant = Color(0xFFE5E5E5),
-        outline = Color(0xFF3A3A3A), error = Color(0xFFFF6B6B),
-    )) {
+    NotifiqueMePwaTheme {
         Scaffold { insets ->
+            val userScreen = state as? AuthScreenState.SignedIn
+            var adminSection by remember { mutableStateOf("dashboard") }
+            var managementSection by remember { mutableStateOf("dashboard") }
+            NativePwaFrame(
+                user = userScreen,
+                selectedSection = when {
+                    userScreen?.role == "admin" -> adminSection
+                    userScreen?.role == "owner" || userScreen?.role == "reseller" -> managementSection
+                    else -> "inbox"
+                },
+                onNavigate = { selected ->
+                    when (userScreen?.role) {
+                        "admin" -> {
+                            adminSection = if (selected == "history" || selected == "groups") "messages" else selected
+                            onAdminSectionChanged(adminSection)
+                        }
+                        "owner", "reseller" -> managementSection = selected
+                    }
+                },
+                onLogout = onLogout,
+            ) {
             Box(modifier = Modifier.fillMaxSize().padding(insets).imePadding()) {
-                val userScreen = state as? AuthScreenState.SignedIn
-                var adminSection by remember { mutableStateOf("dashboard") }
                 if (userScreen != null && userScreen.role == "user") {
                     NativeInboxContent(
                         state = inboxState,
@@ -576,7 +588,6 @@ internal fun AuthContent(
                                         )
                                     }
                                 } else if (screen.role == "owner" || screen.role == "reseller") {
-                                    var managementSection by remember(screen.role) { mutableStateOf("dashboard") }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (managementSection == "dashboard") Button(onClick = { managementSection = "dashboard" }) { Text("Dashboard") }
                                         else OutlinedButton(onClick = { managementSection = "dashboard" }) { Text("Dashboard") }
@@ -614,6 +625,7 @@ internal fun AuthContent(
                         }
                     }
                 }
+            }
             }
         }
     }

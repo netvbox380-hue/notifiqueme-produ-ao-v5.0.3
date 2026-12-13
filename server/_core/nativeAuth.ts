@@ -23,7 +23,12 @@ const sendUnavailable = (res: Response) => res.status(503).json({ error: "Autent
 
 function nativeFcmAvailable() {
   if (!isNativeFcmTransportConfigured()) return false;
-  const key = runCatching(() => loadFcmVaultKey()).getOrNull();
+  let key: Buffer | null = null;
+  try {
+    key = loadFcmVaultKey();
+  } catch {
+    return false;
+  }
   if (!key) return false;
   key.fill(0);
   return true;

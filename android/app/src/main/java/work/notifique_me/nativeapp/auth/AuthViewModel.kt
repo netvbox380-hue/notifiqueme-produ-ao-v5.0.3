@@ -24,7 +24,7 @@ internal sealed interface AuthScreenState {
     data class Login(val error: String? = null) : AuthScreenState
     class Challenge(val challenge: NativeLoginResult.DeviceAuthorizationRequired, val error: String? = null) : AuthScreenState
     data class SignedIn(val name: String, val role: String, val installationStatus: String? = null,
-        val installationRevoked: Boolean = false, val installationRegistered: Boolean = false) : AuthScreenState
+        val installationRevoked: Boolean = false, val installationRegistered: Boolean = false, val email: String = "") : AuthScreenState
     data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
 }
 
@@ -73,7 +73,8 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         require(role in setOf("user", "admin", "owner", "reseller"))
         return AuthScreenState.SignedIn(user.optString("name").takeUnless { it.isBlank() || it == "null" }
             ?: user.getString("openId"), role, installationRevoked = session.installationRevoked,
-            installationRegistered = session.installationId != null && !session.installationRevoked)
+            installationRegistered = session.installationId != null && !session.installationRevoked,
+            email = user.optString("email"))
     }
 
     /**
