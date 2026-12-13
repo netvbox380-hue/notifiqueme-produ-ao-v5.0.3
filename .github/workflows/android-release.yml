@@ -116,7 +116,9 @@ jobs:
             echo "Secret ANDROID_GOOGLE_SERVICES_JSON_BASE64 ausente." >&2
             exit 1
           fi
-          printf '%s' "$FIREBASE_JSON_BASE64" | base64 --decode > "$FIREBASE_JSON"
+          # GitHub Secrets may preserve line wrapping from the local `base64`
+          # command. Remove only whitespace; never alter the encoded payload.
+          printf '%s' "$FIREBASE_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > "$FIREBASE_JSON"
           python3 - "$FIREBASE_JSON" <<'PY'
           import json, sys
           from pathlib import Path
