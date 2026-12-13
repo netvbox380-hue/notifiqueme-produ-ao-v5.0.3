@@ -264,6 +264,10 @@ private fun LoginField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = if (isPassword) androidx.compose.ui.text.input.KeyboardType.Password else androidx.compose.ui.text.input.KeyboardType.Text,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+            ),
             textStyle = Pwa.Body.copy(color = Pwa.Foreground),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(Pwa.Primary),
             visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
