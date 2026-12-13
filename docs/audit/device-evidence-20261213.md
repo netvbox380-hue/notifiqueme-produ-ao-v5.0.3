@@ -94,3 +94,34 @@ A varredura confirmou que o menu OWNER inclui rotas-base, mas os ViewModels de c
 limpos para esse perfil no Android. O código PWA mostra as mesmas rotas para OWNER; habilitar consultas
 nativas requer confirmar as permissões dos procedimentos correspondentes. Esse acesso não foi
 alterado nesta rodada. O conteúdo dessas rotas OWNER permanece pendente de verificação funcional.
+
+## Adendo — capturas reais de emulador no CI (13/12/2026)
+
+Até aqui a homologação visual Android não tinha captura de tela. O pipeline passou a produzi-las
+no job `android-instrumentation-api-36` de `.github/workflows/android-ci.yml`, executado em
+`ubuntu-24.04` com emulador x86_64 (API 36, `-gpu swiftshader_indirect`). Depois dos 57 testes
+instrumentados, `android/scripts/capture-device-screenshots.sh` redimensiona o display com
+`wm size <largura>x900` e `wm density 160`, abre `MainActivity` e grava `screencap` em cada uma das
+onze larguras exigidas: 320, 360, 390, 412, 480, 600, 768, 1024, 1280, 1440 e 1920 dp.
+
+Duas correções foram necessárias para que a evidência existisse de fato. O APK de debug agora é
+compilado com `-PnotifiqueMeApiOrigin=https://notifique-me.work` (antes a tela capturada era o
+aviso "Servidor não configurado"), e `MainActivity` mantém `FLAG_SECURE` somente no release — em
+debug a flag bloqueava toda captura e os PNGs saíam pretos. A proteção de produção não foi
+alterada.
+
+As capturas ficam em `docs/audit/screens/android-device-login-<largura>dp.png` e os pares lado a
+lado com a PWA em `docs/audit/screens/pairs/pair-login-<largura>dp.png`. As capturas da PWA foram
+refeitas com Chromium/Playwright contra `https://notifique-me.work` em 13/12/2026, 900 px de
+altura, incluindo 412 e 480 que faltavam.
+
+Comparação observada no login: cartão centrado com 28rem, fundo `#0a0a0a`, borda arredondada,
+"Entrar" em 2xl, subtítulo, campos com rótulo e ícone e botão vermelho de largura total estão
+iguais nas duas plataformas. O botão Android estava cinza porque ficava desabilitado com campos
+vazios; a PWA só o desabilita durante o envio, e o botão foi alinhado (commit `ea07b6c`). A
+diferença restante é de espaçamento vertical entre campos (16dp no Android contra 16px na PWA) e a
+ausência de barra de status/navegação na captura da PWA.
+
+**Limitação mantida:** as telas autenticadas (dashboard, conversas, agendamentos, cobrança etc.)
+continuam sem captura lado a lado porque dependem de uma conta de tenant real, que não está no
+repositório. O proprietário precisa fornecer credenciais de homologação para fechar essa etapa.

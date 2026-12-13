@@ -31,8 +31,8 @@ Histórico (se `limits.deliveryReports`), Logs, Plano & Cobrança, Segurança; o
 | /dashboard | `NativeDashboardPage` | h1 + barra, banner owner, faixa de plano, grid 1/2/4, ações rápidas 1/3, informações da conta 2/4 | tenant.getStats, tenant.adminOverview, superadmin.getStats, tenant.getSubscription | atualizar, navegar pelas ações | Reproduzida |
 | /users | `NativeAdminContent(initialTab=users)` | Cabeçalho + busca + cartões de usuário + diálogos | tenant.listUsers/listGroups | criar, editar, remover, grupos | Reproduzida |
 | /groups | `NativeAdminContent(initialTab=groups)` | Cabeçalho + busca + cartões de grupo + membros | tenant.listGroups | criar, editar, remover, membros | Reproduzida |
-| /messages | `NativeComposerPage` | Cabeçalho + painel de composição (título, conteúdo, destino, anexos, confirmação) | tenant.listMyUsers/listGroups/templates | enviar, anexar, usar modelo | Parcial: sem o rail de conversas e o painel de detalhe da PWA |
-| /conversations | `NativeMessagesContent` | Cabeçalho + busca + lista de envios com detalhes | tenant.listSentMessages | buscar, paginar, detalhes, anexos | Parcial: lista de envios, não agrupada por conversa |
+| /messages | `NativeConversationsContent` | Página única como `Notifications.tsx`: busca, seletor de tenant (owner), card "Enviadas", rail 340dp com threads e painel de detalhe; modo lista/detalhe no compacto | notifications.list (+ tenantId do owner), purgeSent | buscar, paginar, apagar enviadas, nova mensagem, abrir detalhe/anexos | Reproduzida (mesma página para /messages e /conversations) |
+| /conversations | `NativeConversationsContent` | Rail de conversas agrupado por destinatário/grupo/campanha + detalhe com mapa de entregas, anexos, quem respondeu e feedback | notifications.list, notifications.purgeSent | buscar, paginar, detalhe, anexos, limpeza confirmada | Reproduzida |
 | /marketing | `NativeMarketingContent` | Cabeçalho + segmentos, templates e feedbacks | tenant marketing | criar, duplicar, remover, salvar | Estrutura legada com cabeçalho PWA |
 | /referrals | `NativeReferralsPage` | Cabeçalho + cartões de convite com status e assinatura | referrals.adminList | atualizar | Reproduzida (leitura) |
 | /schedule | `NativeSchedulesContent` | Cabeçalho + lista, novo agendamento, linha do tempo | tenant schedules | criar, editar, ativar, remover | Estrutura legada com cabeçalho PWA |
@@ -51,8 +51,18 @@ Correção na fonte: `stringOrNull("email")`/`stringOrNull("name")`; o mesmo tra
 aplicado em `NativeManagementViewModel` (nome, e-mail, slug, plano, status). `nativeDisplay()`
 permanece apenas como rede de segurança para textos livres vindos do servidor.
 
+## Perfis
+
+| Perfil | Rotas PWA | Android | Status |
+| --- | --- | --- | --- |
+| admin | base + Indicações (sem Área do Dono) | `nativeNavItems` | Reproduzido |
+| owner | base + Área do Dono; Mensagens/Conversas/Agendamentos usam seletor de tenant (`superadmin.listTenants`); Usuários lista admins de clientes; Grupos/Logs explicam a restrição `requireTenantAdmin` do servidor | `NativeOwnerTenantsViewModel`, `NativeTenantSelector`, `NativeManagementPage(onlyAdmins=true)` | Reproduzido sem ampliar permissões |
+| reseller | Área da Revenda + Admins dos Clientes | `nativeNavItems` | Reproduzido |
+| user | Central de notificações sem shell | `NativeInboxContent` | Reproduzido |
+
 ## Limitações registradas
 
-- Sem emulador Android local (sandbox aarch64 sem KVM): a homologação visual Android depende do
-  CI (API 26 e 36) e de capturas instrumentadas; as telas Android não foram fotografadas aqui.
-- /messages e /conversations ainda não reproduzem o rail + detalhe da PWA.
+- O sandbox de desenvolvimento (aarch64) não executa emulador; as capturas reais do Android são
+  produzidas no emulador API 36 do GitHub Actions e publicadas como artefato.
+- As páginas autenticadas da PWA não podem ser capturadas sem uma conta de homologação; a
+  comparação visual autenticada continua pendente de credenciais.

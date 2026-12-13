@@ -1,0 +1,4 @@
+Signer #1 certificate DN: CN=fabio aquino, OU=notifiqueme, O=fabio aquino, C=br
+Signer #1 certificate SHA-256 digest: 5459aa99e57f27218e0dcd7a2b0faae28c2533bec1ee16d26fba36aaeee935e1
+Signer #1 certificate SHA-1 digest: b51e3599b688acf945c28eec70e7fb4f12d94963
+Signer #1 certificate MD5 digest: a405bbc1026b0bb72c94ba3e824c3c06

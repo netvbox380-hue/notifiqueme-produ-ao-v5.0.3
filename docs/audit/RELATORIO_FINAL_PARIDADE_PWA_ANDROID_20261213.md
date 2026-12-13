@@ -202,3 +202,83 @@ esperavam controles visíveis sem rolar a página. Os testes foram ajustados par
 `PwaPage` e rolar até os controles; uma nova CI ainda deve validar essa alteração. O APK/AAB assinado
 listado neste relatório antecede essas correções e não contém o novo layout; nenhum release novo foi
 gerado nem publicado na Play Store.
+
+## 22. Adendo final — Conversas, escopo do OWNER e evidências de emulador (13/12/2026)
+
+Esta rodada partiu do HEAD `b4d4d1c32d04deee11a20f7512de60be2c75ab06` e criou, antes de qualquer
+alteração, o checkpoint remoto `backup/main-pre-owner-conversations-20261213` apontando para esse
+commit. Nenhum checkpoint anterior foi sobrescrito.
+
+### 22.1 O que foi implementado
+
+A PWA serve `/messages` e `/conversations` com a mesma página `Notifications.tsx`. O Android tinha
+um compositor e uma lista de envios separados, então a tela foi reescrita como
+`NativeConversationsContent`: busca, seletor de tenant para o owner, botões "Apagar enviadas" e
+"Nova mensagem", card "Enviadas", rail de conversas de 340dp e painel de detalhe com itens, mapa de
+entregas, anexos, quem respondeu e feedback; no compacto há alternância lista/detalhe com
+`BackHandler`. A agregação ficou em `NativeThreads.kt` e segue a mesma regra da PWA: um thread por
+destinatário único, por grupo único ou por campanha, com as métricas sobrescritas pela mensagem
+mais antiga do lote.
+
+Para o perfil OWNER, os ViewModels de mensagens, agendamentos e marketing passaram a receber o
+tenant escolhido em `superadmin.listTenants` (`NativeOwnerTenantsViewModel`), com o primeiro tenant
+como padrão, exatamente como a PWA. `tenant.listMyUsers`, `groups.list` e `tenant.listLogs`
+continuam exigindo `requireTenantAdmin`; o app não ampliou permissões e mostra uma página
+explicativa nessas rotas, igual ao erro que a PWA exibe. A Cobrança do owner carrega
+`tenant.getSubscription`, pula `billing.status`/`billing.history`/`getUsageToday` e exibe o banner
+de super-admin. Usuários do owner lista os administradores dos clientes.
+
+### 22.2 Commits
+
+`ed5d31e` telas de conversas e escopo do owner; `f1a9cba` testes de threads; `11594d2` e `8816703`
+CI de capturas; `aff8f1f` FLAG_SECURE só no release; `5b52a57` captura sem Gradle extra;
+`51b9ba9` capturas da PWA nas onze larguras; `bcefe2c` substituição dos renders JVM por capturas
+reais; `ea07b6c` botão "Entrar" sempre habilitado como em `Login.tsx`.
+
+### 22.3 Testes
+
+| Verificação | Resultado |
+| --- | --- |
+| `:app:testDebugUnitTest` | 97 testes, 0 falhas (inclui 9 de `NativeThreadsTest`) |
+| `:app:lintDebug` | OK |
+| `:app:compileDebugAndroidTestKotlin` | OK |
+| `:app:assembleDebug` | OK |
+| CI Android run 49152487991 | sucesso: 57 testes instrumentados na API 26 e 57 na API 36, mais o job de build |
+| CI PWA run 49152488076 | sucesso |
+| Release run 49153271022 | sucesso, com verificação de keystore e artefatos |
+
+Os renders JVM chegaram a ser implementados, mas o runtime nativo do Robolectric não tem build para
+linux-aarch64 (o sandbox) e, no runner x86_64, `captureToImage` estourava timeout porque a
+composição nunca ficava ociosa; eles foram removidos e substituídos por capturas reais.
+
+### 22.4 Homologação visual
+
+O job da API 36 agora instala o APK de debug apontando para `https://notifique-me.work`,
+redimensiona o display para 320, 360, 390, 412, 480, 600, 768, 1024, 1280, 1440 e 1920 dp
+(`wm size` com 160 dpi) e grava `screencap` em cada largura. As capturas estão em
+`docs/audit/screens/android-device-login-<largura>dp.png` e os pares com a PWA em
+`docs/audit/screens/pairs/`. A comparação do login mostra a mesma estrutura nas onze larguras; o
+único desvio encontrado (botão cinza com campos vazios) foi corrigido em `ea07b6c`.
+
+**Pendência externa:** as telas autenticadas não foram comparadas lado a lado porque exigem uma
+conta de tenant real, que não está no repositório. Sem essas credenciais a homologação visual
+completa continua aberta.
+
+### 22.5 APK e AAB assinados
+
+- APK: https://files.manuscdn.com/user_upload_by_module/session_file/310519664148328216/DAVcptZvRuXkULLL.apk (13.844.975 bytes)
+- AAB: https://files.manuscdn.com/user_upload_by_module/session_file/310519664148328216/CixlmhAUemQUdbYG.aab (13.450.228 bytes)
+- APK SHA-256: `e4adae8d7b34dc46bd855577a293f2fd472606cd8d6f2765097081e269833715`
+- AAB SHA-256: `e8f24ca5bbe18741087b8892013cd2ca425800608eee89b710fa53895110dfcc`
+- Pacote `work.notifique_me.twa`, versionCode 7, versionName 7.0.0, minSdk 26, targetSdk 36
+- Certificado verificado com `apksigner`: SHA-1 `b51e3599b688acf945c28eec70e7fb4f12d94963`,
+  SHA-256 `5459aa99e57f27218e0dcd7a2b0faae28c2533bec1ee16d26fba36aaeee935e1`, esquema v2
+- Evidência bruta: `docs/audit/release-verification-7.0.0-20261213.txt` e
+  `docs/audit/apk-certs-7.0.0-20261213.txt`
+
+### 22.6 Pendências restantes
+
+1. Homologação visual das telas autenticadas depende de credenciais de homologação.
+2. As suítes de integração da PWA que exigem PostgreSQL continuam fora do alcance do sandbox.
+3. A entrega de FCM foi validada por código e configuração; não há prova de push recebido em
+   aparelho físico nesta rodada.

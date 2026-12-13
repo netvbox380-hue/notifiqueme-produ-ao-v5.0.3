@@ -1,0 +1,405 @@
+=== apksigner verify ===
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Signer #1 certificate DN: CN=fabio aquino, OU=notifiqueme, O=fabio aquino, C=br
+Signer #1 certificate SHA-256 digest: 5459aa99e57f27218e0dcd7a2b0faae28c2533bec1ee16d26fba36aaeee935e1
+Signer #1 certificate SHA-1 digest: b51e3599b688acf945c28eec70e7fb4f12d94963
+Signer #1 certificate MD5 digest: a405bbc1026b0bb72c94ba3e824c3c06
+Signer #1 key algorithm: RSA
+Signer #1 key size (bits): 2048
+Signer #1 public key SHA-256 digest: a1cf18b1c9792ccf7aea64efa8a6ccc03a99475883ba5f7f64d93b8352cf8b0d
+Signer #1 public key SHA-1 digest: 2337ee066d8e0b21e289bd57e900083333231d90
+Signer #1 public key MD5 digest: e60a04f3ac55faa66375f7e01f297d61
+=== aapt badging ===
+package: name='work.notifique_me.twa' versionCode='7' versionName='7.0.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+sdkVersion:'26'
+targetSdkVersion:'36'
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.WAKE_LOCK'
+uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='com.google.android.c2dm.permission.RECEIVE'
+uses-permission: name='work.notifique_me.twa.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+application-label:'Notifique-me'
+application-label-af:'Notifique-me'
+application-label-am:'Notifique-me'
+application-label-ar:'Notifique-me'
+application-label-as:'Notifique-me'
+application-label-az:'Notifique-me'
+application-label-be:'Notifique-me'
+application-label-bg:'Notifique-me'
+application-label-bn:'Notifique-me'
+application-label-bs:'Notifique-me'
+application-label-ca:'Notifique-me'
+application-label-cs:'Notifique-me'
+application-label-da:'Notifique-me'
+application-label-de:'Notifique-me'
+application-label-el:'Notifique-me'
+application-label-en-AU:'Notifique-me'
+application-label-en-CA:'Notifique-me'
+application-label-en-GB:'Notifique-me'
+application-label-en-IN:'Notifique-me'
+application-label-en-XC:'Notifique-me'
+application-label-es:'Notifique-me'
+application-label-es-US:'Notifique-me'
+application-label-et:'Notifique-me'
+application-label-eu:'Notifique-me'
+application-label-fa:'Notifique-me'
+application-label-fi:'Notifique-me'
+application-label-fr:'Notifique-me'
+application-label-fr-CA:'Notifique-me'
+application-label-gl:'Notifique-me'
+application-label-gu:'Notifique-me'
+application-label-hi:'Notifique-me'
+application-label-hr:'Notifique-me'
+application-label-hu:'Notifique-me'
+application-label-hy:'Notifique-me'
+application-label-in:'Notifique-me'
+application-label-is:'Notifique-me'
+application-label-it:'Notifique-me'
+application-label-iw:'Notifique-me'
+application-label-ja:'Notifique-me'
+application-label-ka:'Notifique-me'
+application-label-kk:'Notifique-me'
+application-label-km:'Notifique-me'
+application-label-kn:'Notifique-me'
+application-label-ko:'Notifique-me'
+application-label-ky:'Notifique-me'
+application-label-lo:'Notifique-me'
+application-label-lt:'Notifique-me'
+application-label-lv:'Notifique-me'
+application-label-mk:'Notifique-me'
+application-label-ml:'Notifique-me'
+application-label-mn:'Notifique-me'
+application-label-mr:'Notifique-me'
+application-label-ms:'Notifique-me'
+application-label-my:'Notifique-me'
+application-label-nb:'Notifique-me'
+application-label-ne:'Notifique-me'
+application-label-nl:'Notifique-me'
+application-label-or:'Notifique-me'
+application-label-pa:'Notifique-me'
+application-label-pl:'Notifique-me'
+application-label-pt:'Notifique-me'
+application-label-pt-BR:'Notifique-me'
+application-label-pt-PT:'Notifique-me'
+application-label-ro:'Notifique-me'
+application-label-ru:'Notifique-me'
+application-label-si:'Notifique-me'
+application-label-sk:'Notifique-me'
+application-label-sl:'Notifique-me'
+application-label-sq:'Notifique-me'
+application-label-sr:'Notifique-me'
+application-label-sr-Latn:'Notifique-me'
+application-label-sv:'Notifique-me'
+application-label-sw:'Notifique-me'
+application-label-ta:'Notifique-me'
+application-label-te:'Notifique-me'
+application-label-th:'Notifique-me'
+application-label-tl:'Notifique-me'
+application-label-tr:'Notifique-me'
+application-label-uk:'Notifique-me'
+application-label-ur:'Notifique-me'
+application-label-uz:'Notifique-me'
+application-label-vi:'Notifique-me'
+application-label-zh-CN:'Notifique-me'
+application-label-zh-HK:'Notifique-me'
+application-label-zh-TW:'Notifique-me'
+application-label-zu:'Notifique-me'
+application-icon-120:'res/r2.xml'
+application-icon-160:'res/r2.xml'
+application-icon-240:'res/r2.xml'
+application-icon-320:'res/r2.xml'
+application-icon-480:'res/r2.xml'
+application-icon-640:'res/r2.xml'
+application-icon-65534:'res/r2.xml'
+application-icon-65535:'res/r2.xml'
+application: label='Notifique-me' icon='res/r2.xml'
+launchable-activity: name='work.notifique_me.nativeapp.MainActivity'  label='' icon=''
+feature-group: label=''
+  uses-feature: name='android.hardware.faketouch'
+  uses-implied-feature: name='android.hardware.faketouch' reason='default feature for all apps'
+main
+other-activities
+other-receivers
+other-services
+supports-screens: 'small' 'normal' 'large' 'xlarge'
+supports-any-density: 'true'
+locales: '--_--' 'af' 'am' 'ar' 'as' 'az' 'be' 'bg' 'bn' 'bs' 'ca' 'cs' 'da' 'de' 'el' 'en-AU' 'en-CA' 'en-GB' 'en-IN' 'en-XC' 'es' 'es-US' 'et' 'eu' 'fa' 'fi' 'fr' 'fr-CA' 'gl' 'gu' 'hi' 'hr' 'hu' 'hy' 'in' 'is' 'it' 'iw' 'ja' 'ka' 'kk' 'km' 'kn' 'ko' 'ky' 'lo' 'lt' 'lv' 'mk' 'ml' 'mn' 'mr' 'ms' 'my' 'nb' 'ne' 'nl' 'or' 'pa' 'pl' 'pt' 'pt-BR' 'pt-PT' 'ro' 'ru' 'si' 'sk' 'sl' 'sq' 'sr' 'sr-Latn' 'sv' 'sw' 'ta' 'te' 'th' 'tl' 'tr' 'uk' 'ur' 'uz' 'vi' 'zh-CN' 'zh-HK' 'zh-TW' 'zu'
+densities: '120' '160' '240' '320' '480' '640' '65534' '65535'
+native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'
+=== aapt manifest ===
+N: android=http://schemas.android.com/apk/res/android
+  E: manifest (line=2)
+    A: android:versionCode(0x0101021b)=(type 0x10)0x7
+    A: android:versionName(0x0101021c)="7.0.0" (Raw: "7.0.0")
+    A: android:compileSdkVersion(0x01010572)=(type 0x10)0x24
+    A: android:compileSdkVersionCodename(0x01010573)="16" (Raw: "16")
+    A: package="work.notifique_me.twa" (Raw: "work.notifique_me.twa")
+    A: platformBuildVersionCode=(type 0x10)0x24
+    A: platformBuildVersionName=(type 0x10)0x10
+    E: uses-sdk (line=7)
+      A: android:minSdkVersion(0x0101020c)=(type 0x10)0x1a
+      A: android:targetSdkVersion(0x01010270)=(type 0x10)0x24
+    E: uses-permission (line=11)
+      A: android:name(0x01010003)="android.permission.INTERNET" (Raw: "android.permission.INTERNET")
+    E: uses-permission (line=12)
+      A: android:name(0x01010003)="android.permission.ACCESS_NETWORK_STATE" (Raw: "android.permission.ACCESS_NETWORK_STATE")
+    E: uses-permission (line=13)
+      A: android:name(0x01010003)="android.permission.POST_NOTIFICATIONS" (Raw: "android.permission.POST_NOTIFICATIONS")
+    E: uses-permission (line=14)
+      A: android:name(0x01010003)="android.permission.WAKE_LOCK" (Raw: "android.permission.WAKE_LOCK")
+    E: uses-permission (line=15)
+      A: android:name(0x01010003)="android.permission.RECEIVE_BOOT_COMPLETED" (Raw: "android.permission.RECEIVE_BOOT_COMPLETED")
+    E: uses-permission (line=16)
+      A: android:name(0x01010003)="android.permission.FOREGROUND_SERVICE" (Raw: "android.permission.FOREGROUND_SERVICE")
+    E: uses-permission (line=17)
+      A: android:name(0x01010003)="com.google.android.c2dm.permission.RECEIVE" (Raw: "com.google.android.c2dm.permission.RECEIVE")
+    E: permission (line=19)
+      A: android:name(0x01010003)="work.notifique_me.twa.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "work.notifique_me.twa.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+      A: android:protectionLevel(0x01010009)=(type 0x11)0x2
+    E: uses-permission (line=23)
+      A: android:name(0x01010003)="work.notifique_me.twa.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "work.notifique_me.twa.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+    E: application (line=25)
+      A: android:theme(0x01010000)=@0x7f0c000a
+      A: android:label(0x01010001)=@0x7f0b0001
+      A: android:icon(0x01010002)=@0x7f05001c
+      A: android:allowBackup(0x01010280)=(type 0x12)0x0
+      A: android:supportsRtl(0x010103af)=(type 0x12)0xffffffff
+      A: android:extractNativeLibs(0x010104ea)=(type 0x12)0x0
+      A: android:usesCleartextTraffic(0x010104ec)=(type 0x12)0x0
+      A: android:appComponentFactory(0x0101057a)="androidx.core.app.CoreComponentFactory" (Raw: "androidx.core.app.CoreComponentFactory")
+      E: meta-data (line=36)
+        A: android:name(0x01010003)="firebase_messaging_auto_init_enabled" (Raw: "firebase_messaging_auto_init_enabled")
+        A: android:value(0x01010024)=(type 0x12)0x0
+      E: meta-data (line=39)
+        A: android:name(0x01010003)="firebase_analytics_collection_enabled" (Raw: "firebase_analytics_collection_enabled")
+        A: android:value(0x01010024)=(type 0x12)0x0
+      E: service (line=43)
+        A: android:name(0x01010003)="work.notifique_me.nativeapp.NativeMessagingService" (Raw: "work.notifique_me.nativeapp.NativeMessagingService")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        E: intent-filter (line=46)
+          E: action (line=47)
+            A: android:name(0x01010003)="com.google.firebase.MESSAGING_EVENT" (Raw: "com.google.firebase.MESSAGING_EVENT")
+      E: activity (line=51)
+        A: android:name(0x01010003)="work.notifique_me.nativeapp.MainActivity" (Raw: "work.notifique_me.nativeapp.MainActivity")
+        A: android:exported(0x01010010)=(type 0x12)0xffffffff
+        E: intent-filter (line=54)
+          E: action (line=55)
+            A: android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
+          E: category (line=57)
+            A: android:name(0x01010003)="android.intent.category.LAUNCHER" (Raw: "android.intent.category.LAUNCHER")
+      E: provider (line=61)
+        A: android:name(0x01010003)="androidx.startup.InitializationProvider" (Raw: "androidx.startup.InitializationProvider")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:authorities(0x01010018)="work.notifique_me.twa.androidx-startup" (Raw: "work.notifique_me.twa.androidx-startup")
+        E: meta-data (line=65)
+          A: android:name(0x01010003)="androidx.work.WorkManagerInitializer" (Raw: "androidx.work.WorkManagerInitializer")
+          A: android:value(0x01010024)="androidx.startup" (Raw: "androidx.startup")
+        E: meta-data (line=68)
+          A: android:name(0x01010003)="androidx.emoji2.text.EmojiCompatInitializer" (Raw: "androidx.emoji2.text.EmojiCompatInitializer")
+          A: android:value(0x01010024)="androidx.startup" (Raw: "androidx.startup")
+        E: meta-data (line=71)
+          A: android:name(0x01010003)="androidx.lifecycle.ProcessLifecycleInitializer" (Raw: "androidx.lifecycle.ProcessLifecycleInitializer")
+          A: android:value(0x01010024)="androidx.startup" (Raw: "androidx.startup")
+        E: meta-data (line=74)
+          A: android:name(0x01010003)="androidx.profileinstaller.ProfileInstallerInitializer" (Raw: "androidx.profileinstaller.ProfileInstallerInitializer")
+          A: android:value(0x01010024)="androidx.startup" (Raw: "androidx.startup")
+      E: service (line=79)
+        A: android:name(0x01010003)="androidx.work.impl.background.systemalarm.SystemAlarmService" (Raw: "androidx.work.impl.background.systemalarm.SystemAlarmService")
+        A: android:enabled(0x0101000e)=@0x7f020000
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+      E: service (line=84)
+        A: android:name(0x01010003)="androidx.work.impl.background.systemjob.SystemJobService" (Raw: "androidx.work.impl.background.systemjob.SystemJobService")
+        A: android:permission(0x01010006)="android.permission.BIND_JOB_SERVICE" (Raw: "android.permission.BIND_JOB_SERVICE")
+        A: android:enabled(0x0101000e)=@0x7f020002
+        A: android:exported(0x01010010)=(type 0x12)0xffffffff
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+      E: service (line=90)
+        A: android:name(0x01010003)="androidx.work.impl.foreground.SystemForegroundService" (Raw: "androidx.work.impl.foreground.SystemForegroundService")
+        A: android:enabled(0x0101000e)=@0x7f020001
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+      E: receiver (line=96)
+        A: android:name(0x01010003)="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver" (Raw: "androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver")
+        A: android:enabled(0x0101000e)=(type 0x12)0xffffffff
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+      E: receiver (line=101)
+        A: android:name(0x01010003)="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy" (Raw: "androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy")
+        A: android:enabled(0x0101000e)=(type 0x12)0x0
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+        E: intent-filter (line=106)
+          E: action (line=107)
+            A: android:name(0x01010003)="android.intent.action.ACTION_POWER_CONNECTED" (Raw: "android.intent.action.ACTION_POWER_CONNECTED")
+          E: action (line=108)
+            A: android:name(0x01010003)="android.intent.action.ACTION_POWER_DISCONNECTED" (Raw: "android.intent.action.ACTION_POWER_DISCONNECTED")
+      E: receiver (line=111)
+        A: android:name(0x01010003)="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy" (Raw: "androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy")
+        A: android:enabled(0x0101000e)=(type 0x12)0x0
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+        E: intent-filter (line=116)
+          E: action (line=117)
+            A: android:name(0x01010003)="android.intent.action.BATTERY_OKAY" (Raw: "android.intent.action.BATTERY_OKAY")
+          E: action (line=118)
+            A: android:name(0x01010003)="android.intent.action.BATTERY_LOW" (Raw: "android.intent.action.BATTERY_LOW")
+      E: receiver (line=121)
+        A: android:name(0x01010003)="androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy" (Raw: "androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy")
+        A: android:enabled(0x0101000e)=(type 0x12)0x0
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+        E: intent-filter (line=126)
+          E: action (line=127)
+            A: android:name(0x01010003)="android.intent.action.DEVICE_STORAGE_LOW" (Raw: "android.intent.action.DEVICE_STORAGE_LOW")
+          E: action (line=128)
+            A: android:name(0x01010003)="android.intent.action.DEVICE_STORAGE_OK" (Raw: "android.intent.action.DEVICE_STORAGE_OK")
+      E: receiver (line=131)
+        A: android:name(0x01010003)="androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy" (Raw: "androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy")
+        A: android:enabled(0x0101000e)=(type 0x12)0x0
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+        E: intent-filter (line=136)
+          E: action (line=137)
+            A: android:name(0x01010003)="android.net.conn.CONNECTIVITY_CHANGE" (Raw: "android.net.conn.CONNECTIVITY_CHANGE")
+      E: receiver (line=140)
+        A: android:name(0x01010003)="androidx.work.impl.background.systemalarm.RescheduleReceiver" (Raw: "androidx.work.impl.background.systemalarm.RescheduleReceiver")
+        A: android:enabled(0x0101000e)=(type 0x12)0x0
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+        E: intent-filter (line=145)
+          E: action (line=146)
+            A: android:name(0x01010003)="android.intent.action.BOOT_COMPLETED" (Raw: "android.intent.action.BOOT_COMPLETED")
+          E: action (line=147)
+            A: android:name(0x01010003)="android.intent.action.TIME_SET" (Raw: "android.intent.action.TIME_SET")
+          E: action (line=148)
+            A: android:name(0x01010003)="android.intent.action.TIMEZONE_CHANGED" (Raw: "android.intent.action.TIMEZONE_CHANGED")
+      E: receiver (line=151)
+        A: android:name(0x01010003)="androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver" (Raw: "androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver")
+        A: android:enabled(0x0101000e)=@0x7f020000
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+        E: intent-filter (line=156)
+          E: action (line=157)
+            A: android:name(0x01010003)="androidx.work.impl.background.systemalarm.UpdateProxies" (Raw: "androidx.work.impl.background.systemalarm.UpdateProxies")
+      E: receiver (line=160)
+        A: android:name(0x01010003)="androidx.work.impl.diagnostics.DiagnosticsReceiver" (Raw: "androidx.work.impl.diagnostics.DiagnosticsReceiver")
+        A: android:permission(0x01010006)="android.permission.DUMP" (Raw: "android.permission.DUMP")
+        A: android:enabled(0x0101000e)=(type 0x12)0xffffffff
+        A: android:exported(0x01010010)=(type 0x12)0xffffffff
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+        E: intent-filter (line=166)
+          E: action (line=167)
+            A: android:name(0x01010003)="androidx.work.diagnostics.REQUEST_DIAGNOSTICS" (Raw: "androidx.work.diagnostics.REQUEST_DIAGNOSTICS")
+      E: receiver (line=170)
+        A: android:name(0x01010003)="com.google.firebase.iid.FirebaseInstanceIdReceiver" (Raw: "com.google.firebase.iid.FirebaseInstanceIdReceiver")
+        A: android:permission(0x01010006)="com.google.android.c2dm.permission.SEND" (Raw: "com.google.android.c2dm.permission.SEND")
+        A: android:exported(0x01010010)=(type 0x12)0xffffffff
+        E: intent-filter (line=174)
+          E: action (line=175)
+            A: android:name(0x01010003)="com.google.android.c2dm.intent.RECEIVE" (Raw: "com.google.android.c2dm.intent.RECEIVE")
+        E: meta-data (line=178)
+          A: android:name(0x01010003)="com.google.android.gms.cloudmessaging.FINISHED_AFTER_HANDLED" (Raw: "com.google.android.gms.cloudmessaging.FINISHED_AFTER_HANDLED")
+          A: android:value(0x01010024)=(type 0x12)0xffffffff
+      E: service (line=186)
+        A: android:name(0x01010003)="com.google.firebase.messaging.FirebaseMessagingService" (Raw: "com.google.firebase.messaging.FirebaseMessagingService")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0xffffffff
+        E: intent-filter (line=190)
+          A: android:priority(0x0101001c)=(type 0x10)0xfffffe0c
+          E: action (line=191)
+            A: android:name(0x01010003)="com.google.firebase.MESSAGING_EVENT" (Raw: "com.google.firebase.MESSAGING_EVENT")
+      E: service (line=194)
+        A: android:name(0x01010003)="com.google.firebase.components.ComponentDiscoveryService" (Raw: "com.google.firebase.components.ComponentDiscoveryService")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0xffffffff
+        E: meta-data (line=198)
+          A: android:name(0x01010003)="com.google.firebase.components:com.google.firebase.messaging.FirebaseMessagingKtxRegistrar" (Raw: "com.google.firebase.components:com.google.firebase.messaging.FirebaseMessagingKtxRegistrar")
+          A: android:value(0x01010024)="com.google.firebase.components.ComponentRegistrar" (Raw: "com.google.firebase.components.ComponentRegistrar")
+        E: meta-data (line=201)
+          A: android:name(0x01010003)="com.google.firebase.components:com.google.firebase.messaging.FirebaseMessagingRegistrar" (Raw: "com.google.firebase.components:com.google.firebase.messaging.FirebaseMessagingRegistrar")
+          A: android:value(0x01010024)="com.google.firebase.components.ComponentRegistrar" (Raw: "com.google.firebase.components.ComponentRegistrar")
+        E: meta-data (line=204)
+          A: android:name(0x01010003)="com.google.firebase.components:com.google.firebase.installations.FirebaseInstallationsKtxRegistrar" (Raw: "com.google.firebase.components:com.google.firebase.installations.FirebaseInstallationsKtxRegistrar")
+          A: android:value(0x01010024)="com.google.firebase.components.ComponentRegistrar" (Raw: "com.google.firebase.components.ComponentRegistrar")
+        E: meta-data (line=207)
+          A: android:name(0x01010003)="com.google.firebase.components:com.google.firebase.installations.FirebaseInstallationsRegistrar" (Raw: "com.google.firebase.components:com.google.firebase.installations.FirebaseInstallationsRegistrar")
+          A: android:value(0x01010024)="com.google.firebase.components.ComponentRegistrar" (Raw: "com.google.firebase.components.ComponentRegistrar")
+        E: meta-data (line=210)
+          A: android:name(0x01010003)="com.google.firebase.components:com.google.firebase.ktx.FirebaseCommonLegacyRegistrar" (Raw: "com.google.firebase.components:com.google.firebase.ktx.FirebaseCommonLegacyRegistrar")
+          A: android:value(0x01010024)="com.google.firebase.components.ComponentRegistrar" (Raw: "com.google.firebase.components.ComponentRegistrar")
+        E: meta-data (line=213)
+          A: android:name(0x01010003)="com.google.firebase.components:com.google.firebase.FirebaseCommonKtxRegistrar" (Raw: "com.google.firebase.components:com.google.firebase.FirebaseCommonKtxRegistrar")
+          A: android:value(0x01010024)="com.google.firebase.components.ComponentRegistrar" (Raw: "com.google.firebase.components.ComponentRegistrar")
+        E: meta-data (line=216)
+          A: android:name(0x01010003)="com.google.firebase.components:com.google.firebase.datatransport.TransportRegistrar" (Raw: "com.google.firebase.components:com.google.firebase.datatransport.TransportRegistrar")
+          A: android:value(0x01010024)="com.google.firebase.components.ComponentRegistrar" (Raw: "com.google.firebase.components.ComponentRegistrar")
+      E: activity (line=221)
+        A: android:theme(0x01010000)=@0x01030010
+        A: android:name(0x01010003)="com.google.android.gms.common.api.GoogleApiActivity" (Raw: "com.google.android.gms.common.api.GoogleApiActivity")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+      E: provider (line=226)
+        A: android:name(0x01010003)="com.google.firebase.provider.FirebaseInitProvider" (Raw: "com.google.firebase.provider.FirebaseInitProvider")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:authorities(0x01010018)="work.notifique_me.twa.firebaseinitprovider" (Raw: "work.notifique_me.twa.firebaseinitprovider")
+        A: android:initOrder(0x0101001a)=(type 0x10)0x64
+        A: android:directBootAware(0x01010505)=(type 0x12)0xffffffff
+      E: service (line=233)
+        A: android:name(0x01010003)="androidx.room.MultiInstanceInvalidationService" (Raw: "androidx.room.MultiInstanceInvalidationService")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:directBootAware(0x01010505)=(type 0x12)0xffffffff
+      E: meta-data (line=238)
+        A: android:name(0x01010003)="com.google.android.gms.version" (Raw: "com.google.android.gms.version")
+        A: android:value(0x01010024)=@0x7f080000
+      E: receiver (line=242)
+        A: android:name(0x01010003)="androidx.profileinstaller.ProfileInstallReceiver" (Raw: "androidx.profileinstaller.ProfileInstallReceiver")
+        A: android:permission(0x01010006)="android.permission.DUMP" (Raw: "android.permission.DUMP")
+        A: android:enabled(0x0101000e)=(type 0x12)0xffffffff
+        A: android:exported(0x01010010)=(type 0x12)0xffffffff
+        A: android:directBootAware(0x01010505)=(type 0x12)0x0
+        E: intent-filter (line=248)
+          E: action (line=249)
+            A: android:name(0x01010003)="androidx.profileinstaller.action.INSTALL_PROFILE" (Raw: "androidx.profileinstaller.action.INSTALL_PROFILE")
+        E: intent-filter (line=251)
+          E: action (line=252)
+            A: android:name(0x01010003)="androidx.profileinstaller.action.SKIP_FILE" (Raw: "androidx.profileinstaller.action.SKIP_FILE")
+        E: intent-filter (line=254)
+          E: action (line=255)
+            A: android:name(0x01010003)="androidx.profileinstaller.action.SAVE_PROFILE" (Raw: "androidx.profileinstaller.action.SAVE_PROFILE")
+        E: intent-filter (line=257)
+          E: action (line=258)
+            A: android:name(0x01010003)="androidx.profileinstaller.action.BENCHMARK_OPERATION" (Raw: "androidx.profileinstaller.action.BENCHMARK_OPERATION")
+      E: service (line=262)
+        A: android:name(0x01010003)="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" (Raw: "com.google.android.datatransport.runtime.backends.TransportBackendDiscovery")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        E: meta-data (line=265)
+          A: android:name(0x01010003)="backend:com.google.android.datatransport.cct.CctBackendFactory" (Raw: "backend:com.google.android.datatransport.cct.CctBackendFactory")
+          A: android:value(0x01010024)="cct" (Raw: "cct")
+      E: service (line=269)
+        A: android:name(0x01010003)="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" (Raw: "com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService")
+        A: android:permission(0x01010006)="android.permission.BIND_JOB_SERVICE" (Raw: "android.permission.BIND_JOB_SERVICE")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+      E: receiver (line=275)
+        A: android:name(0x01010003)="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" (Raw: "com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+=== jarsigner AAB ===
+jar verified.
+=== AAB contents ===
+      628  1981-01-01 01:01   BundleConfig.pb
+    21161  1981-01-01 01:01   base/manifest/AndroidManifest.xml
+=== sha256 ===
+e4adae8d7b34dc46bd855577a293f2fd472606cd8d6f2765097081e269833715  app/build/outputs/apk/release/app-release.apk
+e8f24ca5bbe18741087b8892013cd2ca425800608eee89b710fa53895110dfcc  app/build/outputs/bundle/release/app-release.aab
+=== sizes ===
+app/build/outputs/apk/release/app-release.apk 13844975 bytes
+app/build/outputs/bundle/release/app-release.aab 13450228 bytes
