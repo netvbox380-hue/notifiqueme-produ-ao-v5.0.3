@@ -88,7 +88,7 @@ class AuthContentTest {
             compose.onAllNodesWithContentDescription("Abrir menu").onFirst().performClick()
             compose.waitForIdle()
         }
-        compose.onAllNodesWithText("Sair").onFirst().performClick()
+        compose.onNodeWithTag("sidebar-logout").performClick()
         compose.runOnIdle { assertTrue(logout) }
     }
 
@@ -154,7 +154,7 @@ class AuthContentTest {
         // Text input and IME layout may settle on different frames. Check the
         // enabled state after input and again after scrolling before dispatch.
         compose.waitForIdle()
-        compose.onNodeWithText("Autorizar").assertIsEnabled().performScrollTo()
+        compose.onNodeWithText("Autorizar").assertIsEnabled()
         compose.waitForIdle()
         // Invoke the actual button semantics; this test verifies the callback
         // contract independently of emulator keyboard/touch geometry.

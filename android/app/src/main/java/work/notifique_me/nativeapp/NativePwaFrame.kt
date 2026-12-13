@@ -316,7 +316,7 @@ private fun MobileTopBar(
 private fun LogoutButton(onLogout: () -> Unit, fullWidth: Boolean) {
     Row(
         modifier = Modifier
-            .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+            .then(if (fullWidth) Modifier.fillMaxWidth().testTag("sidebar-logout") else Modifier)
             .heightIn(min = 44.dp)
             .border(2.dp, Pwa.Border)
             .clickable(onClick = onLogout)
