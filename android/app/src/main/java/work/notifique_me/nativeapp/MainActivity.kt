@@ -907,11 +907,6 @@ private fun NativeManagementContent(
                 OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
             }
             is NativeManagementUiState.Loaded -> {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NativeManagementMetric("Clientes", state.stats.totalTenants)
-                    NativeManagementMetric("Usuários", state.stats.totalUsers)
-                    NativeManagementMetric("Notificações", state.stats.totalNotifications)
-                }
                 state.sections.flatMap { it.rows }.firstOrNull { it.kind == "admin" || it.kind == "reseller" }?.let { row ->
                     OutlinedButton(onClick = {
                         editAdminName = row.title
@@ -920,6 +915,11 @@ private fun NativeManagementContent(
                         editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
                         editAdminId = row.id
                     }, modifier = Modifier.fillMaxWidth()) { Text("Editar admin") }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NativeManagementMetric("Clientes", state.stats.totalTenants)
+                    NativeManagementMetric("Usuários", state.stats.totalUsers)
+                    NativeManagementMetric("Notificações", state.stats.totalNotifications)
                 }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 state.sections.forEach { section ->
