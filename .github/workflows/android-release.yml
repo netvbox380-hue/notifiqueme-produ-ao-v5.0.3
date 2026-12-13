@@ -116,18 +116,20 @@ jobs:
             echo "Secret ANDROID_GOOGLE_SERVICES_JSON_BASE64 ausente." >&2
             exit 1
           fi
-          # GitHub Secrets may preserve line wrapping or omitted padding from
-          # the local `base64` command. Decode in Python, then validate the
-          # resulting JSON and required clients below; never print the payload.
+          # Accept the existing Secret in its current safe form: Base64 (the
+          # documented form) or JSON itself if it was pasted into GitHub
+          # Secrets. Validate the resulting JSON and required clients below;
+          # never print the payload.
           FIREBASE_JSON_BASE64="$FIREBASE_JSON_BASE64" FIREBASE_JSON="$FIREBASE_JSON" python3 - <<'PY'
           import base64, os
           raw = "".join(os.environ["FIREBASE_JSON_BASE64"].split())
           if raw.startswith("{"):
-              raise SystemExit("Secret Firebase não está codificado em Base64")
-          try:
-              decoded = base64.b64decode(raw + "=" * (-len(raw) % 4), validate=False)
-          except Exception as exc:
-              raise SystemExit("Secret Firebase Base64 inválido") from exc
+              decoded = raw.encode("utf-8")
+          else:
+              try:
+                  decoded = base64.b64decode(raw + "=" * (-len(raw) % 4), validate=False)
+              except Exception as exc:
+                  raise SystemExit("Secret Firebase não é JSON nem Base64 válido") from exc
           if not decoded.lstrip().startswith(b"{"):
               raise SystemExit("Secret Firebase não decodificou para JSON")
           with open(os.environ["FIREBASE_JSON"], "wb") as output:
