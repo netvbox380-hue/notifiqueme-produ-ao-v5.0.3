@@ -14,6 +14,13 @@ serial="${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"
 out_dir="../android-screenshots"
 mkdir -p "$out_dir"
 
+# connectedDebugAndroidTest already installs the debug APK; only install when absent
+# so the capture does not trigger another Gradle dependency resolution.
+if ! adb -s "$serial" shell pm path work.notifique_me.twa.native.debug 2>/dev/null | grep -q package:; then
+  echo "Debug APK not installed, installing it with adb."
+  adb -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
+fi
+
 adb -s "$serial" shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
 adb -s "$serial" shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
 adb -s "$serial" shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true

@@ -125,12 +125,15 @@ class NativeScreenshotTest {
 
     private fun render(name: String, widthDp: Int, content: @Composable () -> Unit) {
         RuntimeEnvironment.setQualifiers("+w${widthDp}dp-h900dp")
+        // Production screens contain indeterminate progress indicators; with the default
+        // auto-advancing clock the composition never idles and waitForIdle times out.
+        compose.mainClock.autoAdvance = false
         compose.setContent {
             NotifiqueMePwaTheme {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) { content() }
             }
         }
-        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500)
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         FileOutputStream(File(outputDir, "$name-${widthDp}.png")).use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
