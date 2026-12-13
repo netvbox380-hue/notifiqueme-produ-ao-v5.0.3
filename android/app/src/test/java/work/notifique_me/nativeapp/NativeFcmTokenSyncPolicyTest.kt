@@ -8,8 +8,8 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 
 class NativeFcmTokenSyncPolicyTest {
-    @Test fun localPolicyAllowsBindingWhenBackendTransportIsEnabled() {
-        assertTrue(NativeFcmTransportPolicy.ENABLED)
+    @Test fun remoteTokenBindingRemainsDisabledUntilTheBackendTransportIsEnabled() {
+        assertFalse(NativeFcmTransportPolicy.ENABLED)
     }
 
     @Test fun retriesTransientNetworkAndServerFailures() {
