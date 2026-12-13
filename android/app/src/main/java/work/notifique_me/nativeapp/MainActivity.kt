@@ -907,7 +907,7 @@ private fun NativeManagementContent(
                 OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
             }
             is NativeManagementUiState.Loaded -> {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NativeManagementMetric("Clientes", state.stats.totalTenants)
                     NativeManagementMetric("Usuários", state.stats.totalUsers)
                     NativeManagementMetric("Notificações", state.stats.totalNotifications)
