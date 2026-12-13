@@ -6,6 +6,7 @@ import android.os.Looper
 import android.content.Context
 import android.content.Intent
 import android.util.Base64
+import android.webkit.MimeTypeMap
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -63,6 +64,15 @@ import work.notifique_me.nativeapp.auth.NativeMarketingViewModel
 import work.notifique_me.nativeapp.auth.NativeBillingUiState
 import work.notifique_me.nativeapp.auth.NativeBillingViewModel
 import java.util.concurrent.atomic.AtomicBoolean
+
+private fun resolveLogoMime(context: Context, uri: Uri): String? {
+    val allowed = setOf("image/png", "image/jpeg", "image/webp")
+    val providerMime = context.contentResolver.getType(uri)?.substringBefore(';')?.lowercase()
+    if (providerMime in allowed) return providerMime
+    val extension = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)?.lowercase()
+        ?.takeIf { it in allowed }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -748,7 +758,7 @@ private fun NativeManagementContent(
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
-            val mimeType = context.contentResolver.getType(uri) ?: error("Tipo de imagem não identificado")
+            val mimeType = resolveLogoMime(context, uri) ?: error("Tipo de imagem não identificado")
             require(mimeType in setOf("image/png", "image/jpeg", "image/webp")) { "Use PNG, JPG ou WebP" }
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Não foi possível ler a imagem")
             require(bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) { "A logo deve ter no máximo 2 MB" }
