@@ -433,3 +433,29 @@ A identidade visual Android foi aproximada à PWA: preto como fundo, vermelho pr
 | `notifique-me-7.0.0-android-parity-release.aab` | 8.287.233 bytes | `32dd872033c3820db8cf8f21575d6dbfddd7c96d22beb051261a20c2bcbbac10` |
 
 O Release manteve package `work.notifique_me.twa`, versionCode `7`, versionName `7.0.0`, origem `https://notifique-me.work`, Firebase Release configurado e a assinatura oficial. A homologação física e o envio FCM real continuam dependentes da configuração autorizada do transporte no ambiente de produção e do teste pelo proprietário.
+
+
+## 17. Complemento — paridade nativa PWA/Web e resultado do CI desta etapa (13/12/2026)
+
+Esta etapa preservou a interface Android nativa em Kotlin/Jetpack Compose e adicionou um shell visual inspirado na PWA: tema preto/vermelho, tipografia monoespaçada para títulos, marca Notifique-me, sidebar responsiva para desktop, cabeçalho móvel, badges por perfil, navegação separada para USER, ADMIN, OWNER e RESELLER, e adaptação responsiva das métricas e ações de gestão. Não foi usado WebView ou TWA como substituição da interface.
+
+O fluxo de upload Android existente foi preservado nos contratos reais (`upload.createPutUrl`, PUT com headers exigidos e `upload.confirmPutUpload`, com fallback base64 quando aplicável). A alteração desta etapa não declara uma homologação operacional de upload/storage com contas reais, pois esse cenário depende de ambiente autorizado e credenciais/staging.
+
+### Evidência de validação
+
+- SHA inicial desta etapa: `ec81fbfd6ae070fa9767fdae6fa656890e71e0e7`.
+- Checkpoint pré-implementação: `backup/main-pre-native-parity-upload-20261213` apontando para o SHA inicial.
+- SHA atual de `main`: `ee68d0bcd68d63ca4163300c74dc1040eb0d2024`.
+- Commits principais desta etapa: `dc41a36` (shell nativo/theme e estado de e-mail), `b9eb9a1` (correção Compose), `9c6d7e1`, `b7311c2`, `8dcade0`, `7d8b55e`, `e499011` e `ee68d0b` (responsividade e contratos de UI dos testes).
+- PWA/backend: `npm run check` aprovado; `npm test` aprovado com 149 testes e 65 suítes PostgreSQL puladas por ausência de banco no ambiente local.
+- Android CI final: workflow `49061200678`, SHA `ee68d0b`; job `android-debug` aprovado integralmente, incluindo compile/test/lint/assemble debug, APK de instrumentação, applicationId debug, compilação release e inspeção do manifesto `work.notifique_me.twa`, `versionCode 7`, `versionName 7.0.0`.
+- Instrumentação API 26 e API 36: ainda falha em `AuthContentTest.ownerManagementRendersStatsAndAdminEditAction`, na asserção/click de `Editar admin`. A falha é de visibilidade do componente no harness Compose e não foi mascarada por retry, skip ou remoção do teste. Portanto, a instrumentação Android e a paridade visual completa não são declaradas 100% concluídas nesta etapa.
+
+### Pendências reais
+
+1. Corrigir a causa de visibilidade de `Editar admin` no layout/harness Compose e repetir os testes API 26 e API 36 até ambos passarem.
+2. Fazer inspeção visual em aparelho/emulador após a instrumentação passar, comparando cada tela PWA correspondente; o shell foi implementado, mas ainda não há evidência suficiente para afirmar equivalência pixel a pixel.
+3. Executar homologação operacional autorizada de upload de imagem, vídeo e documento até storage/backend e disponibilidade no fluxo de envio; os testes locais existentes validam contratos, não substituem essa prova com storage real.
+4. Criar o checkpoint remoto pós-conclusão somente após a correção final e um CI verde; o checkpoint pré-implementação permanece preservado.
+
+Não foi publicado na Play Store, não houve alteração de assinatura, package ou versionamento (`7.0.0`/`versionCode 7`) e não foi usado WebView/TWA como solução de interface.
