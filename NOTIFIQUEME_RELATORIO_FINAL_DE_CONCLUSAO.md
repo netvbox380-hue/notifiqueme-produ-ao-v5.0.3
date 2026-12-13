@@ -447,6 +447,7 @@ O fluxo de upload Android existente foi preservado nos contratos reais (`upload.
 - Checkpoint pré-implementação: `backup/main-pre-native-parity-upload-20261213` apontando para o SHA inicial.
 - Correções finais de Compose: `f5f14c8`, `cc54c98`, `bb5afca`, `3dfbcea` e `1edcfd0`.
 - SHA de código validado pelo CI final: `1edcfd071ca07e0df5703b9e4350cd58a6a9c962`.
+- SHA final de `main` após a documentação: `322b09527c463b0fca79a4779973ee7a5de2fe3c`.
 - PWA/backend: `npm run check` aprovado; `npm test` aprovado com 149 testes e 65 suítes PostgreSQL puladas por ausência de banco no ambiente local.
 - Android CI final: workflow `49107497599`, concluído com sucesso no SHA `1edcfd071ca07e0df5703b9e4350cd58a6a9c962`.
 - `android-debug`: aprovado, incluindo compile, testes unitários, lint, assemble debug, APK de instrumentação, verificação de application ID, compilação release e inspeção do manifesto `work.notifique_me.twa`, `versionCode 7`, `versionName 7.0.0`.
@@ -460,4 +461,4 @@ O fluxo de upload Android existente foi preservado nos contratos reais (`upload.
 2. A entrega FCM real continua dependente das credenciais e da habilitação consciente do transporte no ambiente de produção, conforme documentado nas seções anteriores.
 3. A equivalência visual foi implementada nos componentes nativos cobertos, mas não é declarada como equivalência pixel a pixel sem uma sessão visual comparativa em dispositivo autorizado.
 
-Checkpoint remoto pós-conclusão será criado após este commit de atualização documental, apontando para o SHA final de `main`. Não foi publicado na Play Store, não houve alteração de assinatura, package ou versionamento (`7.0.0`/`versionCode 7`) e não foi usado WebView/TWA como solução de interface.
+Checkpoint remoto pós-conclusão: `backup/main-post-native-parity-upload-20261213-ci-green`, apontando para o SHA final de `main`. Não foi publicado na Play Store, não houve alteração de assinatura, package ou versionamento (`7.0.0`/`versionCode 7`) e não foi usado WebView/TWA como solução de interface.
