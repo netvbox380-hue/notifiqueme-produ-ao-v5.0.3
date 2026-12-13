@@ -1,9 +1,12 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package work.notifique_me.nativeapp
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -43,12 +46,12 @@ internal fun NativeMarketingContent(
     var tab by remember { mutableStateOf("templates") }
     var createOpen by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            if (tab == "templates") Button(onClick = { tab = "templates" }) { Text("Modelos") }
-            else OutlinedButton(onClick = { tab = "templates" }) { Text("Modelos") }
-            if (tab == "feedback") Button(onClick = { tab = "feedback" }) { Text("Reações") }
-            else OutlinedButton(onClick = { tab = "feedback" }) { Text("Reações") }
-            OutlinedButton(onClick = onRefresh) { Text("Atualizar") }
+        PwaFlowRow {
+            if (tab == "templates") PwaPrimaryButton("Modelos", onClick = { tab = "templates" })
+            else PwaOutlineButton("Modelos", onClick = { tab = "templates" })
+            if (tab == "feedback") PwaPrimaryButton("Reações", onClick = { tab = "feedback" })
+            else PwaOutlineButton("Reações", onClick = { tab = "feedback" })
+            PwaOutlineButton("Atualizar", onRefresh)
         }
         when (state) {
             NativeMarketingUiState.Hidden -> Unit
@@ -80,9 +83,9 @@ private fun TemplatesPanel(
     onDuplicate: (Long) -> Unit,
     onRemove: (Long) -> Unit,
 ) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${data.templates.size} modelo(s)")
-        Button(onClick = onCreate) { Text("Novo modelo") }
+        PwaFlowRow { PwaPrimaryButton("Novo modelo", onCreate) }
     }
     if (data.templates.isEmpty()) Text("Nenhum modelo disponível para este administrador.")
     data.templates.forEach { template ->
@@ -98,9 +101,9 @@ private fun TemplateCard(template: NativeMarketingTemplate, onDuplicate: (Long) 
             Text(template.title)
             Text("${template.scope} • ${template.segment}${template.category?.let { " • $it" } ?: ""}")
             Text(template.body)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (template.scope != "personal") OutlinedButton(onClick = { onDuplicate(template.id) }) { Text("Duplicar") }
-                TextButton(onClick = { confirmRemove = true }) { Text("Remover") }
+            PwaFlowRow {
+                if (template.scope != "personal") PwaOutlineButton("Duplicar", onClick = { onDuplicate(template.id) })
+                PwaTextButton("Remover", onClick = { confirmRemove = true })
             }
         }
     }
@@ -123,21 +126,21 @@ private fun FeedbackPanel(
 ) {
     var draft by remember(data.feedbackSegment, data.feedback) { mutableStateOf(data.feedback) }
     Text("Reações por segmento")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    PwaFlowRow {
         data.segments.forEach { segment ->
-            if (segment == data.feedbackSegment) Button(onClick = {}) { Text(segment) }
-            else OutlinedButton(onClick = { onSelectSegment(segment) }) { Text(segment) }
+            if (segment == data.feedbackSegment) PwaBadge(segment, background = Pwa.Primary, foreground = Pwa.Foreground, bordered = false)
+            else PwaOutlineButton(segment, onClick = { onSelectSegment(segment) })
         }
     }
     draft.forEachIndexed { index, item ->
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedTextField(item.emoji, { value -> draft = draft.mapIndexed { i, x -> if (i == index) x.copy(emoji = value.take(16)) else x } }, label = { Text("Emoji") }, modifier = Modifier.weight(0.25f), singleLine = true)
-            OutlinedTextField(item.label, { value -> draft = draft.mapIndexed { i, x -> if (i == index) x.copy(label = value.take(120)) else x } }, label = { Text("Rótulo") }, modifier = Modifier.weight(0.75f), singleLine = true)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(item.emoji, { value -> draft = draft.mapIndexed { i, x -> if (i == index) x.copy(emoji = value.take(16)) else x } }, label = { Text("Emoji") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(item.label, { value -> draft = draft.mapIndexed { i, x -> if (i == index) x.copy(label = value.take(120)) else x } }, label = { Text("Rótulo") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { if (draft.size < 8) draft = draft + NativeFeedbackPreset("opcao_${draft.size + 1}", "Nova reação", "💬") }, enabled = draft.size < 8) { Text("Adicionar") }
-        Button(onClick = { onSave(draft) }, enabled = draft.isNotEmpty()) { Text("Salvar reações") }
+    PwaFlowRow {
+        PwaOutlineButton("Adicionar", onClick = { if (draft.size < 8) draft = draft + NativeFeedbackPreset("opcao_${draft.size + 1}", "Nova reação", "💬") }, enabled = draft.size < 8)
+        PwaPrimaryButton("Salvar reações", onClick = { onSave(draft) }, enabled = draft.isNotEmpty())
     }
 }
 
@@ -156,10 +159,10 @@ private fun CreateTemplateDialog(
         onDismissRequest = onDismiss,
         title = { Text("Novo modelo") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (scope == "personal") Button(onClick = { scope = "personal" }) { Text("Pessoal") } else OutlinedButton(onClick = { scope = "personal" }) { Text("Pessoal") }
-                    if (scope == "company") Button(onClick = { scope = "company" }) { Text("Empresa") } else OutlinedButton(onClick = { scope = "company" }) { Text("Empresa") }
+            Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PwaFlowRow {
+                    if (scope == "personal") PwaPrimaryButton("Pessoal", onClick = { scope = "personal" }) else PwaOutlineButton("Pessoal", onClick = { scope = "personal" })
+                    if (scope == "company") PwaPrimaryButton("Empresa", onClick = { scope = "company" }) else PwaOutlineButton("Empresa", onClick = { scope = "company" })
                 }
                 OutlinedTextField(segment, { segment = it }, label = { Text("Segmento") }, supportingText = { Text(segments.joinToString(", ")) }, singleLine = true)
                 OutlinedTextField(category, { category = it }, label = { Text("Categoria") }, singleLine = true)

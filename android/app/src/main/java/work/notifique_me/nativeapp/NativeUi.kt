@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -271,7 +274,7 @@ internal fun PwaPrimaryButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = Pwa.Label)
+        Text(text, style = Pwa.Label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -297,15 +300,32 @@ internal fun PwaOutlineButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = Pwa.Label)
+        Text(text, style = Pwa.Label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 internal fun PwaTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     TextButton(onClick = onClick, modifier = modifier, shape = PwaRect) {
-        Text(text, style = Pwa.Label, color = Pwa.Primary)
+        Text(text, style = Pwa.Label, color = Pwa.Primary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Children move intact to a new line instead of being squeezed on narrow windows. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PwaFlowRow(
+    modifier: Modifier = Modifier,
+    horizontalGap: Dp = 8.dp,
+    verticalGap: Dp = 8.dp,
+    content: @Composable FlowRowScope.() -> Unit,
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(horizontalGap),
+        verticalArrangement = Arrangement.spacedBy(verticalGap),
+        content = content,
+    )
 }
 
 /** Square input matching the PWA `Input` (border-2, black background, red focus ring). */

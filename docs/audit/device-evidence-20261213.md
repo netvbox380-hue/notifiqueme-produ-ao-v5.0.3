@@ -1,53 +1,93 @@
-# Evidências de aparelho real (13/12/2026)
+# Evidências de aparelho e auditoria adaptativa Android (13/12/2026)
 
-Fotos enviadas pelo proprietário, guardadas em `docs/audit/screens/`. Servem como primeira
-homologação visual Android real, substituindo parcialmente a ausência de emulador no sandbox.
+Fotos enviadas pelo proprietário, guardadas em `docs/audit/screens/`. O checkpoint remoto criado
+antes deste ciclo de correções é `backup/main-pre-native-layout-fixes-20261213` =
+`e2070d42aa61b64aa7367e664a13c09f94bc3e87`. O trabalho mantém o repositório em `main`; nenhuma
+funcionalidade foi removida ou trocada por dados simulados.
 
-## Foto 1 — Agendamentos, 14:19 (`android-agendamentos-20261213.jpg`)
+## Evidências recebidas
 
-Build atual (pós-correções). Confirma o que o relatório declarava como pendência:
+### Foto 1 — Agendamentos, 14:19 (`screens/android-agendamentos-20261213.jpg`)
 
-- Topo móvel correto: menu, logo, nome "teste meu" (sem "null") e botão "Sair".
-- Cabeçalho PWA correto: "AGENDAMENTOS", barra vermelha, subtítulo "Programe notificações para envio automático.".
-- **Defeito D1**: o botão "Novo" foi esmagado numa pílula amarela estreita e o texto quebra letra por letra ("N O V O").
-- **Defeito D2**: a barra de resumo virou um retângulo cinza com rótulos colados ("Total 0Ativos 0Aguardando 0Falhas 0"), sem espaçamento nem hierarquia de número/rótulo.
-- **Defeito D3**: "Agendamentos" + "Atualizar" repetem o título já exibido pelo cabeçalho PWA; no layout React essa repetição não existe.
-- **Defeito D4**: o campo de busca é um OutlinedTextField Material padrão, sem o estilo PWA (fundo preto, borda #333, tipografia mono).
+Build anterior às correções deste ciclo. O topo móvel (menu, marca/nome e Sair) e o cabeçalho
+PWA (título, barra e subtítulo) são visíveis. Problemas observados:
 
-## Foto 2 — Mensagens, 11:39 (`android-mensagens-20261213-1139.jpg`)
+- **D1**: botão “Novo” esmagado; cada letra quebra numa linha.
+- **D2**: métricas renderizadas juntas como “Total 0Ativos 0Aguardando 0Falhas 0”, sem hierarquia.
+- **D4**: busca ainda usava o campo Material padrão, não o componente/tokens PWA.
 
-Build anterior às correções (horário anterior ao APK 14:19). Registra os problemas originais:
+**Correção não aplicada:** a segunda ocorrência de “Agendamentos” (abaixo do cabeçalho) não deve
+ser removida — a própria referência PWA mostra o título de seção “Agendamentos” com as ações
+Atualizar/Novo após o cabeçalho global. Preservar essa hierarquia evita regredir a referência.
 
-- **Defeito D5**: "null" sob o nome "NOTIQUE-ME" no topo (já corrigido na fonte no build atual).
-- **Defeito D6**: abas "Usuários / Grupos / Broadcast" em linha, com "Broadcast" esmagado na mesma pílula amarela com texto quebrado — mesmo defeito de layout do D1.
-- **Defeito D7**: ausência do cabeçalho PWA "MENSAGENS" (título + barra + subtítulo) e da estrutura de composição da PWA; a tela abre direto no formulário legado "Nova mensagem".
+### Foto 2 — Mensagens, 11:39 (`screens/android-mensagens-20261213-1139.jpg`)
 
-## Foto 3 — Dashboard no navegador móvel, 11:37 (`pwa-dashboard-mobile-20261213.jpg`)
+Captura de uma build anterior à correção já entregue do literal `null` na marca. Também mostra a
+composição/abas legadas desse build e o botão “Broadcast” comprimido. O checkout atual não contém
+o rótulo “Broadcast”: ele usa o seletor “Todos / Usuários / Grupos” no compositor nativo. A foto é
+evidência histórica, não representa por si só a build atual. O cabeçalho PWA “MENSAGENS” já existe
+no roteador atual (`NativePages.kt`).
 
-Captura da PWA em Chrome Android (barra de endereço/controles do navegador visíveis), portanto
-referência visual da PWA, não evidência da interface Android nativa. Em largura móvel estreita,
-confirma título com barra vermelha, texto de boas-vindas e tenant, cartão cinza de plano e cartões
-de métricas em coluna única. Útil como baseline de comparação para o dashboard nativo.
+### Foto 3 — Dashboard no navegador móvel, 11:37 (`screens/pwa-dashboard-mobile-20261213.jpg`)
 
-## Foto 4 — Conversas, 14:18 (`android-conversas-20261213.jpg`)
+Captura da PWA em Chrome Android (barra de endereço/controles do navegador visíveis), não do app
+nativo. Referência para dashboard estreito: título + barra vermelha, boas-vindas/tenant, cartão de
+plano e métricas em coluna única.
 
-Build atual no aparelho. O shell móvel e o cabeçalho PWA aparecem corretos (CONVERSAS, barra e
-descrição), mas a área de ações apresenta o mesmo problema de largura observado em Agendamentos:
+### Foto 4 — Conversas, 14:18 (`screens/android-conversas-20261213.jpg`)
 
-- **Defeito D8**: o botão "Limpar enviadas" foi comprimido verticalmente e cada trecho/letra fica
-  em uma linha estreita. O botão Atualizar e a busca também parecem desalinhados da composição
-  esperada. É necessário reorganizar a barra de ações para telas estreitas e impor largura mínima;
-  confirmar o fluxo de limpar com diálogo e manter a operação funcional.
-- A tela mostra 0 mensagens e estado vazio/paginação; isso é dado observado no aparelho, não se
-  assume que represente outros tenants.
+Build anterior às correções deste ciclo. Shell e cabeçalho “CONVERSAS” estão visíveis; “Limpar
+enviadas” está comprimido numa coluna vertical. Busca, Atualizar e paginação precisam preservar
+seu espaço em telefone. O estado vazio e o total zero são dados observados nesse tenant, não são
+valores assumidos para outros usuários.
 
-## Causa provável (D1/D6)
+## Varredura nativa e base técnica
 
-Botões dentro de `Row` com `Arrangement.SpaceBetween` e largura não negociada: o texto recebe uma
-restrição estreita e quebra por caractere. Correção prevista: largura mínima, `maxLines = 1`,
-`softWrap = false` e reorganização responsiva (título e ações em linhas separadas abaixo de 600dp,
-como na PWA), usando os botões PWA (`PwaOutlineButton`/`PwaPrimaryButton`) em vez de `Button` Material.
+Foram revisados shell/navegação/dashboard, compositor, mensagens/conversas/histórico, agendamentos,
+entrada do usuário, Marketing, Logs, Segurança, Billing, diálogos e ViewModels relacionados. O
+checkpoint está documentado acima. Também foi consultada a documentação oficial Android:
 
-## Status
+- [Window size classes](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes): classes são baseadas no espaço disponível para a janela do app, não no tipo de aparelho; podem mudar com rotação, multi-window e dobra. O guia recomenda testar larguras compacta, média e expandida.
+- [Flow layouts in Compose](https://developer.android.com/develop/ui/compose/layouts/flow): `FlowRow` passa itens inteiros para a próxima linha quando falta largura, evitando cortar conteúdo.
 
-Registrado para correção após o recebimento das demais fotos. Ainda não implementado.
+O app preserva os breakpoints PWA já existentes e deixa que as restrições reais do Compose definam
+as quebras locais; não fixa o layout pelo modelo físico do aparelho. Uma mudança de janela, rotação
+ou multi-window volta a medir as constraints e reorganiza as ações.
+
+## Correções desta rodada
+
+- Criado `PwaFlowRow` com espaçamento horizontal/vertical para ações e seletores em largura variável.
+- Helpers de botões PWA passaram a manter rótulos em uma linha, com reticências como proteção
+  final; os grupos são colocados em novas linhas antes de perder legibilidade.
+- Agendamentos: ações em fluxo adaptável, métricas em grid (2 colunas em largura curta e 4 quando
+a área interna passa de 640dp), busca com `PwaTextField`; ações da ficha e escolhas de diálogos
+  também quebram para linhas adicionais sem mudar os callbacks.
+- Conversas/Histórico: contador separado da barra de ações; Atualizar/Limpar enviadas e paginação
+  em fluxos adaptáveis. Os mesmos callbacks e a confirmação obrigatória “APAGAR” foram mantidos.
+- Compositor: destinatários e segmentos em fluxo; adicionar anexos não divide mais o título/ação
+  na mesma linha; envio continua condicionado e confirmado como antes.
+- Caixa de entrada, Marketing, Logs e Segurança: barras, filtros, reações e ações com mais de uma
+  opção reorganizados; filtros de log em coluna em telefones; diálogo de modelo tem rolagem limitada;
+  segmento atual de Marketing agora é indicador não clicável (eliminado botão com callback vazio).
+- Novo arquivo de testes Compose `NativeResponsiveLayoutTest.kt`: cobre ações de criação/refresh em
+  Agendamentos e confirmação/refresh do Histórico em larguras compactas, mantendo callbacks reais.
+- Associações: a PWA invalida as consultas depois de salvar; no Android, as mutações existentes já
+  atualizavam o backend, mas o refresh preservava a seleção anterior. A seleção agora é atualizada
+  somente após a mutação real retornar sucesso. Endpoints e regras de acesso não mudaram.
+
+## Estado de verificação
+
+A primeira compilação reprovou somente pela anotação experimental exigida por `FlowRow`; a anotação
+foi aplicada nos arquivos consumidores. Depois disso passaram `:app:compileDebugKotlin`,
+`:app:testDebugUnitTest`, `:app:lintDebug` e `:app:assembleDebug`. O lint manteve avisos preexistentes
+de condição constante e `ClickableText` depreciado.
+
+`:app:compileDebugAndroidTestKotlin` também passou. Os testes Compose foram adicionados, mas não
+executados no sandbox: `adb` não está instalado e não há emulador local disponível. A CI Android em
+API 26 e 36 ainda precisa executar depois da publicação deste commit. Não recebemos captura do app
+atualizado em aparelho; a homologação visual continua pendente.
+
+A varredura confirmou que o menu OWNER inclui rotas-base, mas os ViewModels de conteúdo ADMIN são
+limpos para esse perfil no Android. O código PWA mostra as mesmas rotas para OWNER; habilitar consultas
+nativas requer confirmar as permissões dos procedimentos correspondentes. Esse acesso não foi
+alterado nesta rodada. O conteúdo dessas rotas OWNER permanece pendente de verificação funcional.

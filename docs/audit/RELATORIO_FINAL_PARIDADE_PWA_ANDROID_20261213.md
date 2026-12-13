@@ -175,3 +175,26 @@ estrutura interna de Marketing, Agendamentos, Logs, Cobrança e Segurança ainda
 houve comparação visual autenticada PWA ↔ Android por falta de emulador local e de credenciais de
 homologação. Essas pendências estão registradas acima e devem ser fechadas antes de declarar a
 missão concluída.
+
+## 21. Adendo — correções responsivas e varredura (13/12/2026)
+
+Depois do relatório anterior, a branch `main` recebeu correções locais para evitar compressão de
+ações em telas estreitas. A rodada reorganiza ações e filtros em fluxos adaptativos, rearranja as
+métricas de Agendamentos em grid e mantém os callbacks existentes. Os testes Compose adicionados
+cobrem 320–1920 dp em Agendamentos e Histórico.
+
+A comparação do código confirmou que as telas PWA de Grupos e Usuários invalidam as consultas de
+associação após salvar. No Android, o estado da seleção agora é atualizado somente depois do sucesso
+real das mutações existentes, evitando que o próximo toque envie a seleção anterior. Nenhum endpoint,
+escopo de tenant ou regra de autorização foi alterado.
+
+A varredura também confirmou que o menu OWNER mostra rotas-base cujos ViewModels nativos são limpos
+para esse perfil. O PWA mostra as mesmas rotas, mas os procedimentos usados pelo Android ainda
+precisam de validação de acesso antes de habilitar os carregamentos; por isso essa pendência não foi
+alterada nesta rodada.
+
+No estado final, passaram localmente `:app:compileDebugKotlin`, `:app:testDebugUnitTest`,
+`:app:lintDebug`, `:app:assembleDebug` e `:app:compileDebugAndroidTestKotlin`. Os testes instrumentados
+foram compilados, mas não executados no sandbox, que não dispõe de `adb` nem emulador. A CI Android em
+API 26 e 36 ainda precisa validar este commit. O APK/AAB assinado listado neste relatório antecede
+essas correções e não contém o novo layout; nenhum release novo foi gerado nem publicado na Play Store.

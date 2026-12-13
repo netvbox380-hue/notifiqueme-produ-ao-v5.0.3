@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package work.notifique_me.nativeapp
 
 import android.content.ActivityNotFoundException
@@ -220,11 +222,7 @@ internal fun NativeInboxContent(
             item(key = "inbox-account-header") { content() }
         }
         item(key = "inbox-toolbar") {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Seus avisos", style = MaterialTheme.typography.titleLarge)
                     if (loaded != null) {
@@ -234,14 +232,15 @@ internal fun NativeInboxContent(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = onRefresh,
+                PwaFlowRow {
+                    PwaOutlineButton(
+                        "Atualizar",
+                        onRefresh,
                         enabled = state !is NativeInboxUiState.Loading && !(loaded?.isRefreshing == true),
-                    ) { Text("Atualizar") }
+                    )
                     if (loaded != null) {
                         Box {
-                            OutlinedButton(onClick = { menuExpanded = true }) { Text("Menu") }
+                            PwaOutlineButton("Menu", onClick = { menuExpanded = true })
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                 if (loaded.unreadCount > 0) {
                                     DropdownMenuItem(
@@ -313,11 +312,7 @@ internal fun NativeInboxContent(
                 }
                 item(key = "inbox-branding") {
                     val branding = state.branding
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    PwaFlowRow(horizontalGap = 12.dp, verticalGap = 8.dp) {
                         if (branding?.brandLogoUrl != null) {
                             AsyncImage(
                                 model = branding.brandLogoUrl,
@@ -331,30 +326,24 @@ internal fun NativeInboxContent(
                             Text("Toque na mensagem para marcar como lida automaticamente.", style = MaterialTheme.typography.bodySmall)
                         }
                         whatsappUri(branding?.supportPhone)?.let { uri ->
-                            OutlinedButton(onClick = {
+                            PwaOutlineButton("WhatsApp", onClick = {
                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
                                     .onFailure {
                                         Toast.makeText(context, "Não foi possível abrir o WhatsApp.", Toast.LENGTH_LONG).show()
                                     }
-                            }) { Text("WhatsApp") }
+                            })
                         }
                     }
                 }
                 item(key = "inbox-filters") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        if (filter == "unread") Button(onClick = { filter = "unread" }, modifier = Modifier.weight(1f)) {
-                            Text("Não lidas (${state.unreadCount})")
-                        } else OutlinedButton(onClick = {
+                    PwaFlowRow {
+                        if (filter == "unread") PwaPrimaryButton("Não lidas (${state.unreadCount})", onClick = { filter = "unread" }, modifier = Modifier.weight(1f))
+                        else PwaOutlineButton("Não lidas (${state.unreadCount})", onClick = {
                             stableUnreadIds = allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId }
                             filter = "unread"
-                        }, modifier = Modifier.weight(1f)) {
-                            Text("Não lidas (${state.unreadCount})")
-                        }
-                        if (filter == "all") Button(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
-                            Text("Todas (${state.items.size})")
-                        } else OutlinedButton(onClick = { filter = "all" }, modifier = Modifier.weight(1f)) {
-                            Text("Todas (${state.items.size})")
-                        }
+                        }, modifier = Modifier.weight(1f))
+                        if (filter == "all") PwaPrimaryButton("Todas (${state.items.size})", onClick = { filter = "all" }, modifier = Modifier.weight(1f))
+                        else PwaOutlineButton("Todas (${state.items.size})", onClick = { filter = "all" }, modifier = Modifier.weight(1f))
                     }
                 }
                 if (visibleItems.isEmpty()) {
@@ -599,7 +588,7 @@ private fun InboxItemCard(
             }
             val options = item.feedbackOptions.ifEmpty { NATIVE_LEGACY_FEEDBACK_OPTIONS }
             if (options.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
                     options.forEach { option ->
                         TextButton(
                             onClick = { onSetFeedback(item.deliveryId, option.key) },

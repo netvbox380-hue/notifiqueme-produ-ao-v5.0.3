@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package work.notifique_me.nativeapp
 
 import androidx.compose.foundation.background
@@ -1010,34 +1012,31 @@ internal fun NativeMessagesContent(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("admin-history-search"),
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${state.total} mensagem(ns)")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onRefresh, enabled = !state.pageLoading && !state.purgeLoading) { Text("Atualizar") }
-                        OutlinedButton(onClick = {
+                    PwaFlowRow {
+                        PwaOutlineButton("Atualizar", onRefresh, enabled = !state.pageLoading && !state.purgeLoading)
+                        PwaOutlineButton("Limpar enviadas", onClick = {
                             purgeValidationError = null
                             purgeConfirmation = ""
                             purgeOpen = true
-                        }, enabled = !state.pageLoading && !state.purgeLoading) { Text("Limpar enviadas") }
+                        }, enabled = !state.pageLoading && !state.purgeLoading)
                     }
                 }
                 val pageCount = if (state.total == 0) 1 else (state.total + state.pageSize - 1) / state.pageSize
                 val currentPage = if (state.total == 0) 1 else state.offset / state.pageSize + 1
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedButton(
+                PwaFlowRow {
+                    PwaOutlineButton(
+                        text = "Anterior",
                         onClick = onPreviousPage,
                         enabled = !state.pageLoading && state.offset > 0,
-                    ) { Text("Anterior") }
+                    )
                     Text("Página $currentPage de $pageCount")
-                    OutlinedButton(
+                    PwaOutlineButton(
+                        text = "Próxima",
                         onClick = onNextPage,
                         enabled = !state.pageLoading && state.offset + state.pageSize < state.total,
-                    ) { Text("Próxima") }
+                    )
                 }
                 if (state.pageLoading) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1152,10 +1151,10 @@ internal fun NativeMessagesContent(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("A operação é permanente e apaga somente suas mensagens do tenant.")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
                         listOf("all" to "Todas", "range" to "Período", "older_than_days" to "Antigas").forEach { (value, label) ->
-                            if (purgeMode == value) Button(onClick = { purgeMode = value }) { Text(label) }
-                            else OutlinedButton(onClick = { purgeMode = value }) { Text(label) }
+                            if (purgeMode == value) PwaPrimaryButton(label, onClick = { purgeMode = value })
+                            else PwaOutlineButton(label, onClick = { purgeMode = value })
                         }
                     }
                     if (purgeMode == "range") {

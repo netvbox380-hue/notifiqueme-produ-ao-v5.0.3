@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package work.notifique_me.nativeapp
 
 import androidx.compose.foundation.layout.Arrangement
@@ -43,9 +45,9 @@ internal fun NativeLogsContent(
         modifier = Modifier.testTag("admin-logs-section"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Logs ADMIN", style = MaterialTheme.typography.titleLarge)
-            OutlinedButton(onClick = onRefresh) { Text("Atualizar") }
+            PwaFlowRow { PwaOutlineButton("Atualizar", onRefresh) }
         }
         when (state) {
             NativeLogsUiState.Loading -> {
@@ -105,18 +107,18 @@ private fun LogsFilters(
             label = { Text("Buscar nos logs") },
             singleLine = true,
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = actionFilter,
                 onValueChange = onActionChange,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 label = { Text("Ação") },
                 singleLine = true,
             )
             OutlinedTextField(
                 value = entityFilter,
                 onValueChange = onEntityChange,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 label = { Text("Entidade") },
                 singleLine = true,
             )
@@ -132,7 +134,7 @@ private fun LogCard(log: NativeLog) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(log.action, style = MaterialTheme.typography.titleMedium)
                 Text(log.createdAt ?: "Data não informada", style = MaterialTheme.typography.bodySmall)
             }
@@ -163,9 +165,9 @@ private fun LogsPagination(data: NativeLogsData, visibleRows: Int, onPrevious: (
     val last = (data.offset + data.logs.size).coerceAtMost(data.total)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Exibindo $first–$last de ${data.total} logs" + if (visibleRows != data.logs.size) " (${visibleRows} após filtros)" else "")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = data.offset > 0, onClick = onPrevious) { Text("Anterior") }
-            Button(enabled = data.offset + data.logs.size < data.total, onClick = onNext) { Text("Próxima") }
+        PwaFlowRow {
+            PwaOutlineButton("Anterior", onPrevious, enabled = data.offset > 0)
+            PwaPrimaryButton("Próxima", onNext, enabled = data.offset + data.logs.size < data.total)
         }
     }
 }

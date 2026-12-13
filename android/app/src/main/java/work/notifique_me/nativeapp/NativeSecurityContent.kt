@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package work.notifique_me.nativeapp
 
 import androidx.compose.foundation.layout.Arrangement
@@ -46,9 +48,9 @@ internal fun NativeSecurityContent(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Segurança", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = onRefresh) { Text("Atualizar") }
+            PwaFlowRow { PwaOutlineButton("Atualizar", onRefresh) }
         }
         when (state) {
             NativeSecurityUiState.Loading -> {
@@ -141,11 +143,11 @@ private fun SecurityActions(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Controles de segurança", style = MaterialTheme.typography.titleMedium)
             Text("A chave é mostrada uma única vez nesta sessão de tela.", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRegenerate) { Text("Nova chave") }
-                OutlinedButton(onClick = onRegenerateAndRevoke) { Text("Nova chave + revogar") }
+            PwaFlowRow {
+                PwaOutlineButton("Nova chave", onRegenerate)
+                PwaOutlineButton("Nova chave + revogar", onRegenerateAndRevoke)
             }
-            Button(onClick = onRevokeAll, modifier = Modifier.fillMaxWidth()) { Text("Revogar todos os aparelhos") }
+            PwaPrimaryButton("Revogar todos os aparelhos", onRevokeAll, modifier = Modifier.fillMaxWidth())
         }
     }
 }

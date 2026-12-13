@@ -273,7 +273,15 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         }
     }
 
-    fun saveMembers(groupId: Long, memberIds: Set<Long>) = mutate("save-members") { client ->
+    fun saveMembers(groupId: Long, memberIds: Set<Long>) = mutate(
+        action = "save-members",
+        onSuccess = {
+            val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data
+            if (current?.selectedGroupId == groupId) {
+                mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedMemberIds = memberIds.toSet()))
+            }
+        },
+    ) { client ->
         val ids = JSONArray().apply { memberIds.forEach { put(it) } }
         client.mutation("groups.setMembers", JSONObject().put("groupId", groupId).put("memberUserIds", ids))
     }
@@ -302,7 +310,15 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         }
     }
 
-    fun saveUserGroups(userId: Long, groupIds: Set<Long>) = mutate("save-user-groups") { client ->
+    fun saveUserGroups(userId: Long, groupIds: Set<Long>) = mutate(
+        action = "save-user-groups",
+        onSuccess = {
+            val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data
+            if (current?.selectedUserId == userId) {
+                mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedMemberIds = groupIds.toSet()))
+            }
+        },
+    ) { client ->
         val ids = JSONArray().apply { groupIds.forEach { put(it) } }
         client.mutation("tenant.setUserGroups", JSONObject().put("userId", userId).put("groupIds", ids))
     }
@@ -312,7 +328,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedGroupId = null, selectedUserId = null, selectedMemberIds = emptySet()))
     }
 
-    private fun mutate(action: String, request: suspend (TrpcClient) -> Any?) {
+    private fun mutate(action: String, onSuccess: (() -> Unit)? = null, request: suspend (TrpcClient) -> Any?) {
         val mgr = manager ?: run {
             setError("Servidor não configurado.")
             return
@@ -336,7 +352,10 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                             attachments = emptyList(),
                             uploadPending = false,
                         ))
-                    } else refresh()
+                    } else {
+                        onSuccess?.invoke()
+                        refresh()
+                    }
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel

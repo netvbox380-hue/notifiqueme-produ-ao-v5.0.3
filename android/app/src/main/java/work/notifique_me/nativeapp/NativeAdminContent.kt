@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package work.notifique_me.nativeapp
 
 import android.provider.OpenableColumns
@@ -372,19 +374,19 @@ private fun SendPanel(
             minLines = 5,
         )
         Text("Destinatários", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (targetType == "all") Button(onClick = { targetType = "all"; selectedIds = emptySet() }) { Text("Todos") }
-            else OutlinedButton(onClick = { targetType = "all"; selectedIds = emptySet() }) { Text("Todos") }
-            if (targetType == "users") Button(onClick = { targetType = "users"; selectedIds = emptySet() }) { Text("Usuários") }
-            else OutlinedButton(onClick = { targetType = "users"; selectedIds = emptySet() }) { Text("Usuários") }
-            if (targetType == "groups") Button(onClick = { targetType = "groups"; selectedIds = emptySet() }) { Text("Grupos") }
-            else OutlinedButton(onClick = { targetType = "groups"; selectedIds = emptySet() }) { Text("Grupos") }
+        PwaFlowRow {
+            if (targetType == "all") PwaPrimaryButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet() })
+            else PwaOutlineButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet() })
+            if (targetType == "users") PwaPrimaryButton("Usuários", onClick = { targetType = "users"; selectedIds = emptySet() })
+            else PwaOutlineButton("Usuários", onClick = { targetType = "users"; selectedIds = emptySet() })
+            if (targetType == "groups") PwaPrimaryButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet() })
+            else PwaOutlineButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet() })
         }
         Text("Segmento de reações", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PwaFlowRow {
             data.feedbackSegments.forEach { segment ->
-                if (feedbackSegment == segment) Button(onClick = { feedbackSegment = segment }) { Text(segment) }
-                else OutlinedButton(onClick = { feedbackSegment = segment }) { Text(segment) }
+                if (feedbackSegment == segment) PwaPrimaryButton(segment, onClick = { feedbackSegment = segment })
+                else PwaOutlineButton(segment, onClick = { feedbackSegment = segment })
             }
         }
         if (targetType != "all") {
@@ -401,11 +403,13 @@ private fun SendPanel(
             }
             if (options.isEmpty()) Text("Nenhum destino disponível no seu escopo.")
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) }, enabled = !data.uploadPending && data.attachments.size < 20) {
-                Text("Adicionar arquivos")
-            }
+            PwaOutlineButton(
+                "Adicionar arquivos",
+                onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) },
+                enabled = !data.uploadPending && data.attachments.size < 20,
+            )
         }
         if (data.uploadPending) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
