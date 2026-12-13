@@ -1,7 +1,7 @@
-# Notifique-me — Android / PWA em TWA
+# Notifique-me — Android nativo
 
-O launcher de produção usa Trusted Web Activity (TWA) para abrir a PWA oficial em modo standalone. Dessa forma, a interface Android é a mesma interface publicada em `https://notifique-me.work`, incluindo layout, navegação, estados, upload e Service Worker, sem uma segunda implementação visual divergente em Compose.
-Os componentes Kotlin/Jetpack Compose e o canal FCM nativo permanecem no projeto como suporte compatível, mas não substituem a PWA como camada visual principal.
+Aplicativo Android nativo em Kotlin / Jetpack Compose, sem WebView, TWA ou dependência do Chrome como interface principal.
+O app Android é separado da PWA: esta atualização não altera a PWA, o backend, o banco, o Service Worker ou o Web Push do iPhone.
 
 ## Toolchain Android
 
@@ -24,11 +24,11 @@ O APK debug usa `work.notifique_me.twa.native.debug`, distinto do pacote de prod
 
 ## Release Android
 
-A configuração de produção está alinhada à versão publicada 7.0.0:
+A configuração de produção está alinhada à versão nativa 5.0.0:
 
 - applicationId: `work.notifique_me.twa`
-- versionCode: `7`
-- versionName: `7.0.0`
+- versionCode: `5`
+- versionName: `5.0.0`
 - minSdk: `26`
 - targetSdk: `36`
 
@@ -52,7 +52,7 @@ Os artefatos são gerados em:
 - `app/build/outputs/apk/release/app-release.apk`
 - `app/build/outputs/bundle/release/app-release.aab`
 
-Antes de enviar uma nova versão à Play Console, confirme que o versionCode ainda não foi utilizado na ficha do aplicativo e valide a assinatura com o certificado de upload oficial. A build de conclusão desta etapa usa versionCode 7 / versionName 7.0.0.
+Antes de enviar uma nova versão à Play Console, confirme que o versionCode ainda não foi utilizado na ficha do aplicativo e valide a assinatura com o certificado de upload oficial. O versionCode 5 / versionName 5.0.0 documenta a build gerada localmente em 09/12/2026; não incremente nem reutilize números sem conferir o histórico de publicação.
 
 ## Configuração Firebase Android (FCM)
 
