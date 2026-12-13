@@ -53,17 +53,18 @@ class AuthContentTest {
         compose.waitForIdle()
     }
 
-    @Test fun loginRequiresBothFieldsAndClearsPasswordAfterSubmission() {
+    @Test fun loginSubmitsEmptyFieldsLikeThePwaAndClearsPassword() {
         var received: Pair<String, String>? = null
         compose.setContent { AuthContent(AuthScreenState.Login(), { id, password -> received = id to password },
             {}, {}, {}, {}) }
-        compose.onNodeWithTag("login-submit").assertIsNotEnabled()
+        // Login.tsx keeps the button enabled and lets the server reject empty input.
+        compose.onNodeWithTag("login-submit").assertIsEnabled()
         compose.onNodeWithTag("login-id").performTextInput("ci-user")
-        compose.onNodeWithTag("login-submit").assertIsNotEnabled()
         compose.onNodeWithTag("login-password").performTextInput("test-password")
         compose.onNodeWithTag("login-submit").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals("ci-user" to "test-password", received) }
-        compose.onNodeWithTag("login-submit").assertIsNotEnabled()
+        compose.onNodeWithTag("login-submit").performClick()
+        compose.runOnIdle { assertEquals("ci-user" to "", received) }
     }
 
     @Test fun rendersAllFourServerRolesAndLogout() {

@@ -237,10 +237,12 @@ private fun LoginCard(error: String?, onLogin: (String, String) -> Unit) {
             PwaText(it, style = Pwa.BodySm, color = Pwa.Primary)
         }
         Spacer(Modifier.height(16.dp))
+        // Login.tsx disables the button only while the request is in flight; the
+        // empty-field case is sent to the server, which returns the error message.
         PwaPrimaryButton(
             text = "Entrar",
             onClick = { val secret = password; password = ""; onLogin(login, secret) },
-            enabled = login.isNotBlank() && password.isNotEmpty(),
+            enabled = true,
             modifier = Modifier.fillMaxWidth().testTag("login-submit"),
         )
     }
