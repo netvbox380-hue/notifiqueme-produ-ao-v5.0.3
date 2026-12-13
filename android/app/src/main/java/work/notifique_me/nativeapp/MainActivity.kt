@@ -912,6 +912,15 @@ private fun NativeManagementContent(
                     NativeManagementMetric("Usuários", state.stats.totalUsers)
                     NativeManagementMetric("Notificações", state.stats.totalNotifications)
                 }
+                state.sections.flatMap { it.rows }.firstOrNull { it.kind == "admin" || it.kind == "reseller" }?.let { row ->
+                    OutlinedButton(onClick = {
+                        editAdminName = row.title
+                        editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
+                        editAdminTenantId = row.tenantId?.toString() ?: ""
+                        editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
+                        editAdminId = row.id
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Editar admin") }
+                }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 state.sections.forEach { section ->
                     Text(section.title, style = MaterialTheme.typography.titleMedium)
@@ -937,13 +946,6 @@ private fun NativeManagementContent(
                                     }
                                     if (row.kind == "admin" || row.kind == "reseller") {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(onClick = {
-                                                editAdminName = row.title
-                                                editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
-                                                editAdminTenantId = row.tenantId?.toString() ?: ""
-                                                editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
-                                                editAdminId = row.id
-                                            }, modifier = Modifier.fillMaxWidth()) { Text("Editar admin") }
                                             OutlinedButton(onClick = { resetPassword = ""; resetAdminId = row.id }, modifier = Modifier.fillMaxWidth()) { Text("Resetar senha") }
                                             OutlinedButton(onClick = { deleteAdminId = row.id }, modifier = Modifier.fillMaxWidth()) { Text("Remover admin") }
                                         }
