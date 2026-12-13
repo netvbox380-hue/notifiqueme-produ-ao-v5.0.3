@@ -82,10 +82,13 @@ foi aplicada nos arquivos consumidores. Depois disso passaram `:app:compileDebug
 `:app:testDebugUnitTest`, `:app:lintDebug` e `:app:assembleDebug`. O lint manteve avisos preexistentes
 de condição constante e `ClickableText` depreciado.
 
-`:app:compileDebugAndroidTestKotlin` também passou. Os testes Compose foram adicionados, mas não
-executados no sandbox: `adb` não está instalado e não há emulador local disponível. A CI Android em
-API 26 e 36 ainda precisa executar depois da publicação deste commit. Não recebemos captura do app
-atualizado em aparelho; a homologação visual continua pendente.
+`:app:compileDebugAndroidTestKotlin` também passou. A primeira CI (`49143036326`) aprovou o job de
+build, mas falhou em instrumentação nas APIs 26 e 36: em cada API, três assertions
+`assertIsDisplayed` dos testes de Segurança e responsividade não consideravam a rolagem da página.
+Os testes agora usam `PwaPage` e rolam até os controles; compilação, unit tests, lint e APK debug
+passaram novamente localmente. A CI após esse ajuste ainda está pendente. `adb` não está instalado
+no sandbox e não há emulador local disponível. Também não recebemos captura do app atualizado em
+aparelho; a homologação visual continua pendente.
 
 A varredura confirmou que o menu OWNER inclui rotas-base, mas os ViewModels de conteúdo ADMIN são
 limpos para esse perfil no Android. O código PWA mostra as mesmas rotas para OWNER; habilitar consultas

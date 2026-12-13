@@ -195,6 +195,10 @@ alterada nesta rodada.
 
 No estado final, passaram localmente `:app:compileDebugKotlin`, `:app:testDebugUnitTest`,
 `:app:lintDebug`, `:app:assembleDebug` e `:app:compileDebugAndroidTestKotlin`. Os testes instrumentados
-foram compilados, mas não executados no sandbox, que não dispõe de `adb` nem emulador. A CI Android em
-API 26 e 36 ainda precisa validar este commit. O APK/AAB assinado listado neste relatório antecede
-essas correções e não contém o novo layout; nenhum release novo foi gerado nem publicado na Play Store.
+foram compilados, mas não executados no sandbox, que não dispõe de `adb` nem emulador. A primeira
+execução da CI ([49143036326](https://github.com/netvbox380-hue/notifiqueme-produ-ao-v5.0.3/actions/runs/49143036326))
+aprovou o build, mas falhou em instrumentação nas APIs 26 e 36: os testes de Segurança e responsividade
+esperavam controles visíveis sem rolar a página. Os testes foram ajustados para usar o wrapper real
+`PwaPage` e rolar até os controles; uma nova CI ainda deve validar essa alteração. O APK/AAB assinado
+listado neste relatório antecede essas correções e não contém o novo layout; nenhum release novo foi
+gerado nem publicado na Play Store.

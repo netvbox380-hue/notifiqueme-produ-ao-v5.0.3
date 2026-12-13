@@ -479,8 +479,8 @@ class AuthContentTest {
             )
         }
         compose.onNodeWithText("KEY-ONLY-IN-MEMORY").assertIsDisplayed()
-        compose.onNodeWithText("Pixel CI").assertIsDisplayed()
-        compose.onNodeWithText("Revogar todos os aparelhos").performClick()
+        compose.onNodeWithText("Pixel CI").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Revogar todos os aparelhos").performScrollTo().performClick()
         compose.onNodeWithText("Todos os aparelhos autorizados serão desconectados. Essa ação não pode ser desfeita.").assertIsDisplayed()
         compose.onNodeWithText("Revogar todos").performClick()
         compose.runOnIdle { assertEquals(1, revokeAllCalls) }
