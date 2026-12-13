@@ -172,11 +172,12 @@ jobs:
         run: |
           set -euo pipefail
           test -f app/src/release/google-services.json
-          test -f app/build/generated/res/google-services/release/values/values.xml
-          test -f app/build/generated/source/buildConfig/release/work/notifique_me/twa/BuildConfig.java
-          grep -F '<string name="google_app_id"' app/build/generated/res/google-services/release/values/values.xml
-          grep -F 'FIREBASE_CONFIGURED = true' app/build/generated/source/buildConfig/release/work/notifique_me/twa/BuildConfig.java
-          grep -F 'API_ORIGIN = "https://notifique-me.work"' app/build/generated/source/buildConfig/release/work/notifique_me/twa/BuildConfig.java
+          FIREBASE_VALUES="$(find app/build/generated -path '*google-services*release*' -name values.xml | head -n 1)"
+          BUILD_CONFIG="$(find app/build/generated -path '*buildConfig*release*' -name BuildConfig.java -o -name BuildConfig.kt | head -n 1)"
+          test -n "$FIREBASE_VALUES"; test -n "$BUILD_CONFIG"
+          grep -q '<string name="google_app_id"' "$FIREBASE_VALUES"
+          grep -q 'FIREBASE_CONFIGURED = true\|FIREBASE_CONFIGURED = true;' "$BUILD_CONFIG"
+          grep -q 'API_ORIGIN = "https://notifique-me.work"' "$BUILD_CONFIG"
           if grep -RIl 'google-services.json' app/build/outputs/apk/release app/build/outputs/bundle/release 2>/dev/null | grep -q .; then
             echo "JSON bruto do Firebase vazou nos artefatos." >&2
             exit 1
