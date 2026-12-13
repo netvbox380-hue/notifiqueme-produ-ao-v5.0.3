@@ -82,6 +82,17 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Compile instrumentation APK
         run: gradle --no-daemon :app:assembleDebugAndroidTest
+      - name: Render Compose screenshots at every audited width
+        run: >-
+          RUN_NATIVE_SCREENSHOTS=true gradle --no-daemon
+          :app:testDebugUnitTest --tests 'work.notifique_me.nativeapp.NativeScreenshotTest'
+      - name: Publish Compose screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: notifique-me-native-screenshots
+          path: android/app/build/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify separate debug application ID
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -159,6 +170,24 @@ jobs:
             set +e &&
             timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain :app:connectedDebugAndroidTest;
             test_status=$?;
+            if [ "${{ matrix.api-level }}" = "36" ]; then
+              echo "=== capturing device screenshots at every audited width ===";
+              gradle --no-daemon --console=plain :app:installDebug;
+              mkdir -p ../android-screenshots;
+              adb shell settings put global window_animation_scale 0;
+              adb shell settings put global transition_animation_scale 0;
+              adb shell settings put global animator_duration_scale 0;
+              for width in 320 360 390 412 480 600 768 1024 1280 1440 1920; do
+                adb shell wm size "${width}x900";
+                adb shell wm density 160;
+                adb shell am force-stop work.notifique_me.twa.native.debug;
+                adb shell am start -W -n work.notifique_me.twa.native.debug/work.notifique_me.nativeapp.MainActivity;
+                sleep 8;
+                adb exec-out screencap -p > "../android-screenshots/android-device-login-${width}dp.png";
+              done;
+              adb shell wm size reset;
+              adb shell wm density reset;
+            fi;
             { echo "=== emulator serial ==="; echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"; echo "=== adb devices ==="; adb devices -l; echo "=== boot state ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed; echo "=== recent emulator logcat ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000; echo "=== gradle processes ==="; ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true; } > ../android-emulator-diagnostics.txt 2>&1;
             exit "$test_status"
       - name: Publish instrumentation reports
@@ -171,3 +200,11 @@ jobs:
             android/app/build/outputs/androidTest-results/connected/
             android-emulator-diagnostics.txt
           if-no-files-found: warn
+      - name: Publish device screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.api-level }}-device-screenshots
+          path: android-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 14
