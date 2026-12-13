@@ -587,28 +587,28 @@ internal fun AuthContent(
                                         )
                                     }
                                 } else if (screen.role == "owner" || screen.role == "reseller") {
+                                    if (managementSection == "management") NativeManagementContent(
+                                            screen.role,
+                                            managementState,
+                                            onManagementRefresh,
+                                            onManagementCreateTenant,
+                                            onManagementRenewTenant,
+                                            onManagementDeleteTenant,
+                                            onManagementUpdateTenant,
+                                            onManagementUploadLogo,
+                                            onManagementSetTenantExpiry,
+                                            onManagementCreateAdmin,
+                                            onManagementUpdateAdmin,
+                                            onManagementDeleteAdmin,
+                                            onManagementResetAdminPassword,
+                                        )
+                                    else NativeDashboardContent(dashboardState, onDashboardRefresh)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (managementSection == "dashboard") Button(onClick = { managementSection = "dashboard" }) { Text("Dashboard") }
                                         else OutlinedButton(onClick = { managementSection = "dashboard" }) { Text("Dashboard") }
                                         if (managementSection == "management") Button(onClick = { managementSection = "management" }) { Text("Gestão") }
-                                        else OutlinedButton(onClick = { managementSection = "management" }) { Text("Gestão") }
+                                        else OutlinedButton(onClick = { managementSection = "management" }) { Text("Gestão" ) }
                                     }
-                                    if (managementSection == "dashboard") NativeDashboardContent(dashboardState, onDashboardRefresh)
-                                    else NativeManagementContent(
-                                        screen.role,
-                                        managementState,
-                                        onManagementRefresh,
-                                        onManagementCreateTenant,
-                                        onManagementRenewTenant,
-                                        onManagementDeleteTenant,
-                                        onManagementUpdateTenant,
-                                        onManagementUploadLogo,
-                                        onManagementSetTenantExpiry,
-                                        onManagementCreateAdmin,
-                                        onManagementUpdateAdmin,
-                                        onManagementDeleteAdmin,
-                                        onManagementResetAdminPassword,
-                                    )
                                 } else {
                                     NativeDashboardContent(dashboardState, onDashboardRefresh)
                                 }
