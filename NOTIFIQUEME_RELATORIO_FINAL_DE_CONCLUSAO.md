@@ -342,3 +342,52 @@ O keystore foi decodificado apenas no runner, nunca versionado nem impresso. Res
 | Mercado Pago | integração inalterada; homologação ponta a ponta segue dependente de credenciais de teste |
 
 **Critério de conclusão atendido:** APK e AAB assinados com a chave oficial, `versionCode 7`, assinaturas verificadas por `apksigner`/`jarsigner`/`keytool`/`bundletool`.
+
+---
+
+## 15. Complemento — Firebase/FCM e origem oficial no Release 7.0.0 (13/12/2026)
+
+### 15.1 Proteção e alterações
+
+Antes desta configuração: `main` em `9493b47fd93a10ba3fa4e35c5985d2e6b4cc7abc`; checkpoint pré-configuração criado sem sobrescrever anteriores: `backup/main-pre-production-config-20261212` apontando para esse SHA. O checkpoint anterior `backup/main-post-release-7-20261212` permaneceu intacto em `67364b882a4b679df49242a8fe07458f294fe54b`.
+
+Arquivos alterados nesta complementação: somente `.github/workflows/android-release.yml` e este relatório. O workflow passou a:
+
+- usar a URL oficial `https://notifique-me.work` via `-PnotifiqueMeApiOrigin=https://notifique-me.work`;
+- consumir o Secret existente `ANDROID_GOOGLE_SERVICES_JSON_BASE64` sem imprimir seu valor;
+- aceitar a codificação Base64 corrigida pelo proprietário, remover apenas whitespace de empacotamento, decodificar no runner e validar o JSON;
+- criar temporariamente `android/app/src/release/google-services.json`, aplicar o plugin Google Services à variante release e removê-lo mesmo em falha;
+- confirmar os clientes `work.notifique_me.twa` e `work.notifique_me.twa.native.debug`, além de `project_info`, `api_key` e `appinvite_service`, sem imprimir identificadores sensíveis;
+- verificar os outputs reais `processReleaseGoogleServices/values/values.xml` e `BuildConfig` da variante release.
+
+O Secret havia sido inicialmente colocado como JSON puro; isso foi diagnosticado por `base64: invalid input`. O proprietário corrigiu o Secret para Base64. A execução seguinte validou ambos os clientes e concluiu com sucesso. Nenhum Secret foi substituído ou duplicado.
+
+### 15.2 Evidências da variante Release
+
+Workflow `android-release.yml`, run **`49045472720`** ✅:
+
+- `Firebase JSON válido: projeto e clientes debug/produção presentes; dados sensíveis não foram impressos.`
+- `FIREBASE_CONFIGURED = true` no `BuildConfig` release.
+- `API_ORIGIN = "https://notifique-me.work"` no `BuildConfig` release.
+- `Firebase Release: recursos gerados e FIREBASE_CONFIGURED=true.`
+- package `work.notifique_me.twa`, versionCode 7, versionName 7.0.0.
+- manifesto sem componentes de debug e com `usesCleartextTraffic=false`.
+- certificado oficial novamente confirmado: SHA-1 `B5:1E:35:99:B6:88:AC:F9:45:C2:8E:EC:70:E7:FB:4F:12:D9:49:63`; SHA-256 `54:59:AA:99:E5:7F:27:21:8E:0D:CD:7A:2B:0F:AA:E2:8C:25:33:BE:C1:EE:16:D2:6F:BA:36:AA:EE:E9:35:E1`.
+- o endpoint oficial respondeu HTTPS `200` durante a verificação, com Cloudflare/Express/Render na infraestrutura observada; o APK usa a origem indicada pelo proprietário, sem caminho `/api`.
+
+### 15.3 Novos artefatos
+
+| Artefato | Tamanho | SHA-256 |
+|---|---:|---|
+| `notifique-me-7.0.0-firebase-release.apk` | 8.687.093 bytes | `9f5c1e17418de5a9ee1b2ad5f15415438d1cd3d83c4f01254c67ce8548467d05` |
+| `notifique-me-7.0.0-firebase-release.aab` | 8.285.448 bytes | `21fe7d0af1d55ef607f73afcbab2443b7d718792276008ba43362fccffe503b7` |
+
+O APK foi verificado independentemente com `apksigner`: assinatura v2 válida, package `work.notifique_me.twa`, versionCode 7, versionName 7.0.0, minSdk 26, targetSdk 36, sem `MediaPlaybackHostActivity`. O AAB foi validado com `jarsigner`/`bundletool` no workflow; a assinatura oficial e os mesmos fingerprints foram confirmados.
+
+### 15.4 Auditoria FCM: resultado e limites
+
+O fluxo nativo foi inspecionado: `FirebaseMessagingService.onNewToken`, `FirebaseMessaging.getInstance().token`, WorkManager com trabalho único `native-fcm-token-rebind`, `NativeFcmTokenBinder`, autenticação/sessão, associação por `installationId`, criptografia AES-256-GCM do token no backend, hash do token e tratamento de renovação/falhas. Testes backend afetados: **3 arquivos, 10 testes aprovados** (`nativeFcmTransport`, `nativeFcmDispatch`, `nativeFcmVault`).
+
+A política permanece intencionalmente segura e explícita: `NativeFcmTransportPolicy.ENABLED=false` no Android e o backend só envia quando `NATIVE_FCM_ENABLED=true`. O backend exige, além dessa flag, `NATIVE_FCM_PROJECT_ID`, `NATIVE_FCM_SERVICE_ACCOUNT_JSON` e `NATIVE_FCM_TOKEN_KEY`; não há evidência autorizada neste ambiente de que essas credenciais de produção estejam configuradas. Portanto, esta etapa comprova inicialização/configuração do Firebase no Release e o código de registro seguro, mas **não declara recebimento de notificações FCM homologado**. A validação de entrega real exige habilitar conscientemente o transporte no backend, conferir essas credenciais no ambiente de produção e realizar teste físico com conta/instalação autorizadas.
+
+Não houve alteração de funcionalidades homologadas, Mercado Pago, histórico, vídeo, busca ou isolamento. Não houve publicação na Play Store. O APK/AAB abaixo são os novos artefatos com Firebase Release configurado e origem oficial.
