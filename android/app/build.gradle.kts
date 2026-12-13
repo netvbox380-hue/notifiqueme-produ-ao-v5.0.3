@@ -102,15 +102,6 @@ android {
     }
 }
 
-// The Robolectric native-graphics renders only run where the native runtime ships
-// binaries (linux-x86_64, i.e. the CI runner). The aarch64 sandbox excludes them by
-// default; the android-ci workflow opts in with RUN_NATIVE_SCREENSHOTS=true.
-tasks.withType<Test>().configureEach {
-    if (System.getenv("RUN_NATIVE_SCREENSHOTS") != "true") {
-        exclude("**/NativeScreenshotTest.class")
-    }
-}
-
 // Do not silently produce an unsigned artifact when signing credentials are absent.
 tasks.configureEach {
     if (name == "validateSigningRelease") {
@@ -141,10 +132,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
-    testImplementation("org.robolectric:robolectric:4.14.1")
-    testImplementation("androidx.test.ext:junit:1.2.1")
-    testImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
-    testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))

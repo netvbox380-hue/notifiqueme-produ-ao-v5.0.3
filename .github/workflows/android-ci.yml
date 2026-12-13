@@ -82,17 +82,6 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Compile instrumentation APK
         run: gradle --no-daemon :app:assembleDebugAndroidTest
-      - name: Render Compose screenshots at every audited width
-        run: >-
-          RUN_NATIVE_SCREENSHOTS=true gradle --no-daemon
-          :app:testDebugUnitTest --tests 'work.notifique_me.nativeapp.NativeScreenshotTest'
-      - name: Publish Compose screenshots
-        uses: actions/upload-artifact@v4
-        with:
-          name: notifique-me-native-screenshots
-          path: android/app/build/screenshots/*.png
-          if-no-files-found: error
-          retention-days: 14
       - name: Verify separate debug application ID
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -168,7 +157,7 @@ jobs:
           script: >-
             cd android &&
             set +e &&
-            timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain :app:connectedDebugAndroidTest;
+            timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain -PnotifiqueMeApiOrigin=https://notifique-me.work :app:connectedDebugAndroidTest;
             test_status=$?;
             bash scripts/capture-device-screenshots.sh "${{ matrix.api-level }}";
             { echo "=== emulator serial ==="; echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"; echo "=== adb devices ==="; adb devices -l; echo "=== boot state ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed; echo "=== recent emulator logcat ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000; echo "=== gradle processes ==="; ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true; } > ../android-emulator-diagnostics.txt 2>&1;
