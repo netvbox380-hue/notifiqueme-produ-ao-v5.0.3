@@ -943,9 +943,9 @@ private fun NativeManagementContent(
                                                 editAdminTenantId = row.tenantId?.toString() ?: ""
                                                 editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
                                                 editAdminId = row.id
-                                            }) { Text("Editar admin") }
-                                            OutlinedButton(onClick = { resetPassword = ""; resetAdminId = row.id }) { Text("Resetar senha") }
-                                            OutlinedButton(onClick = { deleteAdminId = row.id }) { Text("Remover admin") }
+                                            }, modifier = Modifier.fillMaxWidth()) { Text("Editar admin") }
+                                            OutlinedButton(onClick = { resetPassword = ""; resetAdminId = row.id }, modifier = Modifier.fillMaxWidth()) { Text("Resetar senha") }
+                                            OutlinedButton(onClick = { deleteAdminId = row.id }, modifier = Modifier.fillMaxWidth()) { Text("Remover admin") }
                                         }
                                     }
                                 }
