@@ -445,7 +445,7 @@ O fluxo de upload Android existente foi preservado nos contratos reais (`upload.
 
 - SHA inicial desta etapa: `ec81fbfd6ae070fa9767fdae6fa656890e71e0e7`.
 - Checkpoint pré-implementação: `backup/main-pre-native-parity-upload-20261213` apontando para o SHA inicial.
-- SHA atual de `main`: `ee68d0bcd68d63ca4163300c74dc1040eb0d2024`.
+- SHA atual de `main`: `8dad470` (commit do relatório; código funcional imediatamente anterior: `ee68d0b`).
 - Commits principais desta etapa: `dc41a36` (shell nativo/theme e estado de e-mail), `b9eb9a1` (correção Compose), `9c6d7e1`, `b7311c2`, `8dcade0`, `7d8b55e`, `e499011` e `ee68d0b` (responsividade e contratos de UI dos testes).
 - PWA/backend: `npm run check` aprovado; `npm test` aprovado com 149 testes e 65 suítes PostgreSQL puladas por ausência de banco no ambiente local.
 - Android CI final: workflow `49061200678`, SHA `ee68d0b`; job `android-debug` aprovado integralmente, incluindo compile/test/lint/assemble debug, APK de instrumentação, applicationId debug, compilação release e inspeção do manifesto `work.notifique_me.twa`, `versionCode 7`, `versionName 7.0.0`.
