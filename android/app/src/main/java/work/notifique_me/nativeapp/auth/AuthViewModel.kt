@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
 import work.notifique_me.nativeapp.NativeMessagingAvailability
+import work.notifique_me.nativeapp.NativeFcmTokenSyncScheduler
 
 internal sealed interface AuthScreenState {
     data object Loading : AuthScreenState
