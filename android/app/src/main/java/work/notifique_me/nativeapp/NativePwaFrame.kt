@@ -106,7 +106,7 @@ private fun NativePwaSidebar(
             Text(user.role.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
             Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).clickable { onLogout() }.border(2.dp, MaterialTheme.colorScheme.outline).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("↪", color = MaterialTheme.colorScheme.onSurface)
-                Text("Sair", modifier = Modifier.padding(start = 10.dp))
+                Text("Sair da conta", modifier = Modifier.padding(start = 10.dp))
             }
         }
     }
@@ -120,7 +120,7 @@ private fun NativePwaMobileHeader(user: AuthScreenState.SignedIn, onLogout: () -
             Text("NOTIFIQUE-ME", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
-        Text("Sair", modifier = Modifier.clickable { onLogout() }.border(2.dp, MaterialTheme.colorScheme.outline).padding(horizontal = 10.dp, vertical = 7.dp), fontWeight = FontWeight.Bold)
+                Text("Sair da conta", modifier = Modifier.clickable { onLogout() }.border(2.dp, MaterialTheme.colorScheme.outline).padding(horizontal = 10.dp, vertical = 7.dp), fontWeight = FontWeight.Bold)
     }
 }
 

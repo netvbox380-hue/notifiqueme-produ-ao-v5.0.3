@@ -614,6 +614,7 @@ internal fun AuthContent(
                                 }
                                 notificationSettings(!screen.installationRevoked, screen.installationRegistered)
                                 screen.installationStatus?.let { Text(it) }
+                                OutlinedButton(onClick = onLogout) { Text("Sair") }
                             }
                             is AuthScreenState.Blocked -> {
                                 Text(screen.message, color = MaterialTheme.colorScheme.error)
