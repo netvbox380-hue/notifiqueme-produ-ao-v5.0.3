@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -235,6 +236,7 @@ private fun SidebarNavItem(item: NativeNavItem, active: Boolean, onClick: () -> 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("nav-" + item.page.route.removePrefix("/"))
             .heightIn(min = 44.dp) // h-11
             .background(if (active) Pwa.Primary else Color.Transparent)
             .border(2.dp, if (active) Pwa.Primary else Color.Transparent)

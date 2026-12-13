@@ -239,7 +239,7 @@ private fun LoginCard(error: String?, onLogin: (String, String) -> Unit) {
             text = "Entrar",
             onClick = { val secret = password; password = ""; onLogin(login, secret) },
             enabled = login.isNotBlank() && password.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("login-submit"),
         )
     }
 }

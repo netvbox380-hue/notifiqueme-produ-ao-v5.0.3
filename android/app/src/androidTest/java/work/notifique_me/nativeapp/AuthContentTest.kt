@@ -43,17 +43,27 @@ import work.notifique_me.nativeapp.auth.NativeManagementUiState
 class AuthContentTest {
     @get:Rule val compose = createComposeRule()
 
+    /** Opens the mobile drawer when the shell is compact, then clicks a nav item by route tag. */
+    private fun navigateTo(route: String) {
+        if (compose.onAllNodesWithContentDescription("Abrir menu").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onAllNodesWithContentDescription("Abrir menu").onFirst().performClick()
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag("nav-$route").performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
     @Test fun loginRequiresBothFieldsAndClearsPasswordAfterSubmission() {
         var received: Pair<String, String>? = null
         compose.setContent { AuthContent(AuthScreenState.Login(), { id, password -> received = id to password },
             {}, {}, {}, {}) }
-        compose.onNodeWithText("Entrar").assertIsNotEnabled()
+        compose.onNodeWithTag("login-submit").assertIsNotEnabled()
         compose.onNodeWithTag("login-id").performTextInput("ci-user")
-        compose.onNodeWithText("Entrar").assertIsNotEnabled()
+        compose.onNodeWithTag("login-submit").assertIsNotEnabled()
         compose.onNodeWithTag("login-password").performTextInput("test-password")
-        compose.onNodeWithText("Entrar").assertIsEnabled().performScrollTo().performClick()
+        compose.onNodeWithTag("login-submit").assertIsEnabled().performScrollTo().performClick()
         compose.runOnIdle { assertEquals("ci-user" to "test-password", received) }
-        compose.onNodeWithText("Entrar").assertIsNotEnabled()
+        compose.onNodeWithTag("login-submit").assertIsNotEnabled()
     }
 
     @Test fun rendersAllFourServerRolesAndLogout() {
@@ -65,9 +75,14 @@ class AuthContentTest {
         for ((role, label) in listOf("user" to "Sair", "admin" to "Admin Panel",
             "reseller" to "Reseller Panel", "owner" to "Super Admin Panel")) {
             compose.runOnIdle { state.value = AuthScreenState.SignedIn("CI", role) }
+            compose.waitForIdle()
+            if (role != "user" && compose.onAllNodesWithContentDescription("Abrir menu").fetchSemanticsNodes().isNotEmpty()) {
+                compose.onAllNodesWithContentDescription("Abrir menu").onFirst().performClick()
+                compose.waitForIdle()
+            }
             compose.onAllNodesWithText(label).onFirst().assertIsDisplayed()
         }
-        compose.onNodeWithText("Sair").performScrollTo().performClick()
+        compose.onAllNodesWithText("Sair").onFirst().performScrollTo().performClick()
         compose.runOnIdle { assertTrue(logout) }
     }
 
@@ -152,13 +167,13 @@ class AuthContentTest {
         var retry = false
         compose.setContent { AuthContent(state.value, { _, _ -> }, {}, {}, { retry = true }, {}) }
         compose.onNodeWithText("Saída pendente").assertIsDisplayed()
-        compose.onNodeWithText("Entrar").assertDoesNotExist()
+        compose.onNodeWithTag("login-submit").assertDoesNotExist()
         compose.onNodeWithText("Sair").assertDoesNotExist()
         compose.onNodeWithText("Tentar novamente").performClick()
         compose.runOnIdle { assertTrue(retry); state.value = AuthScreenState.Blocked("Acesso não autorizado", false) }
         compose.onNodeWithText("Acesso não autorizado").assertIsDisplayed()
         compose.onNodeWithText("Sair").assertExists()
-        compose.onNodeWithText("Entrar").assertDoesNotExist()
+        compose.onNodeWithTag("login-submit").assertDoesNotExist()
     }
 
     @Test fun passesPersistentInstallationRegistrationStateToNotificationSettings() {
@@ -201,12 +216,12 @@ class AuthContentTest {
             )
         }
 
-        compose.onAllNodesWithText("Usuários").onFirst().performClick()
+        navigateTo("users")
         compose.onNodeWithText("Usuário CI").performScrollTo().assertIsDisplayed()
-        compose.onAllNodesWithText("Grupos").onFirst().performClick()
+        navigateTo("groups")
         compose.onNodeWithText("Equipe").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Membros").performScrollTo().assertIsDisplayed()
-        compose.onAllNodesWithText("Mensagens").onFirst().performClick()
+        navigateTo("messages")
         compose.onNodeWithText("Nova mensagem").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Enviar mensagem").assertIsNotEnabled()
     }
@@ -225,7 +240,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onAllNodesWithText("Mensagens").onFirst().performClick()
+        navigateTo("messages")
         compose.onNodeWithText("Usar modelo").performScrollTo().performClick()
         compose.onNodeWithText("Renovação").performScrollTo().performClick()
         compose.onNodeWithText("streaming").performScrollTo().assertExists()
@@ -245,7 +260,7 @@ class AuthContentTest {
                 ),
             )
         }
-        compose.onAllNodesWithText("Mensagens").onFirst().performClick()
+        navigateTo("messages")
         compose.onNodeWithText("a.png").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Enviando anexo…").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Enviar mensagem").performScrollTo().assertIsNotEnabled()
@@ -263,7 +278,7 @@ class AuthContentTest {
     @Test fun unconfiguredBuildCannotSubmitCredentials() {
         compose.setContent { AuthContent(AuthScreenState.Unconfigured, { _, _ -> }, {}, {}, {}, {}) }
         compose.onNodeWithText("Este APK de desenvolvimento não possui servidor configurado.").assertIsDisplayed()
-        compose.onNodeWithText("Entrar").assertDoesNotExist()
+        compose.onNodeWithTag("login-submit").assertDoesNotExist()
     }
 
     @Test fun adminHistoryPaginationShowsPageAndHonorsBoundaries() {
@@ -282,7 +297,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onAllNodesWithText("Histórico").onFirst().performClick()
+        navigateTo("history")
         compose.onNodeWithText("Página 1 de 2").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Anterior").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Próxima").performScrollTo().assertIsEnabled().performClick()
@@ -305,7 +320,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onAllNodesWithText("Área do Dono").onFirst().performClick()
+        navigateTo("superadmin")
         compose.onNodeWithText("4").assertIsDisplayed()
         compose.onNodeWithText("12").assertIsDisplayed()
         compose.onNodeWithText("99").assertIsDisplayed()
@@ -324,7 +339,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onAllNodesWithText("Histórico").onFirst().performClick()
+        navigateTo("history")
         compose.onNodeWithText("Limpar enviadas").performScrollTo().performClick()
         compose.onNodeWithText("Digite APAGAR para confirmar").assertExists()
         compose.onNodeWithText("Apagar").performClick()
@@ -348,7 +363,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onAllNodesWithText("Histórico").onFirst().performClick()
+        navigateTo("history")
         compose.onNodeWithText("Renovação").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Manutenção").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("admin-history-search").performTextInput("renovação")
@@ -386,7 +401,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onAllNodesWithText("Histórico").onFirst().performScrollTo().performClick()
+        navigateTo("history")
         compose.onNodeWithText("relatorio.pdf").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("uploads/1/91/relatorio.pdf").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Ver imagem").performScrollTo().performClick()
@@ -401,7 +416,7 @@ class AuthContentTest {
                 schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
             )
         }
-        compose.onAllNodesWithText("Agendamentos").onFirst().performScrollTo().performClick()
+        navigateTo("schedule")
         compose.onNodeWithText("Nenhum agendamento criado.").assertIsDisplayed()
         compose.onNodeWithText("Novo").assertIsDisplayed()
     }
