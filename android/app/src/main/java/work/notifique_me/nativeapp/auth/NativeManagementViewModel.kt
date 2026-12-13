@@ -25,6 +25,9 @@ internal data class NativeManagementRow(
     val meta: String? = null,
     val kind: String = "user",
     val tenantId: Long? = null,
+    val plan: String? = null,
+    val status: String? = null,
+    val expiresAt: String? = null,
 )
 
 internal data class NativeManagementSection(
@@ -237,6 +240,9 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
                     detail = "Slug: ${json.stringOrNull("slug") ?: "—"}",
                     meta = "Plano: ${json.stringOrNull("plan") ?: "—"} • Status: ${json.stringOrNull("status") ?: "—"}",
                     kind = "tenant",
+                    plan = json.stringOrNull("plan"),
+                    status = json.stringOrNull("status"),
+                    expiresAt = json.stringOrNull("subscriptionExpiresAt") ?: json.stringOrNull("expiresAt"),
                 )
                 else -> NativeManagementRow(
                     id = id,

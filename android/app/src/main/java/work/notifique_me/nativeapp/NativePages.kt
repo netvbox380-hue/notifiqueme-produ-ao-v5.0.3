@@ -409,13 +409,24 @@ internal fun NativeSignedInContent(
             )
         }
         NativePage.Messages -> PwaPage(window) {
-            PwaPageHeader("MENSAGENS", "Envie notificações para usuários, grupos ou todos.", compact = window.compact)
+            PwaPageHeader(
+                "MENSAGENS",
+                if (user.role == "owner") "Envie mensagens para os administradores do cliente selecionado."
+                else "Envie notificações para usuários, grupos ou todos.",
+                compact = window.compact,
+            )
+            // PWA Notifications.tsx lets the owner choose the tenant before composing; the
+            // composer loads that tenant's admins and sends with audience "admins".
+            if (user.role == "owner") {
+                NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant)
+            }
             NativeComposerPage(
                 state = adminState,
                 onRefresh = actions.onAdminRefresh,
                 onSend = actions.onAdminSendNotification,
                 onUpload = actions.onAdminUploadAttachment,
                 onRemoveAttachment = actions.onAdminRemoveAttachment,
+                isOwner = user.role == "owner",
             )
         }
         NativePage.Conversations -> PwaPage(window, spacing = 16.dp) {

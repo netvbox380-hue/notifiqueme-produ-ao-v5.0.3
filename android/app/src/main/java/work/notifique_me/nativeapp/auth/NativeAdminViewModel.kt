@@ -95,17 +95,21 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     val state = mutableState.asStateFlow()
     private var busy = false
     private var generation = 0
+    /** Set when the composer runs for the OWNER profile (target tenant selected in Conversas). */
+    private var ownerTenantId: Long? = null
     private data class PendingUpload(val filename: String, val mimeType: String, val bytes: ByteArray)
     private val pendingUploads = ArrayDeque<PendingUpload>()
 
     fun clear() {
         generation++
         busy = false
+        ownerTenantId = null
         while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().bytes.fill(0)
         mutableState.value = NativeAdminUiState.Hidden
     }
 
-    fun refresh() {
+    fun refresh(tenantId: Long? = null) {
+        ownerTenantId = tenantId
         val mgr = manager ?: run {
             mutableState.value = NativeAdminUiState.Failed("Servidor não configurado.")
             return
@@ -120,7 +124,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             try {
                 val data = withContext(Dispatchers.IO) {
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
-                    loadData(client, previous)
+                    loadData(client, previous, tenantId)
                 }
                 if (request == generation) mutableState.value = NativeAdminUiState.Loaded(data)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -146,9 +150,11 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     fun sendNotification(title: String, content: String, targetType: String, targetIds: Set<Long>, feedbackSegment: String, attachments: List<NativeAdminAttachment>) = mutate("send-notification") { client ->
         val ids = JSONArray().apply { targetIds.forEach { put(it) } }
         val attachmentKeys = JSONArray().apply { attachments.forEach { put(it.fileKey) } }
+        val tenantId = ownerTenantId
         client.mutation(
             "notifications.send",
             JSONObject()
+                .putOptionalLong("tenantId", tenantId)
                 .put("title", title)
                 .put("content", content)
                 .put("targetType", targetType)
@@ -156,7 +162,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                 .put("feedbackSegment", feedbackSegment)
                 .put("attachmentFileKeys", attachmentKeys)
                 .putOptional("imageUrl", attachments.firstOrNull()?.fileKey)
-                .put("audience", "users"),
+                .put("audience", if (tenantId != null) "admins" else "users"),
         )
     }
 
@@ -184,7 +190,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             try {
                 val uploaded = withContext(Dispatchers.IO) {
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
-                    uploadWithPutOrFallback(client, pending.filename, pending.mimeType, pending.bytes)
+                    uploadWithPutOrFallback(client, pending.filename, pending.mimeType, pending.bytes, ownerTenantId)
                 }
                 if (requestGeneration == generation) {
                     val state = mutableState.value as? NativeAdminUiState.Loaded
@@ -208,10 +214,17 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         }
     }
 
-    private fun uploadWithPutOrFallback(client: TrpcClient, filename: String, mimeType: String, bytes: ByteArray): NativeAdminAttachment {
+    private fun uploadWithPutOrFallback(
+        client: TrpcClient,
+        filename: String,
+        mimeType: String,
+        bytes: ByteArray,
+        tenantId: Long?,
+    ): NativeAdminAttachment {
         try {
             val created = client.mutation("upload.createPutUrl", JSONObject()
-                .put("filename", filename).put("mimeType", mimeType).put("fileSize", bytes.size)) as JSONObject
+                .put("filename", filename).put("mimeType", mimeType).put("fileSize", bytes.size)
+                .putOptionalLong("tenantId", tenantId)) as JSONObject
             val headers = mutableMapOf<String, String>()
             created.optJSONObject("requiredHeaders")?.keys()?.forEach { key -> headers[key] = created.optJSONObject("requiredHeaders")!!.optString(key) }
             client.putBytes(created.getString("putUrl"), bytes, headers)
@@ -221,6 +234,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             if (error.code != "PRECONDITION_FAILED" || bytes.size > 4 * 1024 * 1024) throw error
             val fallback = client.mutation("upload.upload", JSONObject()
                 .put("filename", filename).put("mimeType", mimeType)
+                .putOptionalLong("tenantId", tenantId)
                 .put("fileData", Base64.encodeToString(bytes, Base64.NO_WRAP))) as JSONObject
             return NativeAdminAttachment(fallback.getLong("fileId"), fallback.getString("fileKey"), filename, mimeType, bytes.size.toLong())
         }
@@ -370,11 +384,24 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         }
     }
 
-    private fun loadData(client: TrpcClient, previous: NativeAdminUiData?): NativeAdminUiData {
-        val users = (client.query("tenant.listMyUsers") as? JSONArray)?.objects().orEmpty().map(::parseUser)
-        val groupsResult = client.query("groups.list", JSONObject().put("limit", 200)) as? JSONObject
-        val groups = groupsResult?.optJSONArray("data")?.objects().orEmpty().map(::parseGroup)
-        val overview = client.query("groups.overview") as? JSONObject
+    private fun loadData(client: TrpcClient, previous: NativeAdminUiData?, tenantId: Long?): NativeAdminUiData {
+        // OWNER sends to the client admins (PWA: audience "admins" + superadmin.listAdmins), so the
+        // destination list must come from the owner procedures scoped to the selected tenant.
+        val users = if (tenantId != null) {
+            (client.query("superadmin.listAdmins") as? JSONArray)?.objects().orEmpty()
+                .filter { it.optLong("tenantId") == tenantId }
+                .map(::parseOwnerAdmin)
+        } else {
+            (client.query("tenant.listMyUsers") as? JSONArray)?.objects().orEmpty().map(::parseUser)
+        }
+        val groups = if (tenantId != null) {
+            val ownerGroups = client.query("superadmin.listGroupsByTenant", JSONObject().put("tenantId", tenantId)) as? JSONObject
+            ownerGroups?.optJSONArray("data")?.objects().orEmpty().map(::parseGroup)
+        } else {
+            val groupsResult = client.query("groups.list", JSONObject().put("limit", 200)) as? JSONObject
+            groupsResult?.optJSONArray("data")?.objects().orEmpty().map(::parseGroup)
+        }
+        val overview = if (tenantId == null) client.query("groups.overview") as? JSONObject else null
         val templates = (client.query("marketing.list") as? JSONArray)?.objects().orEmpty().map(::parseTemplate)
         val feedbackSegments = (client.query("marketing.segmentsCatalog") as? JSONArray)?.toStringList().orEmpty().ifEmpty { listOf("generic") }
         return NativeAdminUiData(
@@ -403,6 +430,19 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         deliveredCount = json.optInt("deliveredCount"),
         readCount = json.optInt("readCount"),
         failedCount = json.optInt("failedCount"),
+    )
+
+    private fun parseOwnerAdmin(json: JSONObject): NativeAdminUser = NativeAdminUser(
+        id = json.optLong("id"),
+        name = json.optString("name").ifBlank { "Sem nome" },
+        login = json.optString("openId"),
+        email = json.stringOrNull("email"),
+        lastSignedIn = json.stringOrNull("lastSignedIn"),
+        groupNames = emptyList(),
+        readRate = 0,
+        deliveredCount = 0,
+        readCount = 0,
+        failedCount = 0,
     )
 
     private fun parseGroup(json: JSONObject): NativeAdminGroup = NativeAdminGroup(

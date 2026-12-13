@@ -119,7 +119,7 @@ internal fun NativeAdminContent(
                 } else if (tab == "groups") {
                     GroupsPanel(state.data, search, { search = it }, { createGroupOpen = true }, { editingGroup = it }, { deleteGroup = it }, onLoadMembers)
                 } else {
-                    SendPanel(state.data, onSendNotification, onUploadAttachment, onRemoveAttachment)
+                    SendPanel(state.data, onSendNotification, onUploadAttachment, onRemoveAttachment, isOwner = false)
                 }
             }
         }
@@ -202,6 +202,7 @@ internal fun NativeComposerPage(
     onSend: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
     onUpload: (String, String, ByteArray) -> Unit,
     onRemoveAttachment: (Long) -> Unit,
+    isOwner: Boolean = false,
 ) {
     when (state) {
         NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
@@ -211,7 +212,7 @@ internal fun NativeComposerPage(
             state.data.error?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Primary) }
             state.data.successMessage?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Green) }
             PwaSurface {
-                SendPanel(state.data, onSend, onUpload, onRemoveAttachment)
+                SendPanel(state.data, onSend, onUpload, onRemoveAttachment, isOwner)
             }
         }
     }
@@ -292,6 +293,7 @@ private fun SendPanel(
     onSend: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
     onUpload: (String, String, ByteArray) -> Unit,
     onRemoveAttachment: (Long) -> Unit,
+    isOwner: Boolean,
 ) {
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
@@ -377,10 +379,14 @@ private fun SendPanel(
         PwaFlowRow {
             if (targetType == "all") PwaPrimaryButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet() })
             else PwaOutlineButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet() })
-            if (targetType == "users") PwaPrimaryButton("Usuários", onClick = { targetType = "users"; selectedIds = emptySet() })
-            else PwaOutlineButton("Usuários", onClick = { targetType = "users"; selectedIds = emptySet() })
-            if (targetType == "groups") PwaPrimaryButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet() })
-            else PwaOutlineButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet() })
+            val usersLabel = if (isOwner) "Admins" else "Usuários"
+            if (targetType == "users") PwaPrimaryButton(usersLabel, onClick = { targetType = "users"; selectedIds = emptySet() })
+            else PwaOutlineButton(usersLabel, onClick = { targetType = "users"; selectedIds = emptySet() })
+            // PWA hides the group destination for the owner: groups belong to the tenant admin.
+            if (!isOwner) {
+                if (targetType == "groups") PwaPrimaryButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet() })
+                else PwaOutlineButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet() })
+            }
         }
         Text("Segmento de reações", style = MaterialTheme.typography.titleMedium)
         PwaFlowRow {

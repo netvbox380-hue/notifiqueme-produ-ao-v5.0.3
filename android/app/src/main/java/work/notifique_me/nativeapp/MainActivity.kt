@@ -2,7 +2,14 @@
 
 package work.notifique_me.nativeapp
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Business
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Shield
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.os.Bundle
@@ -25,8 +32,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -54,6 +59,7 @@ import work.notifique_me.nativeapp.auth.NativeMessagesUiState
 import work.notifique_me.nativeapp.auth.NativeSentMessage
 import work.notifique_me.nativeapp.auth.NativeInboxAttachment
 import work.notifique_me.nativeapp.auth.NativeDelivery
+import work.notifique_me.nativeapp.auth.NativeManagementRow
 import work.notifique_me.nativeapp.auth.NativeManagementUiState
 import work.notifique_me.nativeapp.auth.NativeManagementViewModel
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
@@ -184,8 +190,14 @@ private fun NotifiqueMeApp(
             managementModel.clear()
         }
     }
-    LaunchedEffect(signedInRole) {
-        if (signedInRole == "admin") adminModel.refresh() else adminModel.clear()
+    LaunchedEffect(signedInRole, ownerTenantId) {
+        // The composer is reachable from Conversas for admin and owner; the owner variant sends
+        // to the selected tenant's admins, so it needs the tenant id before loading destinations.
+        when {
+            signedInRole == "admin" -> adminModel.refresh()
+            signedInRole == "owner" && ownerTenantId != null -> adminModel.refresh(ownerTenantId)
+            else -> adminModel.clear()
+        }
     }
     LaunchedEffect(signedInRole, ownerTenantId) {
         when {
@@ -224,8 +236,11 @@ private fun NotifiqueMeApp(
                     }
                     when ((model.state.value as? AuthScreenState.SignedIn)?.role) {
                         "user" -> inboxModel.refresh()
-                        "admin" -> messagesModel.refresh()
-                        "owner" -> messagesModel.refresh(ownerTenantId)
+                        "admin" -> { messagesModel.refresh(); adminModel.refresh() }
+                        "owner" -> {
+                            messagesModel.refresh(ownerTenantId)
+                            ownerTenantId?.let { adminModel.refresh(it) }
+                        }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -305,7 +320,7 @@ private fun NotifiqueMeApp(
         onManagementUpdateAdmin = { id, name, email, tenantId, targetRole -> signedInRole?.let { managementModel.updateAdmin(it, id, name, email, tenantId, targetRole) } },
         onManagementDeleteAdmin = { id -> signedInRole?.let { managementModel.deleteAdmin(it, id) } },
         onManagementResetAdminPassword = { id, password -> signedInRole?.let { managementModel.resetAdminPassword(it, id, password) } },
-        onAdminRefresh = adminModel::refresh,
+        onAdminRefresh = { adminModel.refresh() },
         onAdminCreateUser = adminModel::createUser,
         onAdminUpdateUser = adminModel::updateUser,
         onAdminDeleteUser = adminModel::deleteUser,
@@ -800,10 +815,6 @@ internal fun NativeManagementContent(
     var editAdminEmail by remember { mutableStateOf("") }
     var editAdminTenantId by remember { mutableStateOf("") }
     var editAdminRole by remember { mutableStateOf("admin") }
-    val firstManagedAdmin = (state as? NativeManagementUiState.Loaded)?.sections
-        ?.flatMap { it.rows }
-        ?.firstOrNull { it.kind == "admin" || it.kind == "reseller" }
-
     if (createOpen) AlertDialog(
         onDismissRequest = { createOpen = false },
         title = { Text("Novo cliente") },
@@ -915,20 +926,19 @@ internal fun NativeManagementContent(
         dismissButton = { OutlinedButton(onClick = { deleteAdminId = null }) { Text("Cancelar") } },
     ) }
 
+    // PwaPage already provides the page scroll. The old fixed 520dp inner scroller clipped the
+    // Super Admin content and made the screen look disorganized next to the PWA.
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 520.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (onlyAdmins) "Administradores dos clientes" else "Gestão", style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!onlyAdmins) Button(onClick = { createOpen = true }) { Text("Novo cliente") }
-                Button(onClick = { createAdminOpen = true }) { Text("Novo admin") }
+        // PWA SuperAdmin.tsx: primary actions live at the top-right, above the stat cards.
+        PwaFlowRow(modifier = Modifier.fillMaxWidth(), content = {
+            if (!onlyAdmins) {
+                Button(onClick = { createOpen = true }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Novo cliente") }
             }
-        }
+            OutlinedButton(onClick = { createAdminOpen = true }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Novo admin") }
+        })
         when (state) {
             NativeManagementUiState.Hidden -> Unit
             NativeManagementUiState.Loading -> {
@@ -942,58 +952,54 @@ internal fun NativeManagementContent(
                 OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
             }
             is NativeManagementUiState.Loaded -> {
-                firstManagedAdmin?.let { row ->
-                    OutlinedButton(
-                        onClick = {
-                            editAdminName = row.title
-                            editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
-                            editAdminTenantId = row.tenantId?.toString() ?: ""
-                            editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
-                            editAdminId = row.id
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("owner-edit-admin"),
-                    ) { Text("Editar admin") }
-                }
                 if (!onlyAdmins) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        NativeManagementMetric("Clientes", state.stats.totalTenants)
-                        NativeManagementMetric("Usuários", state.stats.totalUsers)
-                        NativeManagementMetric("Notificações", state.stats.totalNotifications)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        NativeManagementStat("Total de clientes", state.stats.totalTenants, Icons.Outlined.Business, Modifier.weight(1f))
+                        NativeManagementStat("Usuários totais", state.stats.totalUsers, Icons.Outlined.People, Modifier.weight(1f))
+                        NativeManagementStat("Notificações enviadas", state.stats.totalNotifications, Icons.Outlined.Notifications, Modifier.weight(1f))
                     }
                 }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 state.sections.filter { !onlyAdmins || it.title.startsWith("Administradores") }.forEach { section ->
-                    Text(section.title, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (section.title.startsWith("Clientes")) {
+                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = Pwa.Primary, modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            if (section.title.startsWith("Clientes")) "GERENCIAMENTO DE LICENÇAS" else section.title.uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        )
+                    }
                     if (section.rows.isEmpty()) {
                         Text("Nenhum registro disponível.", style = MaterialTheme.typography.bodySmall)
                     } else {
                         section.rows.forEach { row ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(row.title, style = MaterialTheme.typography.titleSmall)
-                                    Text(row.detail, style = MaterialTheme.typography.bodyMedium)
-                                    row.meta?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                                    if (section.title.startsWith("Clientes")) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(onClick = { editName = ""; editPlan = ""; editStatus = ""; brandName = ""; brandColor = ""; supportPhone = ""; pixKey = ""; mercadoPagoLink = ""; editTenantId = row.id }) { Text("Editar/branding") }
-                                            OutlinedButton(onClick = { expiryDate = ""; expiryTenantId = row.id }) { Text("Vencimento") }
-                                            OutlinedButton(onClick = { renewMonths = "1"; renewTenantId = row.id }) { Text("Renovar") }
-                                            OutlinedButton(onClick = { deleteTenantId = row.id }) { Text("Remover") }
-                                        }
-                                    }
-                                    if (row.kind == "admin" || row.kind == "reseller") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(onClick = { resetPassword = ""; resetAdminId = row.id }, modifier = Modifier.fillMaxWidth()) { Text("Resetar senha") }
-                                            OutlinedButton(onClick = { deleteAdminId = row.id }, modifier = Modifier.fillMaxWidth()) { Text("Remover admin") }
-                                        }
-                                    }
-                                }
+                            if (section.title.startsWith("Clientes")) {
+                                NativeTenantCard(
+                                    row = row,
+                                    onEdit = {
+                                        editName = ""; editPlan = ""; editStatus = ""; brandName = ""
+                                        brandColor = ""; supportPhone = ""; pixKey = ""; mercadoPagoLink = ""
+                                        editTenantId = row.id
+                                    },
+                                    onExpiry = { expiryDate = ""; expiryTenantId = row.id },
+                                    onRenew = { renewMonths = "1"; renewTenantId = row.id },
+                                    onDelete = { deleteTenantId = row.id },
+                                )
+                            } else {
+                                NativeAdminCard(
+                                    row = row,
+                                    onEdit = {
+                                        editAdminName = row.title
+                                        editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
+                                        editAdminTenantId = row.tenantId?.toString() ?: ""
+                                        editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
+                                        editAdminId = row.id
+                                    },
+                                    onReset = { resetPassword = ""; resetAdminId = row.id },
+                                    onDelete = { deleteAdminId = row.id },
+                                )
                             }
                         }
                     }
@@ -1002,6 +1008,132 @@ internal fun NativeManagementContent(
             }
         }
     }
+}
+
+@Composable
+private fun NativeManagementStat(
+    label: String,
+    value: Long,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier,
+        border = BorderStroke(1.dp, Pwa.Border),
+        colors = CardDefaults.cardColors(containerColor = Pwa.Sidebar),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground)
+                Icon(icon, contentDescription = null, tint = Pwa.Primary, modifier = Modifier.size(16.dp))
+            }
+            Text(
+                value.toString(),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                fontFamily = Pwa.Mono,
+            )
+        }
+    }
+}
+
+/** PWA SuperAdmin tenant card: icon block, name/slug/badges, expiry and the license actions. */
+@Composable
+private fun NativeTenantCard(
+    row: NativeManagementRow,
+    onEdit: () -> Unit,
+    onExpiry: () -> Unit,
+    onRenew: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, Pwa.Border),
+        colors = CardDefaults.cardColors(containerColor = Pwa.Sidebar),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(Pwa.Secondary)
+                        .border(1.dp, Pwa.Border),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Business, contentDescription = null, tint = Pwa.Foreground, modifier = Modifier.size(28.dp))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        row.title.uppercase(),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    )
+                    Text(row.detail.lowercase(), style = MaterialTheme.typography.bodySmall, color = Pwa.MutedForeground, fontFamily = Pwa.Mono)
+                    PwaFlowRow(horizontalGap = 8.dp, verticalGap = 6.dp) {
+                        PwaBadge(
+                            text = row.plan?.uppercase() ?: "—",
+                            background = when (row.plan) {
+                                "enterprise" -> Color(0xFF8B5CF6)
+                                "pro" -> Color(0xFF3B82F6)
+                                else -> Pwa.Secondary
+                            },
+                            foreground = Color.White,
+                        )
+                        PwaBadge(
+                            text = row.status?.uppercase() ?: "—",
+                            background = if (row.status == "active") Pwa.Primary else Pwa.Background,
+                            foreground = if (row.status == "active") Color.White else Pwa.Primary,
+                        )
+                        nativeExpiryLabel(row.expiresAt)?.let { expiry ->
+                            Text("Expira em: $expiry", style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground)
+                        }
+                    }
+                }
+            }
+            PwaFlowRow {
+                OutlinedButton(onClick = onRenew, modifier = Modifier.heightIn(min = 44.dp)) { Text("Renovar") }
+                OutlinedButton(onClick = onExpiry, modifier = Modifier.heightIn(min = 44.dp)) { Text("Vencimento") }
+                OutlinedButton(onClick = onEdit, modifier = Modifier.heightIn(min = 44.dp)) { Text("Editar") }
+                OutlinedButton(onClick = onDelete, modifier = Modifier.heightIn(min = 44.dp)) { Text("Remover") }
+            }
+        }
+    }
+}
+
+/** PWA SuperAdmin admin row: name, e-mail, role/tenant and the admin actions. */
+@Composable
+private fun NativeAdminCard(
+    row: NativeManagementRow,
+    onEdit: () -> Unit,
+    onReset: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, Pwa.Border),
+        colors = CardDefaults.cardColors(containerColor = Pwa.Sidebar),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                PwaBadge(text = row.kind.uppercase())
+            }
+            Text(row.detail, style = MaterialTheme.typography.bodySmall, color = Pwa.MutedForeground)
+            row.meta?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground) }
+            PwaFlowRow {
+                OutlinedButton(onClick = onEdit, modifier = Modifier.heightIn(min = 44.dp).testTag("owner-edit-admin")) { Text("Editar admin") }
+                OutlinedButton(onClick = onReset, modifier = Modifier.heightIn(min = 44.dp)) { Text("Resetar senha") }
+                OutlinedButton(onClick = onDelete, modifier = Modifier.heightIn(min = 44.dp)) { Text("Remover admin") }
+            }
+        }
+    }
+}
+
+/** ISO timestamp from the API rendered as dd/MM/yyyy, like the PWA date-fns call. */
+private fun nativeExpiryLabel(raw: String?): String? {
+    val date = raw?.take(10)?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) } ?: return null
+    val parts = date.split("-")
+    return "${parts[2]}/${parts[1]}/${parts[0]}"
 }
 
 @Composable
