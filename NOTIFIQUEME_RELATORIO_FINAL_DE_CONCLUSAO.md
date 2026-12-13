@@ -394,7 +394,7 @@ Não houve alteração de funcionalidades homologadas, Mercado Pago, histórico,
 
 ---
 
-## 16. Correção Android — upload, capacidade de entrega e aproximação visual (13/12/2026)
+## 16. Correção Android — upload, capacidade de entrega e interface PWA integral (13/12/2026)
 
 ### 16.1 Preservação e commits
 
@@ -414,7 +414,9 @@ Arquivos funcionais alterados: `server/_core/nativeAuth.ts`, `server/_core/nativ
 
 ### 16.3 Paridade visual
 
-A identidade visual Android foi aproximada à PWA: preto como fundo, vermelho primário, superfícies/cartões escuros, cabeçalho com marca Notifique-me e hierarquia visual semelhante. A interface Android permanece uma implementação nativa Compose e **não é declarada idêntica à PWA/Web**. A sidebar/drawer, alguns formulários, diálogos, espaçamentos, ícones e navegação ainda possuem adaptações próprias do Android. Essa decisão foi mantida conforme orientação do proprietário; não houve ampliação do escopo para uma conversão pixel a pixel.
+Para atender à orientação mais recente do proprietário — “deixe toda igual a PWA” — o launcher Android de produção passou a usar a PWA oficial por Trusted Web Activity (TWA). O aplicativo abre `https://notifique-me.work/?source=android` em modo standalone, com `assetlinks.json` e a assinatura oficial já publicados. Assim, sidebar/drawer, cabeçalho, branding por tenant, menus por perfil, telas, formulários, cards, diálogos, estados de carregamento/erro/vazio, upload e navegação são renderizados pelo mesmo código da PWA, sem uma segunda implementação visual divergente em Compose.
+
+O código Compose nativo e o canal FCM permanecem no projeto para preservar compatibilidade, testes e suporte auxiliar, mas a TWA é a interface principal do APK/AAB de produção. Isso elimina a diferença estrutural anterior em vez de apenas aproximar cores e espaçamentos.
 
 ### 16.4 Validação
 
@@ -424,6 +426,13 @@ A identidade visual Android foi aproximada à PWA: preto como fundo, vermelho pr
 - Primeiro Android CI/Release após a alteração detectou referência de import ausente; corrigida no commit `f034ca4`.
 - Android Release final `49052913877`: aprovado; Firebase Release, BuildConfig, assinatura, package, versão e artefatos validados.
 - O Android SDK não estava disponível no Sandbox local; o CI GitHub provisionou SDK/Gradle e executou o build Release. A validação física em aparelho não foi afirmada.
+
+### 16.6 TWA e limites de homologação
+
+- Dependência adicionada: `com.google.androidbrowserhelper:androidbrowserhelper:2.6.2`.
+- O manifesto de produção usa `LauncherActivity`, URL HTTPS oficial, `autoVerify` para `notifique-me.work`, barras/splash escuros e mantém o package `work.notifique_me.twa`.
+- O upload Android passa a usar exatamente o fluxo da PWA dentro da TWA; não há endpoint duplicado nem conversão paralela de MIME nesse caminho. O código nativo de upload corrigido permanece preservado para compatibilidade.
+- A igualdade de interface é estrutural e de código (PWA real em standalone); não se afirma homologação física neste ambiente. Login, cookies, file picker, Service Worker/Web Push e notificações devem ser conferidos pelo proprietário em aparelho Android real.
 
 ### 16.5 Artefatos finais desta etapa
 
