@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -44,10 +42,10 @@ internal fun NativeSecurityContent(
     var confirmRevokeAll by remember { mutableStateOf(false) }
     var confirmRegenerate by remember { mutableStateOf<Boolean?>(null) }
 
-    Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    // The page body never scrolls on its own: PwaPage already provides the single
+    // vertical scroll. Nesting scrolls here threw IllegalStateException on measure and
+    // closed the app as soon as Segurança was opened.
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Segurança", style = MaterialTheme.typography.headlineMedium)
             PwaFlowRow { PwaOutlineButton("Atualizar", onRefresh) }

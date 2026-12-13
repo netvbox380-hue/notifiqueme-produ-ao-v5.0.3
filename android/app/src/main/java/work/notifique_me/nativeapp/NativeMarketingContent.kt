@@ -45,7 +45,8 @@ internal fun NativeMarketingContent(
 ) {
     var tab by remember { mutableStateOf("templates") }
     var createOpen by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+    // PwaPage owns the vertical scroll; a second one here crashed the app on open.
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PwaFlowRow {
             if (tab == "templates") PwaPrimaryButton("Modelos", onClick = { tab = "templates" })
             else PwaOutlineButton("Modelos", onClick = { tab = "templates" })
