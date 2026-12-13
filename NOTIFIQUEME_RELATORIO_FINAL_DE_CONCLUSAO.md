@@ -442,3 +442,24 @@ O código Compose nativo e o canal FCM permanecem no projeto para preservar comp
 | `notifique-me-7.0.0-android-parity-release.aab` | 8.287.233 bytes | `32dd872033c3820db8cf8f21575d6dbfddd7c96d22beb051261a20c2bcbbac10` |
 
 O Release manteve package `work.notifique_me.twa`, versionCode `7`, versionName `7.0.0`, origem `https://notifique-me.work`, Firebase Release configurado e a assinatura oficial. A homologação física e o envio FCM real continuam dependentes da configuração autorizada do transporte no ambiente de produção e do teste pelo proprietário.
+
+---
+
+## 17. Conclusão final — interface PWA integral em TWA
+
+Após a orientação explícita para deixar toda a interface Android igual à PWA, o commit `8776dbc` substituiu a Activity de entrada Compose por `com.google.androidbrowserhelper.trusted.LauncherActivity`, com URL oficial HTTPS, `autoVerify` para `notifique-me.work`, splash/barras compatíveis e dependência `androidbrowserhelper:2.6.2`. O commit `a6a4e07` alinhou a expectativa do teste FCM à política dinâmica já implementada.
+
+### 17.1 Validação final
+
+- Android CI final: [run 49054602530](https://github.com/netvbox380-hue/notifiqueme-produ-ao-v5.0.3/actions/runs/49054602530) — **sucesso**; `android-debug`, instrumentação API 26 e instrumentação API 36 aprovados.
+- Android Release TWA: [run 49053373910](https://github.com/netvbox380-hue/notifiqueme-produ-ao-v5.0.3/actions/runs/49053373910) — **sucesso**; Firebase Release, assinatura oficial, manifesto e artefatos verificados.
+- A falha intermediária do CI foi HTTP 429 transitório do Maven Central ao baixar `guava/jspecify`; a reexecução passou sem alteração de código adicional, exceto a correção real do teste FCM obsoleto.
+
+### 17.2 Artefatos finais da TWA
+
+| Artefato | SHA-256 |
+|---|---|
+| `notifique-me-7.0.0-twa-release.apk` | `e0975d5669459d20285e7f17df8dacd643cc92bcf52345a213b7607e3fc1a74a` |
+| `notifique-me-7.0.0-twa-release.aab` | `a3d025ffe207608933e95946c88930817470e5dc9052b2ca561554091f5a02a7` |
+
+O manifesto verificado pelo workflow confirma `work.notifique_me.twa`, versionCode `7`, versionName `7.0.0`, `LauncherActivity` da TWA, `https://notifique-me.work/?source=android`, Firebase Release configurado, assinatura oficial e `usesCleartextTraffic=false`. A validação física em aparelho e a comprovação de entrega FCM real continuam não afirmadas, conforme os critérios de segurança definidos.
