@@ -464,20 +464,24 @@ class AuthContentTest {
     @Test fun adminSecurityShowsEphemeralKeyAndConfirmsRevocation() {
         var revokeAllCalls = 0
         compose.setContent {
-            NativeSecurityContent(
-                state = NativeSecurityUiState.Loaded(
-                    NativeSecurityData(
-                        devices = listOf(NativeSecurityDevice(4, "Pixel CI", "Android", "agora")),
-                        events = listOf(NativeSecurityEvent(8, "device_revoked", "agora")),
-                        generatedKey = "KEY-ONLY-IN-MEMORY",
+            // Security no longer scrolls on its own: production puts it inside the scrollable
+            // PwaPage, so the test composes it the same way to keep performScrollTo valid.
+            PwaPage(PwaWindowInfo(androidx.compose.ui.unit.Dp(360f))) {
+                NativeSecurityContent(
+                    state = NativeSecurityUiState.Loaded(
+                        NativeSecurityData(
+                            devices = listOf(NativeSecurityDevice(4, "Pixel CI", "Android", "agora")),
+                            events = listOf(NativeSecurityEvent(8, "device_revoked", "agora")),
+                            generatedKey = "KEY-ONLY-IN-MEMORY",
+                        ),
                     ),
-                ),
-                onRefresh = {},
-                onRevokeDevice = {},
-                onRevokeAllDevices = { revokeAllCalls++ },
-                onRegenerateKey = {},
-                onHideGeneratedKey = {},
-            )
+                    onRefresh = {},
+                    onRevokeDevice = {},
+                    onRevokeAllDevices = { revokeAllCalls++ },
+                    onRegenerateKey = {},
+                    onHideGeneratedKey = {},
+                )
+            }
         }
         compose.onNodeWithText("KEY-ONLY-IN-MEMORY").assertIsDisplayed()
         compose.onNodeWithText("Pixel CI").performScrollTo().assertIsDisplayed()

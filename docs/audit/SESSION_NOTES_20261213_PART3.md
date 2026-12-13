@@ -47,3 +47,19 @@ NativePwaFrame:185 (drawer).
 ## Pendências
 - Commit, push, CI (android-debug + instrumentação API 26/36), release workflow, baixar APK/AAB, validar assinatura
   (apksigner/aapt, SHA-256) e relatório final com 20 itens.
+
+## Commits e CI (13/12 ~19:20)
+- ed9b26c fix(android): nested-scroll crash + smoke test + .gitignore (versionCode 8/8.0.0 entrou aqui)
+- 14d43d0 feat(android): owner-aware composer + Super Admin layout
+- 9aa65d3 fix(server): MY_AWS_S3_ENDPOINT
+- Push main: 12d5b1b..9aa65d3.
+- PWA CI (49171642368): success.
+- Android CI (49171642359): failed (3 jobs):
+  1) android-debug: workflow ainda exigia versionCode 7/versionName 7.0.0 no manifesto release -> corrigido para 8/8.0.0.
+  2) instrumentação: AuthContentTest.adminSecurityShowsEphemeralKeyAndConfirmsRevocation falhou
+     ("Semantic Node has no parent layout with a Scroll SemanticsAction") porque a tela não tem mais scroll
+     próprio; corrigido envolvendo NativeSecurityContent em PwaPage.
+- Release (49171667707): gerou APK/AAB assinados e falhou só na verificação hardcoded de versão 7 -> corrigido
+  android-release.yml para versionCode='8' versionName='8.0.0'. Hashes do build falho (NÃO usar):
+  APK eadb6c7d..., AAB 5bc2561c...
+- Local browser (My Browser): alternou online/offline; PWA validada quando online (owner Super Admin e /messages).
