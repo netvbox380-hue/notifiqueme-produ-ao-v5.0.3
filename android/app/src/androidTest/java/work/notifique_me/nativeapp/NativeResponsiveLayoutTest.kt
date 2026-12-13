@@ -1,12 +1,11 @@
 package work.notifique_me.nativeapp
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -23,9 +22,9 @@ class NativeResponsiveLayoutTest {
         val width = mutableIntStateOf(widthsDp.first())
         var refreshCalls = 0
         compose.setContent {
-            // Exact constraints let the page subtree be measured at tablet/desktop
-            // widths even when the CI emulator itself is narrower.
-            Box(Modifier.requiredWidth(width.intValue.dp)) {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.ForcedSize(DpSize(width.intValue.dp, 800.dp)),
+            ) {
                 PwaPage(window = PwaWindowInfo(width.intValue.dp), spacing = 12.dp) {
                     NativeSchedulesContent(
                         state = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
@@ -60,7 +59,9 @@ class NativeResponsiveLayoutTest {
         var refreshCalls = 0
         var purgeCalls = 0
         compose.setContent {
-            Box(Modifier.requiredWidth(width.intValue.dp)) {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.ForcedSize(DpSize(width.intValue.dp, 800.dp)),
+            ) {
                 PwaPage(window = PwaWindowInfo(width.intValue.dp), spacing = 12.dp) {
                     NativeMessagesContent(
                         state = NativeMessagesUiState.Loaded(messages = emptyList(), total = 0),
