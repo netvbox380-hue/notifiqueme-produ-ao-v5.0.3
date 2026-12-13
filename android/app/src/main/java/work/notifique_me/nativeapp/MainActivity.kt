@@ -774,6 +774,9 @@ private fun NativeManagementContent(
     var editAdminEmail by remember { mutableStateOf("") }
     var editAdminTenantId by remember { mutableStateOf("") }
     var editAdminRole by remember { mutableStateOf("admin") }
+    val firstManagedAdmin = (state as? NativeManagementUiState.Loaded)?.sections
+        ?.flatMap { it.rows }
+        ?.firstOrNull { it.kind == "admin" || it.kind == "reseller" }
 
     if (createOpen) AlertDialog(
         onDismissRequest = { createOpen = false },
@@ -913,6 +916,18 @@ private fun NativeManagementContent(
                 OutlinedButton(onClick = onRefresh) { Text("Tentar novamente") }
             }
             is NativeManagementUiState.Loaded -> {
+                firstManagedAdmin?.let { row ->
+                    OutlinedButton(
+                        onClick = {
+                            editAdminName = row.title
+                            editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
+                            editAdminTenantId = row.tenantId?.toString() ?: ""
+                            editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
+                            editAdminId = row.id
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("owner-edit-admin"),
+                    ) { Text("Editar admin") }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NativeManagementMetric("Clientes", state.stats.totalTenants)
                     NativeManagementMetric("Usuários", state.stats.totalUsers)
@@ -943,13 +958,6 @@ private fun NativeManagementContent(
                                     }
                                     if (row.kind == "admin" || row.kind == "reseller") {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(onClick = {
-                                                editAdminName = row.title
-                                                editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
-                                                editAdminTenantId = row.tenantId?.toString() ?: ""
-                                                editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
-                                                editAdminId = row.id
-                                            }, modifier = Modifier.fillMaxWidth()) { Text("Editar admin") }
                                             OutlinedButton(onClick = { resetPassword = ""; resetAdminId = row.id }, modifier = Modifier.fillMaxWidth()) { Text("Resetar senha") }
                                             OutlinedButton(onClick = { deleteAdminId = row.id }, modifier = Modifier.fillMaxWidth()) { Text("Remover admin") }
                                         }
