@@ -61,7 +61,7 @@ class AuthContentTest {
         compose.onNodeWithTag("login-id").performTextInput("ci-user")
         compose.onNodeWithTag("login-submit").assertIsNotEnabled()
         compose.onNodeWithTag("login-password").performTextInput("test-password")
-        compose.onNodeWithTag("login-submit").assertIsEnabled().performScrollTo().performClick()
+        compose.onNodeWithTag("login-submit").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals("ci-user" to "test-password", received) }
         compose.onNodeWithTag("login-submit").assertIsNotEnabled()
     }
@@ -72,7 +72,7 @@ class AuthContentTest {
         compose.setContent { AuthContent(state.value, { _, _ -> }, {}, {}, {}, { logout = true }) }
         // Panel labels are the same strings as DashboardLayout.tsx; the plain USER
         // role has no admin shell, exactly like the PWA /my-notifications page.
-        for ((role, label) in listOf("user" to "Sair", "admin" to "Admin Panel",
+        for ((role, label) in listOf("user" to "NOTIFIQUE-ME", "admin" to "Admin Panel",
             "reseller" to "Reseller Panel", "owner" to "Super Admin Panel")) {
             compose.runOnIdle { state.value = AuthScreenState.SignedIn("CI", role) }
             compose.waitForIdle()
@@ -82,7 +82,13 @@ class AuthContentTest {
             }
             compose.onAllNodesWithText(label).onFirst().assertIsDisplayed()
         }
-        compose.onAllNodesWithText("Sair").onFirst().performScrollTo().performClick()
+        compose.runOnIdle { state.value = AuthScreenState.SignedIn("CI", "admin") }
+        compose.waitForIdle()
+        if (compose.onAllNodesWithContentDescription("Abrir menu").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onAllNodesWithContentDescription("Abrir menu").onFirst().performClick()
+            compose.waitForIdle()
+        }
+        compose.onAllNodesWithText("Sair").onFirst().performClick()
         compose.runOnIdle { assertTrue(logout) }
     }
 
