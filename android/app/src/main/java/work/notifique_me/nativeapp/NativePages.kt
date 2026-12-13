@@ -22,7 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Send
@@ -165,35 +168,23 @@ internal fun NativeSignedOutContent(
     onRetry: () -> Unit,
     onLogout: () -> Unit,
 ) {
-    Box(
+    // PWA /login: a 28rem card anchored near the top of a black page, no logo block.
+    Column(
         Modifier.fillMaxSize().background(Pwa.Background).padding(16.dp),
-        contentAlignment = Alignment.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            Modifier.widthIn(max = 448.dp).fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.pwa_logo),
-                contentDescription = null,
-                modifier = Modifier.size(96.dp),
-            )
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PwaText("NOTIFIQUE-ME", style = Pwa.H1.copy(fontWeight = FontWeight.Bold), color = Pwa.Foreground)
-                PwaText("Sistema de notificações", style = Pwa.BodySm, color = Pwa.MutedForeground)
-            }
+        Column(Modifier.widthIn(max = 448.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (state) {
                 AuthScreenState.Loading -> PwaLoadingRow("Verificando sessão…")
-                AuthScreenState.Unconfigured -> BrutalistCard {
-                    PwaText("Servidor não configurado", style = Pwa.H3)
+                AuthScreenState.Unconfigured -> LoginSurface {
+                    PwaText("Servidor não configurado", style = Pwa.H2)
                     Spacer(Modifier.height(8.dp))
-                    PwaText("Este aplicativo não tem uma URL de API válida. Reinstale a versão oficial.", style = Pwa.BodySm, color = Pwa.MutedForeground)
+                    PwaText("Este APK de desenvolvimento não possui servidor configurado.", style = Pwa.BodySm, color = Pwa.MutedForeground)
                 }
                 is AuthScreenState.Login -> LoginCard(state.error, onLogin)
                 is AuthScreenState.Challenge -> ChallengeCard(state, onAuthorize, onCancel)
-                is AuthScreenState.Blocked -> BrutalistCard {
-                    PwaText("Acesso bloqueado", style = Pwa.H3)
+                is AuthScreenState.Blocked -> LoginSurface {
+                    PwaText("Acesso bloqueado", style = Pwa.H2)
                     Spacer(Modifier.height(8.dp))
                     PwaText(state.message, style = Pwa.BodySm, color = Pwa.Primary)
                     Spacer(Modifier.height(16.dp))
@@ -210,32 +201,35 @@ internal fun NativeSignedOutContent(
                 }
                 is AuthScreenState.SignedIn -> PwaLoadingRow("Abrindo painel…")
             }
-            PwaText("Problemas para entrar? Contate seu administrador.", style = Pwa.BodyXs, color = Pwa.MutedForeground)
         }
     }
+}
+
+/** PWA Card: rounded 0.75rem, card background and a 1dp border. */
+@Composable
+private fun LoginSurface(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Pwa.Sidebar)
+            .border(1.dp, Pwa.Border, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .padding(24.dp),
+        content = content,
+    )
 }
 
 @Composable
 private fun LoginCard(error: String?, onLogin: (String, String) -> Unit) {
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    BrutalistCard(modifier = Modifier.fillMaxWidth()) {
-        PwaText("ENTRAR", style = Pwa.H3)
+    LoginSurface {
+        PwaText("Entrar", style = Pwa.H2.copy(fontFamily = Pwa.Sans), color = Pwa.Foreground)
+        Spacer(Modifier.height(4.dp))
+        PwaText("Use seu usuário e senha.", style = Pwa.BodySm, color = Pwa.MutedForeground)
         Spacer(Modifier.height(16.dp))
-        PwaTextField(
-            value = login,
-            onValueChange = { login = it.take(254) },
-            label = "Usuário ou e-mail",
-            modifier = Modifier.testTag("login-id"),
-        )
-        Spacer(Modifier.height(12.dp))
-        PwaTextField(
-            value = password,
-            onValueChange = { password = it.take(1024) },
-            label = "Senha",
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.testTag("login-password"),
-        )
+        LoginField(login, { login = it.take(254) }, "Usuário ou e-mail", Icons.Outlined.Person, false, "login-id")
+        Spacer(Modifier.height(16.dp))
+        LoginField(password, { password = it.take(1024) }, "Senha", Icons.Outlined.Lock, true, "login-password")
         error?.let {
             Spacer(Modifier.height(12.dp))
             PwaText(it, style = Pwa.BodySm, color = Pwa.Primary)
@@ -250,11 +244,48 @@ private fun LoginCard(error: String?, onLogin: (String, String) -> Unit) {
     }
 }
 
+/** Label row (icon + text) above a square 40dp input, as in the PWA Login form. */
+@Composable
+private fun LoginField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    isPassword: Boolean,
+    tag: String,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(icon, contentDescription = null, tint = Pwa.Foreground, modifier = Modifier.size(14.dp))
+            PwaText(label, style = Pwa.BodySm.copy(fontWeight = FontWeight.SemiBold))
+        }
+        Spacer(Modifier.height(6.dp))
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = Pwa.Body.copy(color = Pwa.Foreground),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(Pwa.Primary),
+            visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(Pwa.Background)
+                .border(1.dp, Pwa.Border, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                .padding(horizontal = 12.dp)
+                .testTag(tag),
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { inner() }
+            },
+        )
+    }
+}
+
 @Composable
 private fun ChallengeCard(state: AuthScreenState.Challenge, authorize: (String) -> Unit, cancel: () -> Unit) {
     var key by remember { mutableStateOf("") }
-    BrutalistCard(modifier = Modifier.fillMaxWidth()) {
-        PwaText("AUTORIZAR APARELHO", style = Pwa.H3)
+    LoginSurface {
+        PwaText("Autorizar aparelho", style = Pwa.H2.copy(fontFamily = Pwa.Sans), color = Pwa.Foreground)
         Spacer(Modifier.height(12.dp))
         if (state.challenge.setupRequired) {
             PwaText("Guarde sua chave em local seguro. Ela não será exibida novamente pelo servidor.", style = Pwa.BodySm, color = Pwa.MutedForeground)
@@ -264,13 +295,7 @@ private fun ChallengeCard(state: AuthScreenState.Challenge, authorize: (String) 
             PwaText("Informe sua chave administrativa para continuar.", style = Pwa.BodySm, color = Pwa.MutedForeground)
         }
         Spacer(Modifier.height(12.dp))
-        PwaTextField(
-            value = key,
-            onValueChange = { key = it.take(64) },
-            label = "Chave de autorização",
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.testTag("device-key"),
-        )
+        LoginField(key, { key = it.take(64) }, "Chave de autorização", Icons.Outlined.Key, true, "device-key")
         state.error?.let {
             Spacer(Modifier.height(12.dp))
             PwaText(it, style = Pwa.BodySm, color = Pwa.Primary)
