@@ -98,6 +98,7 @@ private fun NotifiqueMeApp(
     securityModel: NativeSecurityViewModel = viewModel(),
     marketingModel: NativeMarketingViewModel = viewModel(),
     billingModel: NativeBillingViewModel = viewModel(),
+    referralsModel: work.notifique_me.nativeapp.auth.NativeReferralsViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val shellInfo by model.shellState.collectAsStateWithLifecycle()
@@ -111,6 +112,7 @@ private fun NotifiqueMeApp(
     val securityState by securityModel.state.collectAsStateWithLifecycle()
     val marketingState by marketingModel.state.collectAsStateWithLifecycle()
     val billingState by billingModel.state.collectAsStateWithLifecycle()
+    val referralsState by referralsModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -174,6 +176,9 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") billingModel.refresh() else billingModel.clear()
     }
+    LaunchedEffect(signedInRole) {
+        if (signedInRole == "admin") referralsModel.refresh() else referralsModel.clear()
+    }
     LaunchedEffect(inboxState) {
         if (inboxState is NativeInboxUiState.SessionExpired) model.restore()
     }
@@ -234,7 +239,7 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-            onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); marketingModel.clear(); billingModel.clear(); model.clearShell(); model.logout() },
+            onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); marketingModel.clear(); billingModel.clear(); referralsModel.clear(); model.clearShell(); model.logout() },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
@@ -307,6 +312,8 @@ private fun NotifiqueMeApp(
         onBillingPlanCheckout = billingModel::createPlanCheckout,
         onBillingCreditCheckout = billingModel::createCreditCheckout,
         shellInfo = shellInfo,
+        referralsState = referralsState,
+        onReferralsRefresh = referralsModel::refresh,
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -424,6 +431,8 @@ internal fun AuthContent(
     onInboxRetryMedia: () -> Unit = {},
     onInboxCloseMedia: () -> Unit = {},
     shellInfo: NativeShellInfo? = null,
+    referralsState: work.notifique_me.nativeapp.auth.NativeReferralsUiState = work.notifique_me.nativeapp.auth.NativeReferralsUiState.Hidden,
+    onReferralsRefresh: () -> Unit = {},
     onNavigate: (NativePage) -> Unit = {},
 ) {
     NotifiqueMePwaTheme {
@@ -501,6 +510,7 @@ internal fun AuthContent(
                             marketingState = marketingState,
                             billingState = billingState,
                             shellInfo = shellInfo,
+                            referralsState = referralsState,
                             actions = NativeAppActions(
                                 onMessagesRefresh = onMessagesRefresh,
                                 onMessagesPreviousPage = onMessagesPreviousPage,
@@ -563,6 +573,7 @@ internal fun AuthContent(
                                 onBillingPlanCheckout = onBillingPlanCheckout,
                                 onBillingCreditCheckout = onBillingCreditCheckout,
                                 onAdminSectionChanged = onAdminSectionChanged,
+                                onReferralsRefresh = onReferralsRefresh,
                                 onNavigate = onNavigate,
                             ),
                         )

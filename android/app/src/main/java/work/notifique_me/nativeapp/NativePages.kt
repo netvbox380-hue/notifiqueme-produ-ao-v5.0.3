@@ -53,6 +53,7 @@ import work.notifique_me.nativeapp.auth.NativeLogsUiState
 import work.notifique_me.nativeapp.auth.NativeManagementUiState
 import work.notifique_me.nativeapp.auth.NativeMarketingUiState
 import work.notifique_me.nativeapp.auth.NativeMessagesUiState
+import work.notifique_me.nativeapp.auth.NativeReferralsUiState
 import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
 import work.notifique_me.nativeapp.auth.NativeSecurityUiState
 
@@ -118,6 +119,7 @@ internal data class NativeAppActions(
     val onBillingPlanCheckout: (String) -> Unit = { _ -> },
     val onBillingCreditCheckout: (String) -> Unit = { _ -> },
     val onAdminSectionChanged: (String) -> Unit = { _ -> },
+    val onReferralsRefresh: () -> Unit = {},
     val onNavigate: (NativePage) -> Unit = { _ -> },
 )
 
@@ -299,6 +301,7 @@ internal fun NativeSignedInContent(
     securityState: NativeSecurityUiState,
     marketingState: NativeMarketingUiState,
     billingState: NativeBillingUiState,
+    referralsState: NativeReferralsUiState,
     shellInfo: NativeShellInfo?,
     actions: NativeAppActions,
 ) {
@@ -394,7 +397,7 @@ internal fun NativeSignedInContent(
         }
         NativePage.Referrals -> PwaPage(window) {
             PwaPageHeader("INDICAÇÕES", "Convide novos clientes e acompanhe o status.", compact = window.compact)
-            NativeReferralsPage(window)
+            NativeReferralsPage(referralsState, window, actions.onReferralsRefresh)
         }
         NativePage.Schedule -> PwaPage(window) {
             PwaPageHeader("AGENDAMENTOS", "Programe notificações para envio automático.", compact = window.compact)
@@ -495,16 +498,58 @@ private fun NativeManagementPage(
 }
 
 @Composable
-private fun NativeReferralsPage(window: PwaWindowInfo) {
-    BrutalistCard {
-        PwaText("PROGRAMA DE INDICAÇÕES", style = Pwa.H2)
-        Spacer(Modifier.height(8.dp))
-        PwaText(
-            "Cada indicação gera um link de convite com validade própria. O convidado cria a conta pelo link e você acompanha o status aqui.",
-            style = Pwa.BodySm,
-            color = Pwa.MutedForeground,
-        )
+private fun NativeReferralsPage(state: NativeReferralsUiState, window: PwaWindowInfo, onRefresh: () -> Unit) {
+    when (state) {
+        NativeReferralsUiState.Hidden, NativeReferralsUiState.Loading -> PwaLoadingRow("Carregando indicações…")
+        is NativeReferralsUiState.Failed -> PwaErrorPanel(state.message, onRefresh)
+        is NativeReferralsUiState.Loaded -> {
+            state.error?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Primary) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                PwaText("${state.invites.size} indicação(ões)", style = Pwa.BodySm, color = Pwa.MutedForeground)
+                PwaOutlineButton("Atualizar", onRefresh)
+            }
+            if (state.invites.isEmpty()) {
+                PwaEmptyState("Nenhuma indicação registrada ainda. Quando um usuário gerar um convite, ele aparece aqui com o status atualizado.")
+            }
+            PwaGrid(state.invites, if (window.compact) 1 else 2) { invite ->
+                BrutalistCard(padding = 16.dp) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        PwaText(invite.invitedName ?: invite.recipientName ?: "Convite #${invite.id}", style = Pwa.Body.copy(fontWeight = FontWeight.Bold))
+                        PwaBadge(
+                            text = nativeReferralStatus(invite.status),
+                            background = if (invite.subscriptionConfirmed) Pwa.Primary else Pwa.Secondary,
+                            foreground = if (invite.subscriptionConfirmed) Color.White else Pwa.SecondaryForeground,
+                        )
+                    }
+                    invite.recipientEmail?.let {
+                        Spacer(Modifier.height(4.dp))
+                        PwaText(it, style = Pwa.BodyXs, color = Pwa.MutedForeground)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    PwaField("Criado em", invite.createdAt.nativeDisplay("—"))
+                    if (invite.acceptedAt != null) {
+                        Spacer(Modifier.height(8.dp))
+                        PwaField("Conta criada em", invite.acceptedAt.nativeDisplay("—"))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    PwaText(
+                        if (invite.subscriptionConfirmed) "Assinatura confirmada" else "Assinatura pendente",
+                        style = Pwa.BodyXs,
+                        color = if (invite.subscriptionConfirmed) Pwa.Green else Pwa.MutedForeground,
+                    )
+                }
+            }
+        }
     }
+}
+
+private fun nativeReferralStatus(status: String): String = when (status) {
+    "pending" -> "PENDENTE"
+    "opened" -> "ABERTO"
+    "accepted" -> "CONTA CRIADA"
+    "expired" -> "EXPIRADO"
+    "canceled", "cancelled" -> "CANCELADO"
+    else -> status.uppercase()
 }
 
 /** Dashboard exactly as client/src/pages/Dashboard.tsx (cards, banners and quick actions). */

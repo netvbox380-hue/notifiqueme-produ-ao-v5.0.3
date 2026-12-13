@@ -60,10 +60,12 @@ class AuthContentTest {
         val state = mutableStateOf<AuthScreenState>(AuthScreenState.SignedIn("CI", "user"))
         var logout = false
         compose.setContent { AuthContent(state.value, { _, _ -> }, {}, {}, {}, { logout = true }) }
-        for ((role, label) in listOf("user" to "Área do usuário", "admin" to "Área administrativa",
-            "reseller" to "Área do revendedor", "owner" to "Área do proprietário")) {
+        // Panel labels are the same strings as DashboardLayout.tsx; the plain USER
+        // role has no admin shell, exactly like the PWA /my-notifications page.
+        for ((role, label) in listOf("user" to "Sair", "admin" to "Admin Panel",
+            "reseller" to "Reseller Panel", "owner" to "Super Admin Panel")) {
             compose.runOnIdle { state.value = AuthScreenState.SignedIn("CI", role) }
-            compose.onNodeWithText(label).assertIsDisplayed()
+            compose.onAllNodesWithText(label).onFirst().assertIsDisplayed()
         }
         compose.onNodeWithText("Sair").performScrollTo().performClick()
         compose.runOnIdle { assertTrue(logout) }
@@ -199,12 +201,12 @@ class AuthContentTest {
             )
         }
 
-        compose.onNodeWithText("Usuários/Grupos").performClick()
+        compose.onAllNodesWithText("Usuários").onFirst().performClick()
         compose.onNodeWithText("Usuário CI").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Grupos").onFirst().performClick()
         compose.onNodeWithText("Equipe").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Membros").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Enviar").performScrollTo().performClick()
+        compose.onAllNodesWithText("Mensagens").onFirst().performClick()
         compose.onNodeWithText("Nova mensagem").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Enviar mensagem").assertIsNotEnabled()
     }
@@ -223,8 +225,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onNodeWithText("Usuários/Grupos").performClick()
-        compose.onNodeWithText("Enviar").performScrollTo().performClick()
+        compose.onAllNodesWithText("Mensagens").onFirst().performClick()
         compose.onNodeWithText("Usar modelo").performScrollTo().performClick()
         compose.onNodeWithText("Renovação").performScrollTo().performClick()
         compose.onNodeWithText("streaming").performScrollTo().assertExists()
@@ -244,8 +245,7 @@ class AuthContentTest {
                 ),
             )
         }
-        compose.onNodeWithText("Usuários/Grupos").performClick()
-        compose.onNodeWithText("Enviar").performScrollTo().performClick()
+        compose.onAllNodesWithText("Mensagens").onFirst().performClick()
         compose.onNodeWithText("a.png").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Enviando anexo…").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Enviar mensagem").performScrollTo().assertIsNotEnabled()
@@ -282,7 +282,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onNodeWithText("Mensagens").performScrollTo().performClick()
+        compose.onAllNodesWithText("Histórico").onFirst().performClick()
         compose.onNodeWithText("Página 1 de 2").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Anterior").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Próxima").performScrollTo().assertIsEnabled().performClick()
@@ -305,7 +305,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onNodeWithText("Gestão").performScrollTo().performClick()
+        compose.onAllNodesWithText("Área do Dono").onFirst().performClick()
         compose.onNodeWithText("4").assertIsDisplayed()
         compose.onNodeWithText("12").assertIsDisplayed()
         compose.onNodeWithText("99").assertIsDisplayed()
@@ -324,7 +324,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onNodeWithText("Mensagens").performScrollTo().performClick()
+        compose.onAllNodesWithText("Histórico").onFirst().performClick()
         compose.onNodeWithText("Limpar enviadas").performScrollTo().performClick()
         compose.onNodeWithText("Digite APAGAR para confirmar").assertExists()
         compose.onNodeWithText("Apagar").performClick()
@@ -348,7 +348,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onNodeWithText("Mensagens").performScrollTo().performClick()
+        compose.onAllNodesWithText("Histórico").onFirst().performClick()
         compose.onNodeWithText("Renovação").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Manutenção").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("admin-history-search").performTextInput("renovação")
@@ -386,7 +386,7 @@ class AuthContentTest {
             )
         }
 
-        compose.onNodeWithText("Mensagens").performScrollTo().performClick()
+        compose.onAllNodesWithText("Histórico").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("relatorio.pdf").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("uploads/1/91/relatorio.pdf").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Ver imagem").performScrollTo().performClick()
@@ -394,28 +394,14 @@ class AuthContentTest {
     }
 
     @Test fun adminNavigationRendersSchedulesEmptyState() {
-        var selectedSection = "dashboard"
-        val showSchedules = mutableStateOf(false)
         compose.setContent {
-            if (!showSchedules.value) {
-                AuthContent(
-                    state = AuthScreenState.SignedIn("Admin", "admin"),
-                    onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
-                    schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
-                    onAdminSectionChanged = { selectedSection = it; showSchedules.value = true },
-                )
-            } else {
-                NativeSchedulesContent(
-                    state = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
-                    onRefresh = {}, onCreate = { _, _, _, _, _, _, _, _ -> },
-                    onUpdate = { _, _, _, _, _, _, _, _, _, _ -> }, onToggle = { _, _ -> },
-                    onDelete = {}, onTimeline = {}, onCloseTimeline = {},
-                )
-            }
+            AuthContent(
+                state = AuthScreenState.SignedIn("Admin", "admin"),
+                onLogin = { _, _ -> }, onAuthorize = {}, onCancel = {}, onRetry = {}, onLogout = {},
+                schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
+            )
         }
-        compose.onNodeWithTag("admin-navigation-row").performTouchInput { swipeLeft() }
-        compose.onNodeWithTag("admin-schedules-navigation").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals("schedules", selectedSection) }
+        compose.onAllNodesWithText("Agendamentos").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Nenhum agendamento criado.").assertIsDisplayed()
         compose.onNodeWithText("Novo").assertIsDisplayed()
     }

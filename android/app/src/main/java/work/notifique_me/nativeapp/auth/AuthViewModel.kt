@@ -86,10 +86,11 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val user = response.getJSONObject("user")
         val role = user.getString("role")
         require(role in setOf("user", "admin", "owner", "reseller"))
-        return AuthScreenState.SignedIn(user.optString("name").takeUnless { it.isBlank() || it == "null" }
-            ?: user.getString("openId"), role, installationRevoked = session.installationRevoked,
+        // stringOrNull avoids org.json's optString("null") literal when the column is NULL.
+        return AuthScreenState.SignedIn(user.stringOrNull("name") ?: user.stringOrNull("openId") ?: "Usuário", role,
+            installationRevoked = session.installationRevoked,
             installationRegistered = session.installationId != null && !session.installationRevoked,
-            email = user.optString("email"))
+            email = user.stringOrNull("email").orEmpty())
     }
 
     /**

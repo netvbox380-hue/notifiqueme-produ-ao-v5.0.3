@@ -233,15 +233,15 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
             when (kind) {
                 "tenant" -> NativeManagementRow(
                     id = id,
-                    title = json.optString("name", "Cliente sem nome"),
-                    detail = "Slug: ${json.optString("slug", "—")}",
-                    meta = "Plano: ${json.optString("plan", "—")} • Status: ${json.optString("status", "—")}",
+                    title = json.stringOrNull("name") ?: "Cliente sem nome",
+                    detail = "Slug: ${json.stringOrNull("slug") ?: "—"}",
+                    meta = "Plano: ${json.stringOrNull("plan") ?: "—"} • Status: ${json.stringOrNull("status") ?: "—"}",
                     kind = "tenant",
                 )
                 else -> NativeManagementRow(
                     id = id,
-                    title = json.optString("name").takeUnless { it.isBlank() } ?: json.optString("openId", "Usuário"),
-                    detail = json.optString("email").takeUnless { it.isBlank() } ?: json.optString("openId", "Sem e-mail"),
+                    title = json.stringOrNull("name") ?: json.stringOrNull("openId") ?: "Usuário",
+                    detail = json.stringOrNull("email") ?: json.stringOrNull("openId") ?: "Sem e-mail",
                     meta = "Perfil: ${json.optString("role", "—")} • Tenant: ${json.optLong("tenantId").takeIf { it > 0 } ?: "—"}",
                     kind = json.optString("role", "user"),
                     tenantId = json.optLong("tenantId").takeIf { it > 0 },
