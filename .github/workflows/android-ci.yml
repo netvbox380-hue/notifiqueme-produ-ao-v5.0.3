@@ -170,24 +170,8 @@ jobs:
             set +e &&
             timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain :app:connectedDebugAndroidTest;
             test_status=$?;
-            if [ "${{ matrix.api-level }}" = "36" ]; then
-              echo "=== capturing device screenshots at every audited width ===";
-              gradle --no-daemon --console=plain :app:installDebug;
-              mkdir -p ../android-screenshots;
-              adb shell settings put global window_animation_scale 0;
-              adb shell settings put global transition_animation_scale 0;
-              adb shell settings put global animator_duration_scale 0;
-              for width in 320 360 390 412 480 600 768 1024 1280 1440 1920; do
-                adb shell wm size "${width}x900";
-                adb shell wm density 160;
-                adb shell am force-stop work.notifique_me.twa.native.debug;
-                adb shell am start -W -n work.notifique_me.twa.native.debug/work.notifique_me.nativeapp.MainActivity;
-                sleep 8;
-                adb exec-out screencap -p > "../android-screenshots/android-device-login-${width}dp.png";
-              done;
-              adb shell wm size reset;
-              adb shell wm density reset;
-            fi;
+            gradle --no-daemon --console=plain :app:installDebug;
+            bash scripts/capture-device-screenshots.sh "${{ matrix.api-level }}";
             { echo "=== emulator serial ==="; echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"; echo "=== adb devices ==="; adb devices -l; echo "=== boot state ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed; echo "=== recent emulator logcat ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000; echo "=== gradle processes ==="; ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true; } > ../android-emulator-diagnostics.txt 2>&1;
             exit "$test_status"
       - name: Publish instrumentation reports
