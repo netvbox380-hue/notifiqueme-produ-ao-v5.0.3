@@ -22,6 +22,13 @@ Build anterior às correções (horário anterior ao APK 14:19). Registra os pro
 - **Defeito D6**: abas "Usuários / Grupos / Broadcast" em linha, com "Broadcast" esmagado na mesma pílula amarela com texto quebrado — mesmo defeito de layout do D1.
 - **Defeito D7**: ausência do cabeçalho PWA "MENSAGENS" (título + barra + subtítulo) e da estrutura de composição da PWA; a tela abre direto no formulário legado "Nova mensagem".
 
+## Foto 3 — Dashboard no navegador móvel, 11:37 (`pwa-dashboard-mobile-20261213.jpg`)
+
+Captura da PWA em Chrome Android (barra de endereço/controles do navegador visíveis), portanto
+referência visual da PWA, não evidência da interface Android nativa. Em largura móvel estreita,
+confirma título com barra vermelha, texto de boas-vindas e tenant, cartão cinza de plano e cartões
+de métricas em coluna única. Útil como baseline de comparação para o dashboard nativo.
+
 ## Causa provável (D1/D6)
 
 Botões dentro de `Row` com `Arrangement.SpaceBetween` e largura não negociada: o texto recebe uma
