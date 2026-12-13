@@ -84,7 +84,11 @@ private fun resolveLogoMime(context: Context, uri: Uri): String? {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Release builds keep FLAG_SECURE (screencap/screen recording blocked). Debug builds
+        // omit it so the CI homologation pipeline can capture real device screenshots.
+        if (!BuildConfig.DEBUG) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         enableEdgeToEdge()
         setContent { NotifiqueMeApp() }
     }
