@@ -391,3 +391,45 @@ O fluxo nativo foi inspecionado: `FirebaseMessagingService.onNewToken`, `Firebas
 A política permanece intencionalmente segura e explícita: `NativeFcmTransportPolicy.ENABLED=false` no Android e o backend só envia quando `NATIVE_FCM_ENABLED=true`. O backend exige, além dessa flag, `NATIVE_FCM_PROJECT_ID`, `NATIVE_FCM_SERVICE_ACCOUNT_JSON` e `NATIVE_FCM_TOKEN_KEY`; não há evidência autorizada neste ambiente de que essas credenciais de produção estejam configuradas. Portanto, esta etapa comprova inicialização/configuração do Firebase no Release e o código de registro seguro, mas **não declara recebimento de notificações FCM homologado**. A validação de entrega real exige habilitar conscientemente o transporte no backend, conferir essas credenciais no ambiente de produção e realizar teste físico com conta/instalação autorizadas.
 
 Não houve alteração de funcionalidades homologadas, Mercado Pago, histórico, vídeo, busca ou isolamento. Não houve publicação na Play Store. O APK/AAB abaixo são os novos artefatos com Firebase Release configurado e origem oficial.
+
+---
+
+## 16. Correção Android — upload, capacidade de entrega e aproximação visual (13/12/2026)
+
+### 16.1 Preservação e commits
+
+- SHA inicial desta etapa: `66b6407327fc0c4058b3601e9d491a16aa788274`.
+- Checkpoint pré-alterações: `backup/main-pre-android-pwa-parity-upload-20261212`, apontando para o SHA inicial.
+- Commit funcional: `02718b24f677056b2937d3c655b56b0c1f920ac6`.
+- Correção de compilação: `f034ca421df3e3b9f40563192d8d9073bcd52968`.
+- Não houve reset destrutivo, force push, alteração de package, troca de assinatura ou publicação na Play Store.
+
+### 16.2 Causas identificadas e correções
+
+A mensagem de entrega remota não era um falso erro de interface: o Android continha `NativeFcmTransportPolicy.ENABLED=false`, desligava o auto-init do Firebase e o backend devolvia `transportEnabled=false` fixo. Isso foi substituído por uma capacidade dinâmica e segura: o backend só informa `transportEnabled=true` quando a flag, a conta de serviço e o cofre de tokens estão disponíveis; o Android habilita o Firebase e agenda a sincronização apenas nesse caso. O registro continua funcionando mesmo quando o transporte não está configurado, mas informa corretamente que ele está indisponível no servidor.
+
+A causa encontrada para parte das falhas de upload era o descarte silencioso de URIs Android cujo `ContentResolver.getType()` retornava nulo. O seletor passou a inferir o MIME pela extensão da URI, mantendo os tipos aceitos pelo contrato existente (imagens, vídeos e áudios). O fluxo nativo continua usando `createPutUrl`, PUT com os headers exigidos, `confirmPutUpload`, autenticação Bearer/sessão nativa e os mesmos endpoints da PWA; não foram criados endpoints duplicados nem removidas validações de tenant, tamanho, MIME ou ciclo de vida.
+
+Arquivos funcionais alterados: `server/_core/nativeAuth.ts`, `server/_core/nativeFcmTransport.ts`, `android/app/src/main/java/work/notifique_me/nativeapp/auth/AuthViewModel.kt`, `NativeAuthApi.kt`, `NativeFcmTokenSyncWorker.kt`, `NativeAdminContent.kt`, `NativeNotificationSettings.kt`, `MainActivity.kt` e o teste Android correspondente.
+
+### 16.3 Paridade visual
+
+A identidade visual Android foi aproximada à PWA: preto como fundo, vermelho primário, superfícies/cartões escuros, cabeçalho com marca Notifique-me e hierarquia visual semelhante. A interface Android permanece uma implementação nativa Compose e **não é declarada idêntica à PWA/Web**. A sidebar/drawer, alguns formulários, diálogos, espaçamentos, ícones e navegação ainda possuem adaptações próprias do Android. Essa decisão foi mantida conforme orientação do proprietário; não houve ampliação do escopo para uma conversão pixel a pixel.
+
+### 16.4 Validação
+
+- `npm run check`: aprovado.
+- Build PWA/servidor: aprovado.
+- Testes diretamente relacionados: 4 arquivos, 25 testes aprovados (`nativeFcmTransport`, `nativeFcmDispatch`, `nativeFcmVault`, `upload.confirm`).
+- Primeiro Android CI/Release após a alteração detectou referência de import ausente; corrigida no commit `f034ca4`.
+- Android Release final `49052913877`: aprovado; Firebase Release, BuildConfig, assinatura, package, versão e artefatos validados.
+- O Android SDK não estava disponível no Sandbox local; o CI GitHub provisionou SDK/Gradle e executou o build Release. A validação física em aparelho não foi afirmada.
+
+### 16.5 Artefatos finais desta etapa
+
+| Artefato | Tamanho | SHA-256 |
+|---|---:|---|
+| `notifique-me-7.0.0-android-parity-release.apk` | 8.687.093 bytes | `ad4cc140aa73d43bf4918ac23f69404dc15e4c816983b7b35b383468787461e7` |
+| `notifique-me-7.0.0-android-parity-release.aab` | 8.287.233 bytes | `32dd872033c3820db8cf8f21575d6dbfddd7c96d22beb051261a20c2bcbbac10` |
+
+O Release manteve package `work.notifique_me.twa`, versionCode `7`, versionName `7.0.0`, origem `https://notifique-me.work`, Firebase Release configurado e a assinatura oficial. A homologação física e o envio FCM real continuam dependentes da configuração autorizada do transporte no ambiente de produção e do teste pelo proprietário.
