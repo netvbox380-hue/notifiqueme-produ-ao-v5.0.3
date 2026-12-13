@@ -467,7 +467,6 @@ internal fun AuthContent(
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 notificationSettings(!userScreen.installationRevoked, userScreen.installationRegistered)
                                 userScreen.installationStatus?.let { Text(it) }
-                                OutlinedButton(onClick = onLogout) { Text("Sair") }
                             }
                         },
                     )
@@ -615,7 +614,6 @@ internal fun AuthContent(
                                 }
                                 notificationSettings(!screen.installationRevoked, screen.installationRegistered)
                                 screen.installationStatus?.let { Text(it) }
-                                OutlinedButton(onClick = onLogout) { Text("Sair") }
                             }
                             is AuthScreenState.Blocked -> {
                                 Text(screen.message, color = MaterialTheme.colorScheme.error)
@@ -937,7 +935,7 @@ private fun NativeManagementContent(
                                         }
                                     }
                                     if (row.kind == "admin" || row.kind == "reseller") {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             OutlinedButton(onClick = {
                                                 editAdminName = row.title
                                                 editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
