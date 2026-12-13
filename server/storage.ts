@@ -38,6 +38,9 @@ const ACCESS_KEY_ID = (process.env.MY_AWS_ACCESS_KEY_ID || "").trim();
 const SECRET_ACCESS_KEY = (process.env.MY_AWS_SECRET_ACCESS_KEY || "").trim();
 const REGION = (process.env.MY_AWS_REGION || "").trim();
 const BUCKET = (process.env.MY_AWS_BUCKET || "").trim();
+// Optional endpoint for S3-compatible providers (R2, MinIO, Backblaze, Wasabi...).
+// Empty means the standard AWS endpoint for REGION.
+const S3_ENDPOINT = (process.env.MY_AWS_S3_ENDPOINT || "").trim();
 
 /* ============================
    LOG BOOT (diagnóstico)
@@ -52,6 +55,7 @@ console.log("[STORAGE BOOT]", {
     hasSecret: Boolean(SECRET_ACCESS_KEY),
     hasRegion: Boolean(REGION),
     hasBucket: Boolean(BUCKET),
+    customEndpoint: Boolean(S3_ENDPOINT),
   },
 });
 
@@ -66,6 +70,14 @@ export function getStorageMode(): "local" | "s3" {
 function makeS3Client() {
   return new S3Client({
     region: REGION,
+    ...(S3_ENDPOINT
+      ? {
+          endpoint: S3_ENDPOINT,
+          // Custom endpoints (R2/MinIO/etc.) are addressed path-style; AWS keeps virtual-hosted
+          // style when no endpoint is configured.
+          forcePathStyle: true,
+        }
+      : {}),
     credentials: {
       accessKeyId: ACCESS_KEY_ID,
       secretAccessKey: SECRET_ACCESS_KEY,

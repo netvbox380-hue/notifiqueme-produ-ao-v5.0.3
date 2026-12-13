@@ -47,6 +47,7 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     vi.stubEnv("MY_AWS_SECRET_ACCESS_KEY", "ci-secret-key");
     vi.stubEnv("MY_AWS_REGION", "us-east-1");
     vi.stubEnv("MY_AWS_BUCKET", "notifiqueme-ci-private");
+    vi.stubEnv("MY_AWS_S3_ENDPOINT", "");
     vi.stubEnv("NETLIFY", "");
     vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "");
     clients.length = 0;
@@ -170,6 +171,26 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
       Key: "uploads/41/902/old-file.png",
     });
     expect(client.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("uses the standard AWS endpoint when no custom endpoint is configured", async () => {
+    await storage.storageGet("uploads/41/902/default-endpoint.png");
+    expect(clients[0].config.endpoint).toBeUndefined();
+    expect(clients[0].config.forcePathStyle).toBeUndefined();
+    expect(clients[0].config.region).toBe("us-east-1");
+  });
+
+  it("honors MY_AWS_S3_ENDPOINT for S3-compatible providers", async () => {
+    vi.resetModules();
+    vi.stubEnv("MY_AWS_S3_ENDPOINT", "https://account.r2.cloudflarestorage.com");
+    const custom = await import("./storage");
+
+    await custom.storageCreatePutUrl("uploads/41/902/compat.png", "image/png", 900);
+
+    const client = clients[clients.length - 1];
+    expect(client.config.endpoint).toBe("https://account.r2.cloudflarestorage.com");
+    expect(client.config.forcePathStyle).toBe(true);
+    expect(client.instance.destroy).toHaveBeenCalledOnce();
   });
 
   it.each([
