@@ -172,8 +172,10 @@ jobs:
         run: |
           set -euo pipefail
           test -f app/src/release/google-services.json
-          FIREBASE_VALUES="$(find app/build/generated -path '*google-services*release*' -name values.xml | head -n 1)"
-          BUILD_CONFIG="$(find app/build/generated -path '*buildConfig*release*' \( -name BuildConfig.java -o -name BuildConfig.kt \) | head -n 1)"
+          echo "Generated Firebase/BuildConfig files:"
+          find app/build/generated -type f | grep -E 'google-services|BuildConfig|values.xml' | sort | head -n 40
+          FIREBASE_VALUES="$(find app/build/generated -type f -path '*google-services*' -name values.xml | head -n 1)"
+          BUILD_CONFIG="$(find app/build/generated -type f -path '*buildConfig*release*' \( -name BuildConfig.java -o -name BuildConfig.kt \) | head -n 1)"
           test -n "$FIREBASE_VALUES"; test -n "$BUILD_CONFIG"
           echo "Firebase values resource: $FIREBASE_VALUES"
           echo "Release BuildConfig: $BUILD_CONFIG"
