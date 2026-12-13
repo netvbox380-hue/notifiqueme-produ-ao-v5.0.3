@@ -462,3 +462,33 @@ O fluxo de upload Android existente foi preservado nos contratos reais (`upload.
 3. A equivalência visual foi implementada nos componentes nativos cobertos, mas não é declarada como equivalência pixel a pixel sem uma sessão visual comparativa em dispositivo autorizado.
 
 Checkpoint remoto pós-conclusão: `backup/main-post-native-parity-upload-20261213-ci-green`, apontando para o SHA final de `main`. Não foi publicado na Play Store, não houve alteração de assinatura, package ou versionamento (`7.0.0`/`versionCode 7`) e não foi usado WebView/TWA como solução de interface.
+
+## 18. Missão das três pendências — verificação e correção adicional (13/12/2026)
+
+### A. Paridade visual Android/PWA
+
+O estado visual nativo previamente implementado foi preservado: tema preto/vermelho, branding Notifique-me, navegação por perfil, sidebar/cabeçalho responsivos e gestão com métricas visíveis. A equivalência pixel a pixel continua **IMPLEMENTADA, MAS NÃO HOMOLOGADA**, pois não houve sessão comparativa autorizada com a mesma conta, dados e largura entre PWA e dispositivo Android.
+
+### B. Upload Android
+
+Na auditoria ponta a ponta foi encontrada uma divergência concreta fora do seletor de anexos de mensagens: o seletor de logo em `MainActivity.kt` rejeitava silenciosamente provedores Android que retornavam `ContentResolver.getType() == null`, embora a extensão permitisse inferir `image/png`, `image/jpeg` ou `image/webp`. A correção adicionou `resolveLogoMime`, com inferência restrita por extensão e preservação do limite de 2 MB, MIME permitido e contrato existente de upload.
+
+Commit: `09da062ef415fc5e7b67f458543690487525f811` (`fix(android): infer logo MIME from document extension`). Arquivo alterado: `android/app/src/main/java/work/notifique_me/nativeapp/MainActivity.kt`.
+
+O Android CI `49112406444` foi concluído com sucesso no commit `09da062`: compilação debug, lint, testes, APK de instrumentação, compilação release/manifesto e instrumentação API 26/API 36. Isso comprova a correção de compilação e regressão automatizada, mas não substitui a homologação operacional com storage autorizado.
+
+O quadro permanece **IMPLEMENTADO, MAS NÃO HOMOLOGADO**: ainda faltam conta autorizada, arquivos reais, evidência do objeto no storage, confirmação persistida, integridade e disponibilidade posterior no fluxo de envio.
+
+### C. FCM
+
+O código Android mantém o registro, sincronização, renovação e armazenamento protegido do token. A auditoria confirmou que o ambiente desta sessão não possui `NATIVE_FCM_ENABLED`, `NATIVE_FCM_PROJECT_ID`, `NATIVE_FCM_SERVICE_ACCOUNT_JSON`, `NATIVE_FCM_TOKEN_KEY` nem `ANDROID_GOOGLE_SERVICES_JSON_BASE64` disponíveis como variáveis locais; nenhum valor foi impresso ou inventado. A habilitação efetiva exige configuração server-side autorizada e correspondência com o projeto Firebase Release.
+
+O quadro permanece **BLOQUEADO POR CONFIGURAÇÃO OU ACESSO**. Não foi declarada entrega real porque não há evidência de mensagem aceita pelo Firebase e recebida em dispositivo de teste nos estados aberto, segundo plano e encerrado.
+
+### Integridade e checkpoints desta missão
+
+- HEAD inicial verificado: `7ff275dd3eabf43d7068f906d9c3c83e2dce3db9`.
+- Checkpoint pré-alteração: `backup/main-pre-3-pendencias-20261213`, apontando para esse SHA.
+- Correção publicada: `09da062ef415fc5e7b67f458543690487525f811`.
+- Checkpoint pós-correção será registrado após esta atualização documental, sem sobrescrever checkpoints anteriores.
+- Package `work.notifique_me.twa`, `versionCode 7`, `versionName 7.0.0`, assinatura oficial, origem oficial, PWA e compatibilidade iOS foram preservados.
