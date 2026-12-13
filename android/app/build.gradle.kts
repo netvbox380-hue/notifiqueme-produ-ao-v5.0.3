@@ -111,6 +111,7 @@ tasks.configureEach {
 }
 
 dependencies {
+    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.6.2")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.work:work-runtime:2.10.0")
