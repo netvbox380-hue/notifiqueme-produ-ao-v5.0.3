@@ -254,10 +254,10 @@ class AuthContentTest {
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {
         compose.setContent {
             AuthContent(AuthScreenState.SignedIn("CI", "user",
-                "Instalação registrada. Entrega remota ainda desabilitada."),
+                "Aparelho registrado. A entrega remota está indisponível no servidor."),
                 { _, _ -> }, {}, {}, {}, {})
         }
-        compose.onNodeWithText("Instalação registrada. Entrega remota ainda desabilitada.").assertExists()
+        compose.onNodeWithText("Aparelho registrado. A entrega remota está indisponível no servidor.").assertExists()
     }
 
     @Test fun unconfiguredBuildCannotSubmitCredentials() {

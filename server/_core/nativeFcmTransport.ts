@@ -23,6 +23,11 @@ export function readNativeFcmConfig(env: NodeJS.ProcessEnv = process.env): Confi
   } catch { throw new Error("Invalid native FCM configuration"); }
 }
 
+/** Runtime capability exposed only as a boolean to the native installation API. */
+export function isNativeFcmTransportConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  try { return readNativeFcmConfig(env) !== null; } catch { return false; }
+}
+
 function encode(value: unknown) { return Buffer.from(JSON.stringify(value)).toString("base64url"); }
 
 async function readJson(response: Response): Promise<any> {

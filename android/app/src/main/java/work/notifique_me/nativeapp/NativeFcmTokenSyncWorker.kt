@@ -18,9 +18,9 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
-/** FCM delivery is intentionally disabled until the backend transport is production-ready. */
+/** Runtime backend capability is authoritative; this worker may bind refreshed tokens. */
 internal object NativeFcmTransportPolicy {
-    const val ENABLED = false
+    const val ENABLED = true
 }
 
 /** Token is fetched from Firebase at execution time; it is never copied into Work Data. */

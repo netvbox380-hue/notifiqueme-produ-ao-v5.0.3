@@ -404,8 +404,13 @@ internal fun AuthContent(
     onInboxRetryMedia: () -> Unit = {},
     onInboxCloseMedia: () -> Unit = {},
 ) {
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFF7DD3FC), background = Color(0xFF0B1220), surface = Color(0xFF0B1220),
+        MaterialTheme(colorScheme = darkColorScheme(
+        primary = Color(0xFFFF3A2D), onPrimary = Color.White,
+        secondary = Color(0xFFFF6B5F), onSecondary = Color.White,
+        background = Color(0xFF000000), onBackground = Color.White,
+        surface = Color(0xFF000000), onSurface = Color.White,
+        surfaceVariant = Color(0xFF171717), onSurfaceVariant = Color(0xFFE5E5E5),
+        outline = Color(0xFF3A3A3A), error = Color(0xFFFF6B6B),
     )) {
         Scaffold { insets ->
             Box(modifier = Modifier.fillMaxSize().padding(insets).imePadding()) {
@@ -433,10 +438,17 @@ internal fun AuthContent(
                         onCloseMedia = onInboxCloseMedia,
                         modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxSize().padding(24.dp),
                         headerContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Notifique-me", style = MaterialTheme.typography.headlineLarge)
-                                Text("Olá, ${userScreen.name}", style = MaterialTheme.typography.titleLarge)
-                                Text("Área do usuário")
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                                    Surface(color = MaterialTheme.colorScheme.primary, shape = MaterialTheme.shapes.small) {
+                                        Text("N", modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("NOTIFIQUE-ME", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                                    Text("Olá, ${userScreen.name}", style = MaterialTheme.typography.bodyLarge)
+                                    Text("Área do usuário", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         },
                         footerContent = {
@@ -453,7 +465,12 @@ internal fun AuthContent(
                             .verticalScroll(rememberScrollState()).padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Text("Notifique-me", style = MaterialTheme.typography.headlineLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(color = MaterialTheme.colorScheme.primary, shape = MaterialTheme.shapes.small) {
+                                Text("N", modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
+                            }
+                            Text("NOTIFIQUE-ME", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                        }
                         when (val screen = state) {
                             AuthScreenState.Loading -> { CircularProgressIndicator(); Text("Verificando sessão…") }
                             AuthScreenState.Unconfigured -> Text("Este APK de desenvolvimento não possui servidor configurado.")

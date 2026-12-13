@@ -19,6 +19,7 @@ internal class NativeAuthException(val httpStatus: Int, message: String) : Excep
     val isRateLimited get() = httpStatus == 429
     val isUnavailable get() = httpStatus == 503
 }
+internal data class NativeInstallationRegistration(val installationId: String, val transportEnabled: Boolean)
 
 /** HTTPS-only native transport. Redirects are disabled to prevent credential forwarding. */
 internal interface NativeInboxRemote {
@@ -72,19 +73,21 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
     fun me(session: NativeSession): JSONObject =
         request("GET", "/api/native/auth/me", null, session.deviceToken, session.accessToken)
 
-    fun registerInstallation(session: NativeSession): String {
+    fun registerInstallation(session: NativeSession): NativeInstallationRegistration {
         val json = request("POST", "/api/native/auth/installation/register", JSONObject(), session.deviceToken, session.accessToken)
-        require(json.getBoolean("success") && !json.getBoolean("transportEnabled"))
-        return json.getString("installationId").also {
+        require(json.getBoolean("success"))
+        val installationId = json.getString("installationId").also {
             require(java.util.UUID.fromString(it).toString() == it)
         }
+        return NativeInstallationRegistration(installationId, json.optBoolean("transportEnabled", false))
     }
 
-    fun bindFcmToken(session: NativeSession, token: String) {
+    fun bindFcmToken(session: NativeSession, token: String): Boolean {
         require(token.matches(Regex("[!-~]{1,4096}")))
         val json = request("POST", "/api/native/auth/installation/fcm-token",
             JSONObject().put("token", token), session.deviceToken, session.accessToken)
-        require(json.getBoolean("success") && !json.getBoolean("transportEnabled"))
+        require(json.getBoolean("success"))
+        return json.optBoolean("transportEnabled", false)
     }
 
     /** Fetches only the authenticated user's inbox; cursor is a server delivery ID. */
@@ -186,4 +189,3 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
         } finally { connection.disconnect() }
     }
 }
-

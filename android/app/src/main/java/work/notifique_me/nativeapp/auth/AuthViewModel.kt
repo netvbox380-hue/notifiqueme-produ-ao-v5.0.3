@@ -209,7 +209,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             // Revalidate the server-side installation on every explicit update.
             // The endpoint is idempotent for this authenticated session and returns
             // the same installation ID; a mismatch must never silently rebind local state.
-            val registrationId = try {
+            val registration = try {
                 remote.registerInstallation(session)
             } catch (error: NativeAuthException) {
                 if (!error.isUnauthorized) throw error
@@ -217,15 +217,17 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             }
             // The authenticated server session is authoritative. This also repairs a stale
             // local installation ID after a server-side registration was recreated.
-            mgr.bindInstallation(registrationId)
+            mgr.bindInstallation(registration.installationId)
 
-            // This release explicitly keeps remote delivery disabled. Do not fetch,
-            // persist or bind an FCM token until the backend transport is enabled.
             if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
-                FirebaseMessaging.getInstance().isAutoInitEnabled = false
+                FirebaseMessaging.getInstance().isAutoInitEnabled = registration.transportEnabled
+                if (registration.transportEnabled) NativeFcmTokenSyncScheduler.enqueue(getApplication())
             }
             previous.copy(
-                installationStatus = "Registro do aparelho atualizado. A entrega remota continua desativada nesta versão.",
+                installationStatus = if (registration.transportEnabled)
+                    "Aparelho registrado. A entrega remota está habilitada."
+                else
+                    "Aparelho registrado. A entrega remota está indisponível no servidor.",
                 installationRegistered = true,
             )
         }

@@ -117,7 +117,7 @@ internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> 
         !channelEnabled && isRegistered ->
             "Canal de notificações desativado. O registro deste aparelho continua ativo."
         !channelEnabled -> "Canal de mensagens desativado."
-        isRegistered -> "Permissão local concedida. Este aparelho está registrado; a entrega remota continua desativada nesta versão."
+        isRegistered -> "Permissão local concedida. Este aparelho está registrado."
         else -> "Permissão local concedida. Este aparelho ainda não foi registrado."
     })
     if (!messagingAvailable) {

@@ -1,6 +1,7 @@
 package work.notifique_me.nativeapp
 
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,20 @@ import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
+
+private val nativeAllowedUploadTypes = setOf(
+    "image/jpeg", "image/png", "image/gif", "image/webp",
+    "video/mp4", "video/webm", "video/quicktime",
+    "audio/mpeg", "audio/wav", "audio/ogg",
+)
+
+private fun resolveUploadMime(context: android.content.Context, uri: android.net.Uri): String? {
+    val fromProvider = context.contentResolver.getType(uri)?.substringBefore(';')?.lowercase()
+    if (fromProvider in nativeAllowedUploadTypes) return fromProvider
+    val extension = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    val inferred = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)?.lowercase()
+    return inferred?.takeIf { it in nativeAllowedUploadTypes }
+}
 
 @Composable
 internal fun NativeAdminContent(
@@ -262,12 +277,11 @@ private fun SendPanel(
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.take(20 - data.attachments.size).forEach { uri ->
-            val mime = context.contentResolver.getType(uri)
-            if (mime !in setOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm", "video/quicktime", "audio/mpeg", "audio/wav", "audio/ogg")) return@forEach
+            val mime = resolveUploadMime(context, uri) ?: return@forEach
             val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             } ?: "anexo"
-            context.contentResolver.openInputStream(uri)?.use { input -> onUpload(name, mime!!, input.readBytes()) }
+            context.contentResolver.openInputStream(uri)?.use { input -> onUpload(name, mime, input.readBytes()) }
         }
     }
 

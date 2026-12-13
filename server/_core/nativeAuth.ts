@@ -11,6 +11,7 @@ import {
 import { revokeAuthSession } from "./authSessions";
 import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken } from "./nativeInstallations";
 import { loadFcmVaultKey, validFcmToken } from "./nativeFcmVault";
+import { isNativeFcmTransportConfigured } from "./nativeFcmTransport";
 import { assertAuthenticatedAccess } from "./trpc";
 import { getDb } from "../db";
 import { createNativeDeviceChallenge, lockNativeDeviceChallenge, consumeNativeDeviceChallenge } from "./nativeDeviceChallenge";
@@ -19,6 +20,14 @@ import { users, tenants, trustedDevices, adminSecurity, securityEvents, deliveri
 import { createNativeRefreshSessionInTransaction, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction } from "./nativeRefresh";
 
 const sendUnavailable = (res: Response) => res.status(503).json({ error: "Autenticação temporariamente indisponível" });
+
+function nativeFcmAvailable() {
+  if (!isNativeFcmTransportConfigured()) return false;
+  const key = runCatching(() => loadFcmVaultKey()).getOrNull();
+  if (!key) return false;
+  key.fill(0);
+  return true;
+}
 
 function bearer(req: Request) {
   const value = req.headers.authorization || "";
@@ -212,7 +221,7 @@ export function registerNativeAuthRoutes(app: Express) {
         return Boolean(current && (!requiresDeviceProtection(current.role) || boundHash));
       });
       if (!registration) return res.status(403).json({ error: "Registro não autorizado" });
-      return res.status(200).json({ success: true, installationId: registration.id, transportEnabled: false });
+      return res.status(200).json({ success: true, installationId: registration.id, transportEnabled: nativeFcmAvailable() });
     } catch (error) { return authError(res, error); }
   });
 
@@ -234,7 +243,7 @@ export function registerNativeAuthRoutes(app: Express) {
         });
         if (result === "conflict") return res.status(409).json({ error: "Renove a inscrição de notificações" });
         if (result !== "bound") return res.status(403).json({ error: "Registro não autorizado" });
-        return res.status(200).json({ success: true, transportEnabled: false });
+        return res.status(200).json({ success: true, transportEnabled: nativeFcmAvailable() });
       } finally { key.fill(0); }
     } catch (error) { return authError(res, error); }
   });
