@@ -492,3 +492,36 @@ O quadro permanece **BLOQUEADO POR CONFIGURAÇÃO OU ACESSO**. Não foi declarad
 - Correção publicada: `09da062ef415fc5e7b67f458543690487525f811`.
 - Checkpoint pós-correção: `backup/main-post-3-pendencias-20261213`, apontando para `5ed2039dfed12b686745a80f839a1672d52e2ee2`, sem sobrescrever checkpoints anteriores.
 - Package `work.notifique_me.twa`, `versionCode 7`, `versionName 7.0.0`, assinatura oficial, origem oficial, PWA e compatibilidade iOS foram preservados.
+
+## 19. Geração oficial dos artefatos Release 7.0.0 (13/12/2026)
+
+### Ponto de partida e workflow
+
+- Commit utilizado: `3f5c71068d47f4c0a025e3d2b6dff6eabc5f26b2` (`main`), posterior apenas documentalmente ao checkpoint `backup/main-post-3-pendencias-20261213` (`5ed2039dfed12b686745a80f839a1672d52e2ee2`); nenhum código funcional foi alterado após o checkpoint.
+- Workflow oficial: [Notifique-me Android Release 49114346326](https://github.com/netvbox380-hue/notifiqueme-produ-ao-v5.0.3/actions/runs/49114346326), disparado manualmente em `main`.
+- Resultado: **success**. O workflow confirmou secrets de assinatura presentes sem imprimir valores, decodificou e validou o keystore oficial, validou Firebase Release, compilou APK/AAB, verificou assinatura/manifesto e removeu keystore e arquivos Firebase temporários do runner.
+- O workflow `49113015542` anteriormente cancelado era o **Notifique-me CI**, não o release. Seu cancelamento foi causado por `cancel-in-progress: true` no grupo `notifiqueme-ci-refs/heads/main`, quando o commit documental seguinte iniciou uma nova execução. Não houve falha de assinatura ou de compilação de release.
+
+### APK Release
+
+- Nome: `notifique-me-7.0.0-release.apk`.
+- Tamanho: `8.703.477 bytes`.
+- SHA-256: `27bd1858c32220fa2ffa16139ebccd08de630fad9d7824ba66c2f4c84ed5c91f`.
+- Assinatura: `apksigner verify` aprovado; v2 `true`, 1 signatário.
+- Certificado SHA-1: `B5:1E:35:99:B6:88:AC:F9:45:C2:8E:EC:70:E7:FB:4F:12:D9:49:63`.
+- Certificado SHA-256: `54:59:AA:99:E5:7F:27:21:8E:0D:CD:7A:2B:0F:AA:E2:8C:25:33:BE:C1:EE:16:D2:6F:BA:36:AA:EE:E9:35:E1`.
+- Package/versão: `work.notifique_me.twa`, versionCode `7`, versionName `7.0.0`.
+- SDK: min `26`, target `36`; origem oficial `https://notifique-me.work` validada no BuildConfig Release.
+- [Download direto do APK](https://github.com/netvbox380-hue/notifiqueme-produ-ao-v5.0.3/releases/download/untagged-f2b92a9f2b0ce21b099c/notifique-me-7.0.0-release.apk).
+
+### AAB Release
+
+- Nome: `notifique-me-7.0.0-release.aab`.
+- Tamanho: `8.299.889 bytes`.
+- SHA-256: `2d8a2d914b3e8cb8b711876baae2b14eaa079eb3f70f8477c7a7e5f9990cff18`.
+- Assinatura: `jarsigner -verify` aprovado (`jar verified.`); certificado oficial confirmado.
+- Estrutura: `BundleConfig.pb` e `base/manifest/AndroidManifest.xml` presentes; `unzip -t` sem erros.
+- Package/versão: `work.notifique_me.twa`, versionCode `7`, versionName `7.0.0`.
+- [Download direto do AAB](https://github.com/netvbox380-hue/notifiqueme-produ-ao-v5.0.3/releases/download/untagged-f2b92a9f2b0ce21b099c/notifique-me-7.0.0-release.aab).
+
+Os arquivos também permanecem disponíveis no [GitHub Draft Release](https://github.com/netvbox380-hue/notifiqueme-produ-ao-v5.0.3/releases/tag/untagged-f2b92a9f2b0ce21b099c), que não foi publicado na Google Play Store. A geração e validação dos artefatos não homologam FCM, upload/storage ou paridade visual pixel a pixel em aparelhos reais; essas pendências continuam separadas.
