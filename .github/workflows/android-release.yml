@@ -148,7 +148,7 @@ jobs:
           NOTIFIQUE_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           NOTIFIQUE_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           NOTIFIQUE_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle --no-daemon --console=plain :app:assembleRelease :app:bundleRelease
+        run: gradle --no-daemon --console=plain -PnotifiqueMeApiOrigin=https://notifique-me.work :app:assembleRelease :app:bundleRelease
       - name: Verify Firebase Release resources and BuildConfig
         shell: bash
         run: |
@@ -158,6 +158,7 @@ jobs:
           test -f app/build/generated/source/buildConfig/release/work/notifique_me/twa/BuildConfig.java
           grep -F '<string name="google_app_id"' app/build/generated/res/google-services/release/values/values.xml
           grep -F 'FIREBASE_CONFIGURED = true' app/build/generated/source/buildConfig/release/work/notifique_me/twa/BuildConfig.java
+          grep -F 'API_ORIGIN = "https://notifique-me.work"' app/build/generated/source/buildConfig/release/work/notifique_me/twa/BuildConfig.java
           if grep -RIl 'google-services.json' app/build/outputs/apk/release app/build/outputs/bundle/release 2>/dev/null | grep -q .; then
             echo "JSON bruto do Firebase vazou nos artefatos." >&2
             exit 1
