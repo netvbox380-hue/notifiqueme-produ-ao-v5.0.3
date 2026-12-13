@@ -197,9 +197,29 @@ private fun SidebarPanel(
                 Spacer(Modifier.height(4.dp))
                 PwaText(user.role.nativeDisplay("user").uppercase(), style = Pwa.BodyXs.copy(fontWeight = FontWeight.Bold), color = Pwa.Primary)
             }
+            val context = androidx.compose.ui.platform.LocalContext.current
             info?.supportPhone?.nativeDisplay()?.takeIf { it.isNotEmpty() }?.let { phone ->
                 Spacer(Modifier.height(12.dp))
-                Column(Modifier.fillMaxWidth().border(2.dp, Pwa.Border).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // PWA links the support number to wa.me; keep the same real action.
+                Column(
+                    Modifier.fillMaxWidth()
+                        .border(2.dp, Pwa.Border, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                        .clickable {
+                            val digits = phone.filter(Char::isDigit)
+                            if (digits.isNotEmpty()) {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://wa.me/$digits"),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     PwaText("SUPORTE", style = Pwa.Caption.copy(fontWeight = FontWeight.Bold), color = Pwa.MutedForeground)
                     PwaText(phone, style = Pwa.BodySm.copy(fontWeight = FontWeight.Medium), color = Pwa.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
