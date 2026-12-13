@@ -34,6 +34,14 @@ internal data class NativeSentMessage(
     val read: Int,
     val failed: Int,
     val attachmentCount: Int,
+    val singleRecipientId: Long? = null,
+    val singleRecipientName: String? = null,
+    val groupNames: List<String> = emptyList(),
+    val targetIds: List<Long> = emptyList(),
+    val targetType: String? = null,
+    val images: Int = 0,
+    val videos: Int = 0,
+    val files: Int = 0,
 )
 
 internal data class NativeDelivery(
@@ -125,6 +133,8 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     private var busy = false
     private var purgeBusy = false
     private var generation = 0
+    /** Owner-only tenant filter. Null keeps the admin scope decided by the server. */
+    private var tenantFilter: Long? = null
     private var previewJob: kotlinx.coroutines.Job? = null
     private var previewGeneration = 0
 
@@ -138,7 +148,10 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
         mutableState.value = NativeMessagesUiState.Hidden
     }
 
-    fun refresh() = loadPage(0)
+    fun refresh(ownerTenantId: Long? = null) {
+        tenantFilter = ownerTenantId
+        loadPage(0)
+    }
 
     /**
      * Global history search. The backend filters title, content, recipients and
@@ -172,7 +185,8 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             try {
                 val page = withContext(Dispatchers.IO) {
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
-                    val input = JSONObject().put("limit", pageSize).put("offset", offset).put("tenantId", JSONObject.NULL)
+                    val input = JSONObject().put("limit", pageSize).put("offset", offset)
+                        .put("tenantId", tenantFilter ?: JSONObject.NULL)
                     if (searchTerm.isNotBlank()) input.put("search", searchTerm)
                     val result = client.query("notifications.list", input)
                         as? JSONObject ?: throw IllegalStateException("Resposta inválida do servidor.")
@@ -406,7 +420,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     }
 
     private fun buildPurgeInput(mode: String, from: String?, to: String?, days: Int?): Any {
-        val json = JSONObject().put("tenantId", JSONObject.NULL).put("mode", mode)
+        val json = JSONObject().put("tenantId", tenantFilter ?: JSONObject.NULL).put("mode", mode)
         if (mode == "older_than_days") {
             require(days != null && days in 1..3650) { "Informe entre 1 e 3650 dias." }
             json.put("days", days)
@@ -498,7 +512,16 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     }
 
     private fun parseMessage(json: JSONObject): NativeSentMessage {
-        val attachments = json.optJSONArray("attachments")?.length() ?: 0
+        val attachments = json.optJSONArray("attachments")?.objects().orEmpty()
+        val images = attachments.count { (it.stringOrNull("mimeType") ?: it.stringOrNull("mime")).orEmpty().startsWith("image/") }
+        val videos = attachments.count { (it.stringOrNull("mimeType") ?: it.stringOrNull("mime")).orEmpty().startsWith("video/") }
+        val single = json.optJSONObject("singleRecipient")
+        val groupNames = json.optJSONArray("groupNames")?.let { array ->
+            (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf { it.isNotBlank() } }
+        }.orEmpty()
+        val targetIds = json.optJSONArray("targetIds")?.let { array ->
+            (0 until array.length()).map { array.optLong(it) }.filter { it > 0 }
+        }.orEmpty()
         return NativeSentMessage(
             id = json.optLong("id"),
             title = json.optString("title", "Sem título"),
@@ -508,7 +531,15 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             delivered = json.optInt("delivered"),
             read = json.optInt("read"),
             failed = json.optInt("failed"),
-            attachmentCount = attachments,
+            attachmentCount = attachments.size,
+            singleRecipientId = single?.optLong("id")?.takeIf { it > 0 },
+            singleRecipientName = single?.stringOrNull("name") ?: single?.stringOrNull("openId"),
+            groupNames = groupNames,
+            targetIds = targetIds,
+            targetType = json.stringOrNull("targetType"),
+            images = images,
+            videos = videos,
+            files = attachments.size - images - videos,
         )
     }
 

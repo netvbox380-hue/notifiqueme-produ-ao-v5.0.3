@@ -68,6 +68,8 @@ import work.notifique_me.nativeapp.auth.NativeMarketingUiState
 import work.notifique_me.nativeapp.auth.NativeMarketingViewModel
 import work.notifique_me.nativeapp.auth.NativeBillingUiState
 import work.notifique_me.nativeapp.auth.NativeBillingViewModel
+import work.notifique_me.nativeapp.auth.NativeOwnerTenantsState
+import work.notifique_me.nativeapp.auth.NativeOwnerTenantsViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 private fun resolveLogoMime(context: Context, uri: Uri): String? {
@@ -101,6 +103,7 @@ private fun NotifiqueMeApp(
     marketingModel: NativeMarketingViewModel = viewModel(),
     billingModel: NativeBillingViewModel = viewModel(),
     referralsModel: work.notifique_me.nativeapp.auth.NativeReferralsViewModel = viewModel(),
+    ownerTenantsModel: NativeOwnerTenantsViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val shellInfo by model.shellState.collectAsStateWithLifecycle()
@@ -115,6 +118,9 @@ private fun NotifiqueMeApp(
     val marketingState by marketingModel.state.collectAsStateWithLifecycle()
     val billingState by billingModel.state.collectAsStateWithLifecycle()
     val referralsState by referralsModel.state.collectAsStateWithLifecycle()
+    val ownerTenantsState by ownerTenantsModel.state.collectAsStateWithLifecycle()
+    val ownerTenants = (ownerTenantsState as? NativeOwnerTenantsState.Loaded)?.tenants.orEmpty()
+    var ownerTenantId by rememberSaveable { mutableStateOf<Long?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -150,8 +156,22 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole != null && signedInRole != "user") model.refreshShell() else model.clearShell()
     }
+    // PWA Notifications.tsx / Schedule.tsx: the owner picks a tenant (default: the first
+    // one returned by superadmin.listTenants) and every procedure receives that tenantId.
     LaunchedEffect(signedInRole) {
-        if (signedInRole == "admin") messagesModel.refresh() else messagesModel.clear()
+        if (signedInRole == "owner") ownerTenantsModel.refresh() else ownerTenantsModel.clear()
+    }
+    LaunchedEffect(ownerTenantsState, signedInRole) {
+        if (signedInRole == "owner" && ownerTenantId == null) {
+            ownerTenantId = ownerTenants.firstOrNull()?.id
+        }
+    }
+    LaunchedEffect(signedInRole, ownerTenantId) {
+        when {
+            signedInRole == "admin" -> messagesModel.refresh()
+            signedInRole == "owner" && ownerTenantId != null -> messagesModel.refresh(ownerTenantId)
+            else -> messagesModel.clear()
+        }
     }
     LaunchedEffect(signedInRole) {
         if (signedInRole == "owner" || signedInRole == "reseller") {
@@ -163,8 +183,12 @@ private fun NotifiqueMeApp(
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") adminModel.refresh() else adminModel.clear()
     }
-    LaunchedEffect(signedInRole) {
-        if (signedInRole == "admin") schedulesModel.refresh() else schedulesModel.clear()
+    LaunchedEffect(signedInRole, ownerTenantId) {
+        when {
+            signedInRole == "admin" -> schedulesModel.refresh()
+            signedInRole == "owner" && ownerTenantId != null -> schedulesModel.refresh(ownerTenantId)
+            else -> schedulesModel.clear()
+        }
     }
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") logsModel.refresh() else logsModel.clear()
@@ -173,10 +197,12 @@ private fun NotifiqueMeApp(
         if (signedInRole == "admin") securityModel.refresh() else securityModel.clear()
     }
     LaunchedEffect(signedInRole) {
-        if (signedInRole == "admin") marketingModel.refresh() else marketingModel.clear()
+        // marketing.list supports owner (global templates) and admin; reseller has its own area.
+        if (signedInRole == "admin" || signedInRole == "owner") marketingModel.refresh() else marketingModel.clear()
     }
     LaunchedEffect(signedInRole) {
-        if (signedInRole == "admin") billingModel.refresh() else billingModel.clear()
+        // tenant.getSubscription returns the super-admin shell for owner; billing.* stays admin-only.
+        if (signedInRole == "admin" || signedInRole == "owner") billingModel.refresh() else billingModel.clear()
     }
     LaunchedEffect(signedInRole) {
         if (signedInRole == "admin") referralsModel.refresh() else referralsModel.clear()
@@ -195,6 +221,7 @@ private fun NotifiqueMeApp(
                     when ((model.state.value as? AuthScreenState.SignedIn)?.role) {
                         "user" -> inboxModel.refresh()
                         "admin" -> messagesModel.refresh()
+                        "owner" -> messagesModel.refresh(ownerTenantId)
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -248,7 +275,12 @@ private fun NotifiqueMeApp(
         messagesState = messagesState,
         managementState = managementState,
         adminState = adminState,
-        onMessagesRefresh = messagesModel::refresh,
+        onMessagesRefresh = {
+            when (signedInRole) {
+                "owner" -> messagesModel.refresh(ownerTenantId)
+                else -> messagesModel.refresh()
+            }
+        },
         onMessagesPreviousPage = messagesModel::previousPage,
         onMessagesNextPage = messagesModel::nextPage,
         onMessagesPurge = messagesModel::purgeSent,
@@ -285,7 +317,12 @@ private fun NotifiqueMeApp(
         onAdminUploadAttachment = adminModel::uploadAttachment,
         onAdminRemoveAttachment = adminModel::removeAttachment,
         schedulesState = schedulesState,
-        onSchedulesRefresh = schedulesModel::refresh,
+        onSchedulesRefresh = {
+            when (signedInRole) {
+                "owner" -> schedulesModel.refresh(ownerTenantId)
+                else -> schedulesModel.refresh()
+            }
+        },
         onSchedulesCreate = schedulesModel::create,
         onSchedulesUpdate = schedulesModel::update,
         onSchedulesToggle = schedulesModel::toggle,
@@ -316,6 +353,9 @@ private fun NotifiqueMeApp(
         shellInfo = shellInfo,
         referralsState = referralsState,
         onReferralsRefresh = referralsModel::refresh,
+        ownerTenants = ownerTenants,
+        selectedTenantId = ownerTenantId,
+        onSelectTenant = { ownerTenantId = it },
         onInboxRefresh = inboxModel::refresh,
         onInboxMarkRead = inboxModel::markRead,
         onInboxLoadMore = inboxModel::loadMore,
@@ -435,6 +475,9 @@ internal fun AuthContent(
     shellInfo: NativeShellInfo? = null,
     referralsState: work.notifique_me.nativeapp.auth.NativeReferralsUiState = work.notifique_me.nativeapp.auth.NativeReferralsUiState.Hidden,
     onReferralsRefresh: () -> Unit = {},
+    ownerTenants: List<NativeOwnerTenant> = emptyList(),
+    selectedTenantId: Long? = null,
+    onSelectTenant: (Long) -> Unit = {},
     onNavigate: (NativePage) -> Unit = {},
 ) {
     NotifiqueMePwaTheme {
@@ -513,6 +556,9 @@ internal fun AuthContent(
                             billingState = billingState,
                             shellInfo = shellInfo,
                             referralsState = referralsState,
+                            ownerTenants = ownerTenants,
+                            selectedTenantId = selectedTenantId,
+                            onSelectTenant = onSelectTenant,
                             actions = NativeAppActions(
                                 onMessagesRefresh = onMessagesRefresh,
                                 onMessagesPreviousPage = onMessagesPreviousPage,
@@ -689,6 +735,7 @@ private fun NativeDashboardContent(
 internal fun NativeManagementContent(
     managerRole: String,
     state: NativeManagementUiState,
+    onlyAdmins: Boolean = false,
     onRefresh: () -> Unit,
     onCreateTenant: (String, String, String, Long) -> Unit,
     onRenewTenant: (Long, Long) -> Unit,
@@ -872,9 +919,9 @@ internal fun NativeManagementContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Gestão", style = MaterialTheme.typography.titleLarge)
+            Text(if (onlyAdmins) "Administradores dos clientes" else "Gestão", style = MaterialTheme.typography.titleLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { createOpen = true }) { Text("Novo cliente") }
+                if (!onlyAdmins) Button(onClick = { createOpen = true }) { Text("Novo cliente") }
                 Button(onClick = { createAdminOpen = true }) { Text("Novo admin") }
             }
         }
@@ -903,16 +950,18 @@ internal fun NativeManagementContent(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("owner-edit-admin"),
                     ) { Text("Editar admin") }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    NativeManagementMetric("Clientes", state.stats.totalTenants)
-                    NativeManagementMetric("Usuários", state.stats.totalUsers)
-                    NativeManagementMetric("Notificações", state.stats.totalNotifications)
+                if (!onlyAdmins) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        NativeManagementMetric("Clientes", state.stats.totalTenants)
+                        NativeManagementMetric("Usuários", state.stats.totalUsers)
+                        NativeManagementMetric("Notificações", state.stats.totalNotifications)
+                    }
                 }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                state.sections.forEach { section ->
+                state.sections.filter { !onlyAdmins || it.title.startsWith("Administradores") }.forEach { section ->
                     Text(section.title, style = MaterialTheme.typography.titleMedium)
                     if (section.rows.isEmpty()) {
                         Text("Nenhum registro disponível.", style = MaterialTheme.typography.bodySmall)

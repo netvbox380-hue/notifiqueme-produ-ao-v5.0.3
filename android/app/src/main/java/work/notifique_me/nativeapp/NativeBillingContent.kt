@@ -41,6 +41,14 @@ internal fun NativeBillingContent(
 private fun BillingLoaded(data: NativeBillingData, onRefresh: () -> Unit, onPlanCheckout: (String) -> Unit, onCreditCheckout: (String) -> Unit) {
     data.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("billing-error")) }
     data.success?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("billing-success")) }
+    if (data.isSuperAdmin) {
+        Text(
+            "👑 OWNER COM ACESSO GLOBAL IRRESTRITO.",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("billing-owner-banner"),
+        )
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Status da assinatura", style = MaterialTheme.typography.titleMedium)
@@ -52,7 +60,7 @@ private fun BillingLoaded(data: NativeBillingData, onRefresh: () -> Unit, onPlan
             data.expiresAt?.let { Text("Vencimento: $it") }
         }
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    if (!data.isSuperAdmin) Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Planos disponíveis", style = MaterialTheme.typography.titleMedium)
             data.plans.forEach { plan ->
@@ -67,7 +75,7 @@ private fun BillingLoaded(data: NativeBillingData, onRefresh: () -> Unit, onPlan
             if (!data.configured) Text("Checkout indisponível: Mercado Pago não está configurado no servidor.", color = MaterialTheme.colorScheme.error)
         }
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    if (!data.isSuperAdmin) Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Créditos extras", style = MaterialTheme.typography.titleMedium)
             data.packs.forEach { pack ->
@@ -78,7 +86,7 @@ private fun BillingLoaded(data: NativeBillingData, onRefresh: () -> Unit, onPlan
             }
         }
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    if (!data.isSuperAdmin) Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Histórico financeiro", style = MaterialTheme.typography.titleMedium)
             if (data.history.isEmpty()) Text("Nenhuma movimentação registrada.")

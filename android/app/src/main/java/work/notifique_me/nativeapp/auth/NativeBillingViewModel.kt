@@ -28,6 +28,7 @@ internal data class NativeBillingData(
     val planPrice: String = "",
     val status: String = "",
     val daysRemaining: Int = 0,
+    val isSuperAdmin: Boolean = false,
     val expiresAt: String? = null,
     val dailyCredits: Int = 0,
     val maxRecipients: Int = 0,
@@ -114,15 +115,19 @@ internal class NativeBillingViewModel(application: Application) : AndroidViewMod
     private fun load(client: TrpcClient): NativeBillingData {
         val subscription = client.query("tenant.getSubscription") as? JSONObject ?: JSONObject()
         val catalog = client.query("tenant.getPlanCatalog") as? JSONObject ?: JSONObject()
-        val usage = client.query("tenant.getUsageToday") as? JSONObject ?: JSONObject()
-        val status = client.query("billing.status") as? JSONObject ?: JSONObject()
-        val history = client.query("billing.history")
+        // Subscription.tsx only enables usage/billing queries when !isSuperAdmin:
+        // billing.* and tenant.getUsageToday require a tenant admin on the server.
+        val isSuperAdmin = subscription.optBoolean("isSuperAdmin", false)
+        val usage = if (isSuperAdmin) JSONObject() else client.query("tenant.getUsageToday") as? JSONObject ?: JSONObject()
+        val status = if (isSuperAdmin) JSONObject() else client.query("billing.status") as? JSONObject ?: JSONObject()
+        val history = if (isSuperAdmin) JSONArray() else client.query("billing.history")
         val limits = subscription.optJSONObject("limits") ?: JSONObject()
         val wallet = status.optJSONObject("wallet") ?: JSONObject()
         return NativeBillingData(
             planName = subscription.optString("planDisplayName", subscription.optString("plan")), plan = subscription.optString("plan"),
             planPrice = subscription.optString("monthlyPrice", "0"), status = subscription.optString("status", "unknown"),
             daysRemaining = subscription.optInt("daysRemaining", 0), expiresAt = subscription.stringOrNull("subscriptionExpiresAt"),
+            isSuperAdmin = isSuperAdmin,
             dailyCredits = limits.optInt("dailyCredits", 0), maxRecipients = limits.optInt("maxRecipientsPerSend", 0), maxUsers = limits.optInt("maxUsers", 0),
             usage = usage.optInt("creditsUsed", 0), usageLimit = usage.optInt("limit", limits.optInt("dailyCredits", 0)), usageRemaining = usage.optInt("remaining", limits.optInt("dailyCredits", 0)),
             walletBalance = wallet.optInt("balance", 0), configured = status.optBoolean("configured", false),

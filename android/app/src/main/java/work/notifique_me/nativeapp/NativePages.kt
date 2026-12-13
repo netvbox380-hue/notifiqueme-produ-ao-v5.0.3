@@ -31,6 +31,8 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -332,14 +334,20 @@ internal fun NativeSignedInContent(
     billingState: NativeBillingUiState,
     referralsState: NativeReferralsUiState,
     shellInfo: NativeShellInfo?,
+    ownerTenants: List<NativeOwnerTenant> = emptyList(),
+    selectedTenantId: Long? = null,
+    onSelectTenant: (Long) -> Unit = {},
     actions: NativeAppActions,
 ) {
     when (page) {
         NativePage.Dashboard -> NativeDashboardPage(dashboardState, user, shellInfo, window, actions)
         NativePage.Users -> {
-            if (user.role == "reseller") {
-                NativeManagementPage("reseller", managementState, window, actions)
-            } else {
+            when (user.role) {
+                "reseller" -> NativeManagementPage("reseller", managementState, window, actions)
+                // PWA Users.tsx for owner lists the client admins (superadmin.listAdmins),
+                // not tenant users: tenant.listMyUsers is admin-only on the server.
+                "owner" -> NativeManagementPage("owner", managementState, window, actions, onlyAdmins = true)
+                else -> {
                 PwaPage(window) {
                     PwaPageHeader("USUÁRIOS", "Gerencie os usuários do seu tenant.", compact = window.compact)
                     NativeAdminContent(
@@ -363,9 +371,19 @@ internal fun NativeSignedInContent(
                         showTabs = false,
                     )
                 }
+                }
             }
         }
-        NativePage.Groups -> PwaPage(window) {
+        NativePage.Groups -> if (user.role == "owner") {
+            NativeUnavailablePage(
+                title = "GRUPOS",
+                subtitle = "Organize usuários em grupos de entrega.",
+                message = "Os grupos pertencem ao tenant e são gerenciados pelo administrador do cliente. " +
+                    "O servidor restringe groups.list ao perfil admin (requireTenantAdmin), então o OWNER " +
+                    "não carrega dados nesta rota — o mesmo comportamento da PWA.",
+                window = window,
+            )
+        } else PwaPage(window) {
             PwaPageHeader("GRUPOS", "Organize usuários em grupos de entrega.", compact = window.compact)
             NativeAdminContent(
                 state = adminState,
@@ -398,10 +416,13 @@ internal fun NativeSignedInContent(
                 onRemoveAttachment = actions.onAdminRemoveAttachment,
             )
         }
-        NativePage.Conversations -> PwaPage(window) {
-            PwaPageHeader("CONVERSAS", "Acompanhe as conversas enviadas e as leituras.", compact = window.compact)
-            NativeMessagesContent(
+        NativePage.Conversations -> PwaPage(window, spacing = 16.dp) {
+            NativeConversationsContent(
                 state = messagesState,
+                window = window,
+                ownerTenants = if (user.role == "owner") ownerTenants else emptyList(),
+                selectedTenantId = selectedTenantId,
+                onSelectTenant = onSelectTenant,
                 onRefresh = actions.onMessagesRefresh,
                 onPreviousPage = actions.onMessagesPreviousPage,
                 onNextPage = actions.onMessagesNextPage,
@@ -410,6 +431,8 @@ internal fun NativeSignedInContent(
                 onCloseDetails = actions.onCloseMessageDetails,
                 onOpenAttachment = actions.onOpenAttachment,
                 onCloseAttachmentPreview = actions.onCloseAttachmentPreview,
+                onSearch = actions.onMessagesSearch,
+                onCompose = { actions.onNavigate(NativePage.Messages) },
             )
         }
         NativePage.Marketing -> PwaPage(window) {
@@ -430,6 +453,9 @@ internal fun NativeSignedInContent(
         }
         NativePage.Schedule -> PwaPage(window) {
             PwaPageHeader("AGENDAMENTOS", "Programe notificações para envio automático.", compact = window.compact)
+            if (user.role == "owner") {
+                NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant)
+            }
             NativeSchedulesContent(
                 state = schedulesState,
                 onRefresh = actions.onSchedulesRefresh,
@@ -456,7 +482,16 @@ internal fun NativeSignedInContent(
                 onHistorySearch = actions.onMessagesSearch,
             )
         }
-        NativePage.Logs -> PwaPage(window) {
+        NativePage.Logs -> if (user.role == "owner") {
+            NativeUnavailablePage(
+                title = "LOGS",
+                subtitle = "Registro de atividades e eventos de entrega.",
+                message = "O log administrativo é isolado por tenant e por administrador criador. " +
+                    "tenant.listLogs exige o perfil admin do tenant (requireTenantAdmin); o OWNER não " +
+                    "carrega dados nesta rota — o mesmo comportamento da PWA.",
+                window = window,
+            )
+        } else PwaPage(window) {
             PwaPageHeader("LOGS", "Registro de atividades e eventos de entrega.", compact = window.compact)
             NativeLogsContent(
                 state = logsState,
@@ -501,16 +536,26 @@ private fun NativeManagementPage(
     state: NativeManagementUiState,
     window: PwaWindowInfo,
     actions: NativeAppActions,
+    onlyAdmins: Boolean = false,
 ) {
     PwaPage(window) {
         PwaPageHeader(
-            title = if (managerRole == "reseller") "ÁREA DA REVENDA" else "ÁREA DO DONO",
-            subtitle = if (managerRole == "reseller") "Gerencie os clientes e administradores da sua revenda." else "Gestão global de clientes, administradores e assinaturas.",
+            title = when {
+                onlyAdmins -> "ADMINS DOS CLIENTES"
+                managerRole == "reseller" -> "ÁREA DA REVENDA"
+                else -> "ÁREA DO DONO"
+            },
+            subtitle = when {
+                onlyAdmins -> "Administradores vinculados aos clientes (superadmin.listAdmins)."
+                managerRole == "reseller" -> "Gerencie os clientes e administradores da sua revenda."
+                else -> "Gestão global de clientes, administradores e assinaturas."
+            },
             compact = window.compact,
         )
         NativeManagementContent(
             managerRole = managerRole,
             state = state,
+            onlyAdmins = onlyAdmins,
             onRefresh = actions.onManagementRefresh,
             onCreateTenant = actions.onManagementCreateTenant,
             onRenewTenant = actions.onManagementRenewTenant,
@@ -523,6 +568,43 @@ private fun NativeManagementPage(
             onDeleteAdmin = actions.onManagementDeleteAdmin,
             onResetAdminPassword = actions.onManagementResetAdminPassword,
         )
+    }
+}
+
+/** Route the PWA shows but whose backend procedure is restricted to tenant admins. */
+@Composable
+private fun NativeUnavailablePage(title: String, subtitle: String, message: String, window: PwaWindowInfo) {
+    PwaPage(window) {
+        PwaPageHeader(title, subtitle, compact = window.compact)
+        BrutalistCard(padding = 20.dp) {
+            PwaText("Disponível apenas para o administrador do tenant", style = Pwa.H3)
+            Spacer(Modifier.height(8.dp))
+            PwaText(message, style = Pwa.BodySm, color = Pwa.MutedForeground)
+        }
+    }
+}
+
+/** Owner tenant selector used by the PWA Schedule/Notifications pages. */
+@Composable
+private fun NativeTenantSelector(tenants: List<NativeOwnerTenant>, selected: Long?, onSelect: (Long) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    if (tenants.isEmpty()) return
+    Box {
+        PwaOutlineButton(
+            text = "Cliente: " + (tenants.firstOrNull { it.id == selected }?.name ?: "selecionar"),
+            onClick = { expanded = true },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            tenants.forEach { tenant ->
+                DropdownMenuItem(
+                    text = { Text(tenant.name, style = Pwa.BodySm) },
+                    onClick = {
+                        expanded = false
+                        onSelect(tenant.id)
+                    },
+                )
+            }
+        }
     }
 }
 

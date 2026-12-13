@@ -79,9 +79,12 @@ internal class NativeSchedulesViewModel(application: Application) : AndroidViewM
     val state = mutableState.asStateFlow()
     private var busy = false
     private var generation = 0
+    /** Owner-only tenant filter, mirroring the PWA `ownerTenantId`. */
+    private var tenantFilter: Long? = null
 
-    fun clear() { generation++; busy = false; mutableState.value = NativeSchedulesUiState.Hidden }
-    fun refresh() {
+    fun clear() { generation++; busy = false; tenantFilter = null; mutableState.value = NativeSchedulesUiState.Hidden }
+    fun refresh(ownerTenantId: Long? = tenantFilter) {
+        tenantFilter = ownerTenantId
         val mgr = manager ?: run { mutableState.value = NativeSchedulesUiState.Failed("Servidor não configurado."); return }
         if (busy) return
         busy = true
@@ -101,17 +104,26 @@ internal class NativeSchedulesViewModel(application: Application) : AndroidViewM
     }
 
     fun create(title: String, content: String, priority: String, targetType: String, targetIds: Set<Long>, recurrence: String, scheduledFor: String, feedbackSegment: String?) = mutate("create") { client ->
-        client.mutation("schedules.create", scheduleInput(title, content, priority, targetType, targetIds, recurrence, scheduledFor, feedbackSegment))
+        client.mutation("schedules.create", withTenant(scheduleInput(title, content, priority, targetType, targetIds, recurrence, scheduledFor, feedbackSegment)))
     }
     fun update(id: Long, title: String, content: String, priority: String, targetType: String, targetIds: Set<Long>, recurrence: String, scheduledFor: String, feedbackSegment: String?, isActive: Boolean? = null) = mutate("update") { client ->
         val input = scheduleInput(title, content, priority, targetType, targetIds, recurrence, scheduledFor, feedbackSegment).json as JSONObject
         input.put("id", id)
+        tenantFilter?.let { input.put("tenantId", it) }
         isActive?.let { input.put("isActive", it) }
         val meta = JSONObject().put("values", JSONObject().put("scheduledFor", JSONArray().put("Date")))
         client.mutation("schedules.update", TrpcSuperJsonInput(input, meta))
     }
-    fun toggle(id: Long, active: Boolean) = mutate("toggle") { client -> client.mutation("schedules.toggle", JSONObject().put("id", id).put("isActive", active)) }
-    fun delete(id: Long) = mutate("delete") { client -> client.mutation("schedules.delete", JSONObject().put("id", id)) }
+    fun toggle(id: Long, active: Boolean) = mutate("toggle") { client ->
+        val input = JSONObject().put("id", id).put("isActive", active)
+        tenantFilter?.let { tenant -> input.put("tenantId", tenant) }
+        client.mutation("schedules.toggle", input)
+    }
+    fun delete(id: Long) = mutate("delete") { client ->
+        val input = JSONObject().put("id", id)
+        tenantFilter?.let { tenant -> input.put("tenantId", tenant) }
+        client.mutation("schedules.delete", input)
+    }
     fun openTimeline(id: Long) {
         val current = (mutableState.value as? NativeSchedulesUiState.Loaded)?.data ?: return
         mutableState.value = NativeSchedulesUiState.Loaded(current.copy(selectedTimelineId = id, timeline = emptyList(), error = null))
@@ -119,7 +131,11 @@ internal class NativeSchedulesViewModel(application: Application) : AndroidViewM
         val request = generation
         viewModelScope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)).query("schedules.timeline", JSONObject().put("id", id)) as? JSONObject ?: error("Resposta inválida da timeline.") }
+                val result = withContext(Dispatchers.IO) {
+                    val input = JSONObject().put("id", id)
+                    tenantFilter?.let { input.put("tenantId", it) }
+                    TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)).query("schedules.timeline", input) as? JSONObject ?: error("Resposta inválida da timeline.")
+                }
                 val items = result.optJSONArray("items")?.objects().orEmpty().map { row -> NativeScheduleTimelineItem(row.optString("type"), row.stringOrNull("at"), row.optString("title"), row.stringOrNull("description")) }
                 val latest = mutableState.value as? NativeSchedulesUiState.Loaded
                 if (request == generation && latest?.data?.selectedTimelineId == id) mutableState.value = NativeSchedulesUiState.Loaded(latest.data.copy(timeline = items, error = null))
@@ -136,11 +152,36 @@ internal class NativeSchedulesViewModel(application: Application) : AndroidViewM
         feedbackSegment?.takeIf { it.isNotBlank() }?.let { json.put("feedbackSegment", it) }
         return TrpcSuperJsonInput(json, JSONObject().put("values", JSONObject().put("scheduledFor", JSONArray().put("Date"))))
     }
+
+    private fun withTenant(input: TrpcSuperJsonInput): TrpcSuperJsonInput {
+        val json = input.json as? JSONObject ?: return input
+        tenantFilter?.let { tenant -> json.put("tenantId", tenant) }
+        return input
+    }
+
     private fun loadData(client: TrpcClient, previous: NativeSchedulesData?): NativeSchedulesData {
-        val result = client.query("schedules.list", JSONObject().put("limit", 200)) as? JSONObject ?: error("Resposta inválida de agendamentos.")
+        val listInput = JSONObject().put("limit", 200)
+        tenantFilter?.let { listInput.put("tenantId", it) }
+        val result = client.query("schedules.list", listInput) as? JSONObject ?: error("Resposta inválida de agendamentos.")
         val schedules = result.optJSONArray("data")?.objects().orEmpty().map(::parseSchedule)
-        val users = (client.query("tenant.listMyUsers") as? JSONArray)?.objects().orEmpty().map { NativeScheduleTarget(it.optLong("id"), it.optString("name").ifBlank { it.optString("openId", "Usuário") }, it.stringOrNull("email")) }
-        val groupsResult = client.query("groups.list", JSONObject().put("limit", 200)) as? JSONObject
+        val tenant = tenantFilter
+        val usersRaw: JSONArray? = if (tenant != null) {
+            val admins = client.query("superadmin.listAdmins")
+            when (admins) {
+                is JSONArray -> JSONArray().apply {
+                    admins.objects().filter { it.optLong("tenantId") == tenant }.forEach { put(it) }
+                }
+                else -> JSONArray()
+            }
+        } else {
+            client.query("tenant.listMyUsers") as? JSONArray
+        }
+        val users = usersRaw?.objects().orEmpty().map { NativeScheduleTarget(it.optLong("id"), it.optString("name").ifBlank { it.optString("openId", "Usuário") }, it.stringOrNull("email")) }
+        val groupsResult = if (tenant != null) {
+            client.query("superadmin.listGroupsByTenant", JSONObject().put("tenantId", tenant)) as? JSONObject
+        } else {
+            client.query("groups.list", JSONObject().put("limit", 200)) as? JSONObject
+        }
         val groups = groupsResult?.optJSONArray("data")?.objects().orEmpty().map { NativeScheduleTarget(it.optLong("id"), it.optString("name").ifBlank { "Grupo" }, it.stringOrNull("description")) }
         val segments = (client.query("marketing.segmentsCatalog") as? JSONArray)?.let { (0 until it.length()).mapNotNull { i -> it.optString(i).takeIf(String::isNotBlank) } }.orEmpty().ifEmpty { listOf("generic") }
         return NativeSchedulesData(schedules, result.optInt("total", schedules.size), users, groups, segments, previous?.selectedTimelineId, previous?.timeline.orEmpty())
