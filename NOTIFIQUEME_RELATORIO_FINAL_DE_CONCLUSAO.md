@@ -490,5 +490,5 @@ O quadro permanece **BLOQUEADO POR CONFIGURAÇÃO OU ACESSO**. Não foi declarad
 - HEAD inicial verificado: `7ff275dd3eabf43d7068f906d9c3c83e2dce3db9`.
 - Checkpoint pré-alteração: `backup/main-pre-3-pendencias-20261213`, apontando para esse SHA.
 - Correção publicada: `09da062ef415fc5e7b67f458543690487525f811`.
-- Checkpoint pós-correção será registrado após esta atualização documental, sem sobrescrever checkpoints anteriores.
+- Checkpoint pós-correção: `backup/main-post-3-pendencias-20261213`, apontando para `5ed2039dfed12b686745a80f839a1672d52e2ee2`, sem sobrescrever checkpoints anteriores.
 - Package `work.notifique_me.twa`, `versionCode 7`, `versionName 7.0.0`, assinatura oficial, origem oficial, PWA e compatibilidade iOS foram preservados.
