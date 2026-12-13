@@ -29,6 +29,18 @@ referência visual da PWA, não evidência da interface Android nativa. Em largu
 confirma título com barra vermelha, texto de boas-vindas e tenant, cartão cinza de plano e cartões
 de métricas em coluna única. Útil como baseline de comparação para o dashboard nativo.
 
+## Foto 4 — Conversas, 14:18 (`android-conversas-20261213.jpg`)
+
+Build atual no aparelho. O shell móvel e o cabeçalho PWA aparecem corretos (CONVERSAS, barra e
+descrição), mas a área de ações apresenta o mesmo problema de largura observado em Agendamentos:
+
+- **Defeito D8**: o botão "Limpar enviadas" foi comprimido verticalmente e cada trecho/letra fica
+  em uma linha estreita. O botão Atualizar e a busca também parecem desalinhados da composição
+  esperada. É necessário reorganizar a barra de ações para telas estreitas e impor largura mínima;
+  confirmar o fluxo de limpar com diálogo e manter a operação funcional.
+- A tela mostra 0 mensagens e estado vazio/paginação; isso é dado observado no aparelho, não se
+  assume que represente outros tenants.
+
 ## Causa provável (D1/D6)
 
 Botões dentro de `Row` com `Arrangement.SpaceBetween` e largura não negociada: o texto recebe uma
