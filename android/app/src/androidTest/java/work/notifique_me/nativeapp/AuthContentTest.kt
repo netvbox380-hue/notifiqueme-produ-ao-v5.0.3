@@ -148,7 +148,7 @@ class AuthContentTest {
         compose.setContent { AuthContent(state, { _, _ -> }, { authorized = it }, { cancelled = true }, {}, {}) }
         compose.onNodeWithText("ABCD-EFGH-IJKL-MNOP").assertExists()
         compose.onNodeWithText("Autorizar").assertIsNotEnabled()
-        compose.onNodeWithTag("device-key").performScrollTo().performTextInput("ABCD-EFGH-IJKL-MNOP")
+        compose.onNodeWithTag("device-key").performTextInput("ABCD-EFGH-IJKL-MNOP")
         // The Done action dismisses the IME so the primary action is not obscured.
         compose.onNodeWithTag("device-key").performImeAction()
         // Text input and IME layout may settle on different frames. Check the
@@ -164,7 +164,7 @@ class AuthContentTest {
             }
         compose.runOnIdle { assertEquals("ABCD-EFGH-IJKL-MNOP", authorized) }
         compose.onNodeWithText("Autorizar").assertIsNotEnabled()
-        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.onNodeWithText("Cancelar").performClick()
         compose.runOnIdle { assertTrue(cancelled) }
     }
 
