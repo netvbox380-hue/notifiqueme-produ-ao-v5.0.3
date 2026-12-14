@@ -46,8 +46,29 @@ internal data class NativeScheduleTarget(val id: Long, val name: String, val det
 internal data class NativeScheduleTimelineItem(val type: String, val at: String?, val title: String, val description: String?)
 
 internal fun nativeScheduleInstant(value: String): String {
-    try { return DateTimeFormatter.ISO_INSTANT.format(LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant()) }
+    try { return DateTimeFormatter.ISO_INSTANT.format(LocalDateTime.parse(value.trim()).atZone(ZoneId.systemDefault()).toInstant()) }
     catch (_: DateTimeParseException) { throw IllegalArgumentException("Informe uma data e hora válidas (AAAA-MM-DDTHH:MM).") }
+}
+
+/** Converts an ISO-8601 UTC timestamp from the server into local `yyyy-MM-dd'T'HH:mm` for editing. */
+internal fun nativeScheduleLocalInput(rawIso: String?): String {
+    if (rawIso.isNullOrBlank()) return ""
+    return runCatching {
+        val instant = runCatching { java.time.OffsetDateTime.parse(rawIso).toInstant() }
+            .recoverCatching { java.time.Instant.parse(rawIso) }
+            .getOrThrow()
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm").format(instant.atZone(ZoneId.systemDefault()))
+    }.getOrElse { rawIso.take(16) }
+}
+
+internal fun nativeScheduleDisplayDate(rawIso: String?): String {
+    if (rawIso.isNullOrBlank()) return "Data não informada"
+    return runCatching {
+        val instant = runCatching { java.time.OffsetDateTime.parse(rawIso).toInstant() }
+            .recoverCatching { java.time.Instant.parse(rawIso) }
+            .getOrThrow()
+        DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").format(instant.atZone(ZoneId.systemDefault()))
+    }.getOrElse { rawIso }
 }
 
 internal data class NativeSchedulesData(
@@ -61,6 +82,7 @@ internal data class NativeSchedulesData(
     val pendingAction: String? = null,
     val error: String? = null,
     val successMessage: String? = null,
+    val templates: List<NativeAdminTemplate> = emptyList(),
 )
 
 internal sealed interface NativeSchedulesUiState {
@@ -176,17 +198,30 @@ internal class NativeSchedulesViewModel(application: Application) : AndroidViewM
         } else {
             client.query("tenant.listMyUsers") as? JSONArray
         }
-        val users = usersRaw?.objects().orEmpty().map { NativeScheduleTarget(it.optLong("id"), it.optString("name").ifBlank { it.optString("openId", "Usuário") }, it.stringOrNull("email")) }
+        val users = usersRaw?.objects().orEmpty().map { NativeScheduleTarget(it.optLong("id"), it.stringOrNull("name") ?: it.stringOrNull("openId") ?: "Usuário", it.stringOrNull("email")) }
         val groupsResult = if (tenant != null) {
             client.query("superadmin.listGroupsByTenant", JSONObject().put("tenantId", tenant)) as? JSONObject
         } else {
             client.query("groups.list", JSONObject().put("limit", 200)) as? JSONObject
         }
-        val groups = groupsResult?.optJSONArray("data")?.objects().orEmpty().map { NativeScheduleTarget(it.optLong("id"), it.optString("name").ifBlank { "Grupo" }, it.stringOrNull("description")) }
-        val segments = (client.query("marketing.segmentsCatalog") as? JSONArray)?.let { (0 until it.length()).mapNotNull { i -> it.optString(i).takeIf(String::isNotBlank) } }.orEmpty().ifEmpty { listOf("generic") }
-        return NativeSchedulesData(schedules, result.optInt("total", schedules.size), users, groups, segments, previous?.selectedTimelineId, previous?.timeline.orEmpty())
+        val groups = groupsResult?.optJSONArray("data")?.objects().orEmpty().map { NativeScheduleTarget(it.optLong("id"), it.stringOrNull("name") ?: "Grupo", it.stringOrNull("description")) }
+        val segments = (client.query("marketing.segmentsCatalog") as? JSONArray)?.let { (0 until it.length()).mapNotNull { i -> it.optString(i).takeIf { s -> s.isNotBlank() && s != "null" } } }.orEmpty().ifEmpty { listOf("generic") }
+        val templates = runCatching {
+            (client.query("marketing.list") as? JSONArray)?.objects().orEmpty().mapNotNull { json ->
+                val id = json.optLong("id").takeIf { it > 0 } ?: return@mapNotNull null
+                NativeAdminTemplate(
+                    id = id,
+                    title = json.stringOrNull("title") ?: "Modelo",
+                    body = json.stringOrNull("body").orEmpty(),
+                    segment = json.stringOrNull("segment") ?: "generic",
+                    category = json.stringOrNull("category"),
+                    scope = json.stringOrNull("scope") ?: "personal",
+                )
+            }
+        }.getOrDefault(emptyList())
+        return NativeSchedulesData(schedules, result.optInt("total", schedules.size), users, groups, segments, previous?.selectedTimelineId, previous?.timeline.orEmpty(), templates = templates)
     }
-    private fun parseSchedule(row: JSONObject) = NativeSchedule(row.optLong("id"), row.optString("title", "Sem título"), row.optString("content"), row.optString("priority", "normal"), row.optString("targetType", "all"), row.optJSONArray("targetIds")?.let { (0 until it.length()).map { i -> it.optLong(i) } }.orEmpty(), row.stringOrNull("scheduledFor"), row.optString("recurrence", "none"), row.optBoolean("isActive"), row.stringOrNull("lastRunAt"), row.stringOrNull("lastRunStatus"), row.stringOrNull("lastRunMessage"), row.optIntOrNull("lastTargetCount"), row.optIntOrNull("lastSuccessCount"), row.optIntOrNull("lastFailureCount"), row.stringOrNull("feedbackSegment"))
+    private fun parseSchedule(row: JSONObject) = NativeSchedule(row.optLong("id"), row.stringOrNull("title") ?: "Sem título", row.stringOrNull("content").orEmpty(), row.stringOrNull("priority") ?: "normal", row.stringOrNull("targetType") ?: "all", row.optJSONArray("targetIds")?.let { (0 until it.length()).map { i -> it.optLong(i) } }.orEmpty(), row.stringOrNull("scheduledFor"), row.stringOrNull("recurrence") ?: "none", row.optBoolean("isActive"), row.stringOrNull("lastRunAt"), row.stringOrNull("lastRunStatus"), row.stringOrNull("lastRunMessage"), row.optIntOrNull("lastTargetCount"), row.optIntOrNull("lastSuccessCount"), row.optIntOrNull("lastFailureCount"), row.stringOrNull("feedbackSegment"))
     private fun mutate(action: String, request: (TrpcClient) -> Any?) {
         val mgr = manager ?: run { setError("Servidor não configurado."); return }
         if (busy) return

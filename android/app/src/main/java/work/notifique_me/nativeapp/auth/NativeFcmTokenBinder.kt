@@ -18,11 +18,12 @@ internal object NativeFcmTokenBinder {
         val session = manager.current() ?: return
         // A callback queued before logout/revocation must never recreate a binding.
         if (session.installationId == null || session.installationRevoked) return
+        val activeSession = manager.refreshIfNeeded()
         try {
-            api.bindFcmToken(manager.refreshIfNeeded(), token)
+            api.bindFcmToken(activeSession, token)
         } catch (error: NativeAuthException) {
             if (!error.isUnauthorized) throw error
-            api.bindFcmToken(manager.refreshIfNeeded(session.accessToken), token)
+            api.bindFcmToken(manager.refreshIfNeeded(activeSession.accessToken), token)
         }
     }
 }

@@ -73,10 +73,11 @@ internal fun nativeThreads(messages: List<NativeSentMessage>): List<NativeThread
                 items = listOf(message),
             )
         } else {
+            val isNewer = nativeTime(message.createdAt) > nativeTime(existing.lastAt)
             byKey[meta.key] = existing.copy(
-                lastTitle = if (nativeTime(message.createdAt) > nativeTime(existing.lastAt)) message.title else existing.lastTitle,
-                lastBody = if (nativeTime(message.createdAt) > nativeTime(existing.lastAt)) message.content else existing.lastBody,
-                lastAt = if (nativeTime(message.createdAt) > nativeTime(existing.lastAt)) message.createdAt else existing.lastAt,
+                lastTitle = if (isNewer) message.title else existing.lastTitle,
+                lastBody = if (isNewer) message.content else existing.lastBody,
+                lastAt = if (isNewer) message.createdAt else existing.lastAt,
                 delivered = message.delivered,
                 read = message.read,
                 failed = message.failed,

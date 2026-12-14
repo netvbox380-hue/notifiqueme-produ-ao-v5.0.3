@@ -122,19 +122,9 @@ internal fun NativeConversationsContent(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        // Top bar: search (max-w-xl) + owner tenant + cleanup + compose, as the PWA.
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            PwaTextField(
-                value = search,
-                onValueChange = { search = it.take(120) },
-                label = "Buscar por título, conteúdo ou destinatário...",
-                modifier = Modifier.weight(1f).widthIn(max = 576.dp),
-            )
-            PwaFlowRow(modifier = Modifier.widthIn(max = 520.dp)) {
+        // Top bar: stack search above actions on compact phones so the search field never collapses to 0dp.
+        val toolbarButtons: @Composable () -> Unit = {
+            PwaFlowRow(modifier = if (window.compact) Modifier.fillMaxWidth() else Modifier.widthIn(max = 560.dp)) {
                 if (ownerTenants.isNotEmpty()) {
                     Box {
                         PwaOutlineButton(
@@ -155,6 +145,11 @@ internal fun NativeConversationsContent(
                     }
                 }
                 PwaOutlineButton(
+                    text = "Atualizar",
+                    onClick = onRefresh,
+                    enabled = loaded?.pageLoading != true,
+                )
+                PwaOutlineButton(
                     text = "Apagar enviadas",
                     onClick = {
                         purgeValidationError = null
@@ -164,6 +159,31 @@ internal fun NativeConversationsContent(
                     enabled = loaded?.purgeLoading != true,
                 )
                 PwaPrimaryButton("Nova mensagem", onClick = onCompose)
+            }
+        }
+        if (window.compact) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PwaTextField(
+                    value = search,
+                    onValueChange = { search = it.take(120) },
+                    label = "Buscar por título, conteúdo ou destinatário...",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                toolbarButtons()
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                PwaTextField(
+                    value = search,
+                    onValueChange = { search = it.take(120) },
+                    label = "Buscar por título, conteúdo ou destinatário...",
+                    modifier = Modifier.weight(1f).widthIn(max = 576.dp),
+                )
+                toolbarButtons()
             }
         }
 
@@ -191,6 +211,7 @@ internal fun NativeConversationsContent(
                     },
                     onPreviousPage = onPreviousPage,
                     onNextPage = onNextPage,
+                    onOpenDetails = onOpenDetails,
                     onOpenAttachment = onOpenAttachment,
                 )
             }
@@ -270,6 +291,7 @@ private fun ConversationMain(
     onBack: () -> Unit,
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
+    onOpenDetails: (Long) -> Unit,
     onOpenAttachment: (NativeInboxAttachment) -> Unit,
 ) {
     PwaSurface(padding = 0.dp) {
@@ -288,6 +310,7 @@ private fun ConversationMain(
                 state = state,
                 compact = true,
                 onBack = onBack,
+                onSelectMessage = onOpenDetails,
                 onOpenAttachment = onOpenAttachment,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -323,6 +346,7 @@ private fun ConversationMain(
                             state = state,
                             compact = false,
                             onBack = {},
+                            onSelectMessage = onOpenDetails,
                             onOpenAttachment = onOpenAttachment,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -445,10 +469,13 @@ private fun ThreadDetail(
     state: NativeMessagesUiState.Loaded,
     compact: Boolean,
     onBack: () -> Unit,
+    onSelectMessage: (Long) -> Unit,
     onOpenAttachment: (NativeInboxAttachment) -> Unit,
     modifier: Modifier,
 ) {
-    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // PwaPage already provides the single vertical scroll; nesting verticalScroll here crashed
+    // with IllegalStateException whenever a conversation thread was opened.
+    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (compact) {
             PwaTextButton("‹ Voltar para conversas", onBack)
         }
@@ -478,22 +505,27 @@ private fun ThreadDetail(
         }
         PwaDivider()
         thread.items.forEach { message ->
-            ThreadMessageCard(message, active = message.id == state.selectedId)
+            ThreadMessageCard(
+                message = message,
+                active = message.id == state.selectedId,
+                onClick = { onSelectMessage(message.id) },
+            )
         }
-        val primary = thread.primary
-        if (primary != null && primary.id == state.selectedId) {
-            DeliveryMap(primary, state, onOpenAttachment)
+        val inspected = thread.items.firstOrNull { it.id == state.selectedId } ?: thread.primary
+        if (inspected != null && inspected.id == state.selectedId) {
+            DeliveryMap(inspected, state, onOpenAttachment)
         }
     }
 }
 
 @Composable
-private fun ThreadMessageCard(message: NativeSentMessage, active: Boolean) {
+private fun ThreadMessageCard(message: NativeSentMessage, active: Boolean, onClick: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .background(if (active) Pwa.SidebarAccent else Pwa.Background)
-            .border(1.dp, if (active) Pwa.MutedForeground else Pwa.Border)
+            .border(1.dp, if (active) Pwa.Primary else Pwa.Border)
+            .clickable(onClick = onClick)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

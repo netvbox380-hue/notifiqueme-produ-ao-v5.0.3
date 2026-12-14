@@ -163,6 +163,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         Triple(page, announcement, branding)
                     }
                 }
+                if (requestGeneration != generation) return@launch
                 mutableState.value = NativeInboxUiState.Loaded(
                     items = snapshot.first.items,
                     unreadCount = snapshot.first.unreadCount,
@@ -174,6 +175,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
+                if (requestGeneration != generation) return@launch
                 if ((error is NativeAuthException && error.httpStatus == 401) ||
                     (error is TrpcException && error.isUnauthorized)) {
                     mutableState.value = NativeInboxUiState.SessionExpired
@@ -206,6 +208,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         fetchPage(offset)
                     }
                 }
+                if (requestGeneration != generation) return@launch
                 val latest = mutableState.value as? NativeInboxUiState.Loaded ?: current
                 val known = latest.items.mapTo(mutableSetOf()) { it.deliveryId }
                 mutableState.value = latest.copy(
@@ -217,6 +220,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
+                if (requestGeneration != generation) return@launch
                 if ((error is NativeAuthException && error.httpStatus == 401) ||
                     (error is TrpcException && error.isUnauthorized)) {
                     mutableState.value = NativeInboxUiState.SessionExpired
@@ -272,9 +276,11 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                             count.getInt("count")
                         }
                     }
+                    if (requestGeneration != generation) return@launch
                     val readAt = java.util.Date()
-                    mutableState.value = current.copy(
-                        items = current.items.map { item ->
+                    val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                    mutableState.value = latest.copy(
+                        items = latest.items.map { item ->
                             if (item.deliveryId == deliveryId) item.copy(isRead = true, readAt = readAt) else item
                         },
                         unreadCount = unreadCount,
@@ -282,11 +288,13 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     )
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (requestGeneration != generation) return@launch
                     if ((error is NativeAuthException && error.httpStatus == 401) ||
                         (error is TrpcException && error.isUnauthorized)) {
                         mutableState.value = NativeInboxUiState.SessionExpired
                     } else {
-                        mutableState.value = current.copy(error = friendlyMessage(error))
+                        val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                        mutableState.value = latest.copy(error = friendlyMessage(error))
                     }
                 } finally {
                     markReadQueue.complete(deliveryId)
@@ -323,19 +331,23 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         require(result.optBoolean("success"))
                     }
                 }
-                mutableState.value = current.copy(
-                    items = current.items.map { row ->
+                if (requestGeneration != generation) return@launch
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                mutableState.value = latest.copy(
+                    items = latest.items.map { row ->
                         if (row.deliveryId == deliveryId) row.copy(feedback = feedbackKey, feedbackAt = java.util.Date()) else row
                     },
                     messageActionError = null,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
+                if (requestGeneration != generation) return@launch
                 if ((error is NativeAuthException && error.httpStatus == 401) ||
                     (error is TrpcException && error.isUnauthorized)) {
                     mutableState.value = NativeInboxUiState.SessionExpired
                 } else {
-                    mutableState.value = current.copy(messageActionError = friendlyMessage(error))
+                    val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                    mutableState.value = latest.copy(messageActionError = friendlyMessage(error))
                 }
             } finally {
                 if (requestGeneration == generation) {
@@ -375,24 +387,28 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         require(result.optBoolean("success"))
                     }
                 }
+                if (requestGeneration != generation) return@launch
                 val now = java.util.Date()
-                mutableState.value = current.copy(
-                    items = if (isClear) emptyList() else current.items.map { item ->
+                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                mutableState.value = latest.copy(
+                    items = if (isClear) emptyList() else latest.items.map { item ->
                         item.copy(isRead = true, readAt = item.readAt ?: now)
                     },
                     unreadCount = 0,
-                    nextOffset = if (isClear) null else current.nextOffset,
+                    nextOffset = if (isClear) null else latest.nextOffset,
                     isMarkingAllRead = false,
                     isClearingAll = false,
                     messageActionError = null,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
+                if (requestGeneration != generation) return@launch
                 if (error is NativeAuthException && error.httpStatus == 401 ||
                     error is TrpcException && error.isUnauthorized) {
                     mutableState.value = NativeInboxUiState.SessionExpired
                 } else {
-                    mutableState.value = current.copy(
+                    val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                    mutableState.value = latest.copy(
                         isMarkingAllRead = false,
                         isClearingAll = false,
                         messageActionError = friendlyMessage(error),
@@ -433,8 +449,13 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 mutableState.value = latest.copy(isCreatingReferral = false, referralInvite = invite, actionError = null)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
-                mutableState.value = latest.copy(isCreatingReferral = false, actionError = friendlyMessage(error))
+                if ((error is NativeAuthException && error.httpStatus == 401) ||
+                    (error is TrpcException && error.isUnauthorized)) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                    mutableState.value = latest.copy(isCreatingReferral = false, actionError = friendlyMessage(error))
+                }
             } finally {
                 referralJob = null
             }
@@ -587,9 +608,14 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 }
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
-                if (requestGeneration == playbackGeneration && latest.playbackRawUrl == rawMediaUrl) {
-                    mutableState.value = latest.copy(playback = null, playbackError = friendlyMediaMessage(error))
+                if ((error is NativeAuthException && error.httpStatus == 401) ||
+                    (error is TrpcException && error.isUnauthorized)) {
+                    mutableState.value = NativeInboxUiState.SessionExpired
+                } else {
+                    val latest = mutableState.value as? NativeInboxUiState.Loaded ?: return@launch
+                    if (requestGeneration == playbackGeneration && latest.playbackRawUrl == rawMediaUrl) {
+                        mutableState.value = latest.copy(playback = null, playbackError = friendlyMediaMessage(error))
+                    }
                 }
             } finally {
                 if (requestGeneration == playbackGeneration) playbackJob = null
@@ -719,11 +745,13 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         return runCatching {
             val origin = java.net.URI(BuildConfig.API_ORIGIN)
             val parsed = java.net.URI(value)
+            val originPort = if (origin.port == -1 && origin.scheme.equals("https", true)) 443 else origin.port
+            val parsedPort = if (parsed.port == -1 && parsed.scheme.equals("https", true)) 443 else parsed.port
             when {
                 !parsed.isAbsolute && value.startsWith("/") && !value.startsWith("//") ->
                     BuildConfig.API_ORIGIN.trimEnd('/') + value
-                parsed.isAbsolute && parsed.scheme == "https" &&
-                    parsed.host.equals(origin.host, ignoreCase = true) && parsed.port == origin.port -> value
+                parsed.isAbsolute && parsed.scheme.equals("https", true) &&
+                    parsed.host.equals(origin.host, ignoreCase = true) && parsedPort == originPort -> value
                 else -> null
             }
         }.getOrNull()

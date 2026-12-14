@@ -2,6 +2,7 @@ package work.notifique_me.nativeapp.auth
 
 import android.app.Application
 import android.os.Build
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.messaging.FirebaseMessaging
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,16 +17,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.BuildConfig
+import work.notifique_me.nativeapp.NativeInboxNotificationDispatcher
+import work.notifique_me.nativeapp.NativeInboxSyncScheduler
 import work.notifique_me.nativeapp.NativeMessagingAvailability
 import work.notifique_me.nativeapp.NativeFcmTokenSyncScheduler
+import work.notifique_me.nativeapp.SharedPreferencesNativeInboxProgressStore
 
 internal sealed interface AuthScreenState {
     data object Loading : AuthScreenState
     data object Unconfigured : AuthScreenState
     data class Login(val error: String? = null) : AuthScreenState
     class Challenge(val challenge: NativeLoginResult.DeviceAuthorizationRequired, val error: String? = null) : AuthScreenState
-    data class SignedIn(val name: String, val role: String, val installationStatus: String? = null,
-        val installationRevoked: Boolean = false, val installationRegistered: Boolean = false, val email: String = "") : AuthScreenState
+    data class SignedIn(
+        val name: String,
+        val role: String,
+        val installationStatus: String? = null,
+        val installationRevoked: Boolean = false,
+        val installationRegistered: Boolean = false,
+        val email: String = "",
+        val userId: Long = 0L,
+    ) : AuthScreenState
     data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
 }
 
@@ -62,11 +73,62 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     val shellState = mutableShell.asStateFlow()
     private var shellGeneration = 0
     private var busy = false
+    private var revalidating = false
     init { restore() }
 
     fun restore() {
         if (api == null || manager == null) { mutableState.value = AuthScreenState.Unconfigured; return }
         perform { restoreOnIo(api, manager) }
+    }
+
+    /**
+     * Revalidates an active session in the background on ON_START without setting
+     * AuthScreenState.Loading. This preserves open forms, navigation state and file picker
+     * results (e.g. OpenMultipleDocuments / GetContent) while still evicting revoked sessions.
+     */
+    fun revalidateIfSignedIn() {
+        val currentState = mutableState.value
+        if (currentState is AuthScreenState.Blocked) {
+            restore()
+            return
+        }
+        val signedIn = currentState as? AuthScreenState.SignedIn ?: return
+        val remote = api ?: return
+        val mgr = manager ?: return
+        if (busy || revalidating) return
+        revalidating = true
+        viewModelScope.launch {
+            try {
+                val next = withContext(Dispatchers.IO) {
+                    try {
+                        val refreshed = restoreOnIo(remote, mgr)
+                        if (refreshed is AuthScreenState.SignedIn) {
+                            refreshed.copy(installationStatus = signedIn.installationStatus)
+                        } else refreshed
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (error: NativeAuthException) {
+                        if (mgr.hasPendingLogout()) {
+                            AuthScreenState.Blocked("Saída pendente. Conecte-se para concluir a revogação.", true)
+                        } else if (error.isUnauthorized || mgr.current() == null) {
+                            AuthScreenState.Login(error.message ?: "Sua sessão expirou. Entre novamente.")
+                        } else {
+                            null
+                        }
+                    } catch (_: java.io.IOException) {
+                        // Brief offline return from picker/background: keep active UI intact.
+                        null
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (next != null && mutableState.value is AuthScreenState.SignedIn) {
+                    mutableState.value = next
+                }
+            } finally {
+                revalidating = false
+            }
+        }
     }
 
     private fun restoreOnIo(api: NativeAuthApi, manager: NativeSessionManager): AuthScreenState {
@@ -87,10 +149,14 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val role = user.getString("role")
         require(role in setOf("user", "admin", "owner", "reseller"))
         // stringOrNull avoids org.json's optString("null") literal when the column is NULL.
-        return AuthScreenState.SignedIn(user.stringOrNull("name") ?: user.stringOrNull("openId") ?: "Usuário", role,
+        return AuthScreenState.SignedIn(
+            name = user.stringOrNull("name") ?: user.stringOrNull("openId") ?: "Usuário",
+            role = role,
             installationRevoked = session.installationRevoked,
             installationRegistered = session.installationId != null && !session.installationRevoked,
-            email = user.stringOrNull("email").orEmpty())
+            email = user.stringOrNull("email").orEmpty(),
+            userId = user.optLong("id", 0L),
+        )
     }
 
     /**
@@ -237,9 +303,16 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val brandName = branding?.stringOrNull("brandName")
             ?: json.stringOrNull("name")
             ?: work.notifique_me.nativeapp.NATIVE_BRAND_FALLBACK
+        val rawLogo = branding?.stringOrNull("brandLogoUrl")
+        val resolvedLogo = when {
+            rawLogo == null -> null
+            rawLogo.startsWith("/") && !rawLogo.startsWith("//") && BuildConfig.API_ORIGIN.isNotBlank() ->
+                BuildConfig.API_ORIGIN.trimEnd('/') + rawLogo
+            else -> rawLogo
+        }
         return work.notifique_me.nativeapp.NativeShellInfo(
             brandName = if (role == "owner") work.notifique_me.nativeapp.NATIVE_BRAND_FALLBACK else brandName,
-            brandLogoUrl = branding?.stringOrNull("brandLogoUrl"),
+            brandLogoUrl = resolvedLogo,
             brandPrimaryColor = branding?.stringOrNull("brandPrimaryColor"),
             supportPhone = branding?.stringOrNull("supportPhone"),
             plan = json.stringOrNull("plan"),
@@ -248,7 +321,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             scheduling = limits?.let { if (it.has("scheduling")) it.optBoolean("scheduling", true) else true } ?: true,
             deliveryReports = limits?.let { if (it.has("deliveryReports")) it.optBoolean("deliveryReports", true) else true } ?: true,
             isSuperAdmin = json.optBoolean("isSuperAdmin", false),
-            tenantId = json.stringOrNull("id")?.toLongOrNull(),
+            tenantId = json.optLong("id").takeIf { it > 0 },
         )
     }
 
@@ -332,8 +405,11 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 remote.revokeInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
             mgr.markInstallationRevoked()
-            if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
+            val app = getApplication<Application>()
+            NativeFcmTokenSyncScheduler.cancel(app)
+            if (NativeMessagingAvailability.hasDefaultApp(app)) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = false
+                runCatching { Tasks.await(FirebaseMessaging.getInstance().deleteToken()) }
             }
             previous.copy(installationStatus = "Registro revogado. Para registrar novamente, saia da conta e entre outra vez.", installationRevoked = true, installationRegistered = false)
         }
@@ -341,11 +417,19 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
 
     fun logout() {
         val mgr = manager ?: return
+        val app = getApplication<Application>()
         perform {
-            mgr.logout()
-            if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
+            // Immediately sever local push/notification delivery & background workers
+            // BEFORE network logout so offline logout or account switch never leaks alerts.
+            NativeFcmTokenSyncScheduler.cancel(app)
+            NativeInboxSyncScheduler.cancelAll(app)
+            NativeInboxNotificationDispatcher.clearOnLogout(app)
+            SharedPreferencesNativeInboxProgressStore.clearAll(app)
+            if (NativeMessagingAvailability.hasDefaultApp(app)) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = false
+                runCatching { Tasks.await(FirebaseMessaging.getInstance().deleteToken()) }
             }
+            mgr.logout()
             AuthScreenState.Login()
         }
     }

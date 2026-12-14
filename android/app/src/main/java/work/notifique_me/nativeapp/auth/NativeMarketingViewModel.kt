@@ -33,11 +33,21 @@ internal data class NativeFeedbackPreset(
     val emoji: String,
 )
 
+internal data class NativeMarketingAdmin(
+    val id: Long,
+    val name: String,
+    val login: String,
+    val tenantId: Long?,
+)
+
 internal data class NativeMarketingData(
     val templates: List<NativeMarketingTemplate> = emptyList(),
     val segments: List<String> = listOf("generic"),
     val feedbackSegment: String = "generic",
     val feedback: List<NativeFeedbackPreset> = emptyList(),
+    val admins: List<NativeMarketingAdmin> = emptyList(),
+    val selectedAdminId: Long? = null,
+    val selectedAdminSegments: Set<String> = emptySet(),
     val error: String? = null,
     val pendingAction: String? = null,
     val successMessage: String? = null,
@@ -63,14 +73,20 @@ internal class NativeMarketingViewModel(application: Application) : AndroidViewM
     val state = mutableState.asStateFlow()
     private var busy = false
     private var generation = 0
+    private var currentRole: String = "admin"
+    private var ownerTenantId: Long? = null
 
     fun clear() {
         generation++
         busy = false
+        currentRole = "admin"
+        ownerTenantId = null
         mutableState.value = NativeMarketingUiState.Hidden
     }
 
-    fun refresh() {
+    fun refresh(role: String = currentRole, tenantId: Long? = ownerTenantId) {
+        currentRole = role
+        ownerTenantId = tenantId
         val mgr = manager ?: run { mutableState.value = NativeMarketingUiState.Failed("Servidor não configurado."); return }
         if (busy) return
         busy = true
@@ -81,7 +97,7 @@ internal class NativeMarketingViewModel(application: Application) : AndroidViewM
             try {
                 val data = withContext(Dispatchers.IO) {
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
-                    load(client, previous?.feedbackSegment ?: "generic")
+                    load(client, previous?.feedbackSegment ?: "generic", previous?.selectedAdminId)
                 }
                 if (request == generation) mutableState.value = NativeMarketingUiState.Loaded(data)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -106,13 +122,43 @@ internal class NativeMarketingViewModel(application: Application) : AndroidViewM
         viewModelScope.launch {
             try {
                 val feedback = withContext(Dispatchers.IO) {
-                    parseFeedback(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)).query("marketing.feedbackPresets", JSONObject().put("segment", segment)))
+                    val params = JSONObject().put("segment", segment)
+                    if (currentRole == "owner") ownerTenantId?.let { params.put("tenantId", it) }
+                    parseFeedback(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)).query("marketing.feedbackPresets", params))
                 }
-                if (request == generation) mutableState.value = NativeMarketingUiState.Loaded(current.copy(feedbackSegment = segment, feedback = feedback))
+                if (request == generation) mutableState.value = NativeMarketingUiState.Loaded(current.copy(feedbackSegment = segment, feedback = feedback, pendingAction = null))
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (error: Exception) { if (request == generation) setError(friendlyMessage(error)) }
             finally { if (request == generation) busy = false }
         }
+    }
+
+    fun selectAdmin(adminId: Long) {
+        val current = (mutableState.value as? NativeMarketingUiState.Loaded)?.data ?: return
+        val mgr = manager ?: return
+        if (busy) return
+        busy = true
+        val request = ++generation
+        mutableState.value = NativeMarketingUiState.Loaded(current.copy(selectedAdminId = adminId, error = null, pendingAction = "admin-segments"))
+        viewModelScope.launch {
+            try {
+                val segs = withContext(Dispatchers.IO) {
+                    parseStrings(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)).query("marketing.getAdminSegments", JSONObject().put("userId", adminId))).toSet()
+                }
+                if (request == generation) mutableState.value = NativeMarketingUiState.Loaded(current.copy(selectedAdminId = adminId, selectedAdminSegments = segs, pendingAction = null))
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (error: Exception) { if (request == generation) setError(friendlyMessage(error)) }
+            finally { if (request == generation) busy = false }
+        }
+    }
+
+    fun saveAdminSegments(adminId: Long, segments: Set<String>) = mutate("admin-segments") { client ->
+        val array = JSONArray().apply { segments.forEach { put(it) } }
+        client.mutation("marketing.setAdminSegments", JSONObject().put("userId", adminId).put("segments", array))
+    }
+
+    fun installDefaultFeedbackPresets() = mutate("install-defaults") { client ->
+        client.mutation("marketing.installDefaultFeedbackPresets")
     }
 
     fun createTemplate(scope: String, segment: String, category: String?, title: String, body: String) = mutate("create") { client ->
@@ -127,15 +173,33 @@ internal class NativeMarketingViewModel(application: Application) : AndroidViewM
     fun saveFeedback(options: List<NativeFeedbackPreset>) = mutate("feedback") { client ->
         val current = (mutableState.value as? NativeMarketingUiState.Loaded)?.data ?: return@mutate null
         val array = JSONArray().apply { options.forEach { put(JSONObject().put("key", it.key).put("label", it.label).put("emoji", it.emoji)) } }
-        client.mutation("marketing.saveFeedbackPresets", JSONObject()
-            .put("segment", current.feedbackSegment).put("options", array))
+        val payload = JSONObject().put("segment", current.feedbackSegment).put("options", array)
+        if (currentRole == "owner") ownerTenantId?.let { payload.put("tenantId", it) }
+        client.mutation("marketing.saveFeedbackPresets", payload)
     }
 
-    private fun load(client: TrpcClient, feedbackSegment: String): NativeMarketingData {
+    private fun load(client: TrpcClient, feedbackSegment: String, preferredAdminId: Long?): NativeMarketingData {
         val templates = parseTemplates(client.query("marketing.list"))
         val segments = parseStrings(client.query("marketing.segmentsCatalog")).ifEmpty { listOf("generic") }
-        val feedback = parseFeedback(client.query("marketing.feedbackPresets", JSONObject().put("segment", feedbackSegment)))
-        return NativeMarketingData(templates = templates, segments = segments, feedbackSegment = feedbackSegment, feedback = feedback)
+        val feedbackParams = JSONObject().put("segment", feedbackSegment)
+        if (currentRole == "owner") ownerTenantId?.let { feedbackParams.put("tenantId", it) }
+        val feedback = parseFeedback(client.query("marketing.feedbackPresets", feedbackParams))
+        val admins = if (currentRole == "owner" || currentRole == "reseller") {
+            runCatching { parseAdmins(client.query("marketing.listAdmins")) }.getOrDefault(emptyList())
+        } else emptyList()
+        val activeAdminId = preferredAdminId?.takeIf { id -> admins.any { it.id == id } } ?: admins.firstOrNull()?.id
+        val activeAdminSegments = if (activeAdminId != null) {
+            runCatching { parseStrings(client.query("marketing.getAdminSegments", JSONObject().put("userId", activeAdminId))).toSet() }.getOrDefault(emptySet())
+        } else emptySet()
+        return NativeMarketingData(
+            templates = templates,
+            segments = segments,
+            feedbackSegment = feedbackSegment,
+            feedback = feedback,
+            admins = admins,
+            selectedAdminId = activeAdminId,
+            selectedAdminSegments = activeAdminSegments,
+        )
     }
 
     private fun mutate(action: String, operation: (TrpcClient) -> Any?) {
@@ -149,11 +213,13 @@ internal class NativeMarketingViewModel(application: Application) : AndroidViewM
             try {
                 withContext(Dispatchers.IO) { operation(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))) }
                 if (request == generation) {
-                    val refreshed = withContext(Dispatchers.IO) { load(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)), current.feedbackSegment) }
+                    val refreshed = withContext(Dispatchers.IO) { load(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)), current.feedbackSegment, current.selectedAdminId) }
                     mutableState.value = NativeMarketingUiState.Loaded(refreshed.copy(successMessage = when (action) {
                         "create" -> "Modelo salvo."
                         "duplicate" -> "Cópia criada em Meus modelos."
                         "remove" -> "Modelo removido."
+                        "admin-segments" -> "Segmentos do administrador atualizados."
+                        "install-defaults" -> "Reações padrão globais instaladas."
                         else -> "Reações atualizadas."
                     }))
                 }
@@ -171,16 +237,33 @@ internal class NativeMarketingViewModel(application: Application) : AndroidViewM
 
     private fun parseTemplates(value: Any?): List<NativeMarketingTemplate> = array(value).objects().mapNotNull { json ->
         val id = json.optLong("id").takeIf { it > 0 } ?: return@mapNotNull null
-        NativeMarketingTemplate(id, json.optString("title", "Modelo sem título"), json.optString("body"), json.optString("scope", "personal"), json.optString("segment", "generic"), json.stringOrNull("category"))
+        NativeMarketingTemplate(
+            id = id,
+            title = json.stringOrNull("title") ?: "Modelo sem título",
+            body = json.stringOrNull("body").orEmpty(),
+            scope = json.stringOrNull("scope") ?: "personal",
+            segment = json.stringOrNull("segment") ?: "generic",
+            category = json.stringOrNull("category"),
+        )
+    }
+
+    private fun parseAdmins(value: Any?): List<NativeMarketingAdmin> = array(value).objects().mapNotNull { json ->
+        val id = json.optLong("id").takeIf { it > 0 } ?: return@mapNotNull null
+        NativeMarketingAdmin(
+            id = id,
+            name = json.stringOrNull("name") ?: json.stringOrNull("openId") ?: "Admin #$id",
+            login = json.stringOrNull("openId").orEmpty(),
+            tenantId = json.optLong("tenantId").takeIf { it > 0 },
+        )
     }
 
     private fun parseFeedback(value: Any?): List<NativeFeedbackPreset> = array(value).objects().mapNotNull { json ->
-        val key = json.optString("key").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        NativeFeedbackPreset(key, json.optString("label", key), json.optString("emoji", "💬"))
+        val key = json.stringOrNull("key") ?: return@mapNotNull null
+        NativeFeedbackPreset(key, json.stringOrNull("label") ?: key, json.stringOrNull("emoji") ?: "💬")
     }
 
     private fun parseStrings(value: Any?): List<String> = when (value) {
-        is JSONArray -> (0 until value.length()).mapNotNull { value.optString(it).takeIf(String::isNotBlank) }
+        is JSONArray -> (0 until value.length()).mapNotNull { value.optString(it).takeIf { s -> s.isNotBlank() && s != "null" } }
         else -> emptyList()
     }
 
@@ -197,5 +280,5 @@ internal class NativeMarketingViewModel(application: Application) : AndroidViewM
         else -> error.message ?: "Não foi possível concluir a operação com segurança."
     }
 
-    private fun JSONObject.putOptional(key: String, value: String?): JSONObject = apply { if (value.isNullOrBlank()) put(key, JSONObject.NULL) else put(key, value) }
+    private fun JSONObject.putOptional(key: String, value: String?): JSONObject = apply { if (!value.isNullOrBlank()) put(key, value) }
 }

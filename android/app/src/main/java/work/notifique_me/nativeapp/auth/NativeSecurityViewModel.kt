@@ -56,7 +56,8 @@ internal class NativeSecurityViewModel(application: Application) : AndroidViewMo
     private var busy = false
     private var generation = 0
 
-    init { refresh() }
+    // Do not call refresh() in init: MainActivity triggers refresh() only when an
+    // authorized profile (admin/owner/reseller) is authenticated.
 
     fun clear() {
         generation++
@@ -139,7 +140,7 @@ internal class NativeSecurityViewModel(application: Application) : AndroidViewMo
 
     private fun parseEvent(row: JSONObject) = NativeSecurityEvent(
         id = row.optLong("id"),
-        eventType = row.optString("eventType"),
+        eventType = row.stringOrNull("eventType") ?: "evento",
         createdAt = row.stringOrNull("createdAt"),
     )
 

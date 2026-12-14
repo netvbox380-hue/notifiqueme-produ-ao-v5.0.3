@@ -471,19 +471,17 @@ internal fun NativeInboxContent(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(attachment.filename, style = MaterialTheme.typography.bodyMedium)
+                                    val isVideoAttachment = NativeMediaClient.isLikelyVideoUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN)
+                                    val isAudioAttachment = NativeMediaClient.isLikelyAudioUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) && !isVideoAttachment
                                     when {
-                                        NativeMediaClient.isLikelyVideoUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) ||
-                                            NativeMediaClient.isLikelyAudioUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) ->
+                                        isVideoAttachment || isAudioAttachment ->
                                             OutlinedButton(
                                                 onClick = {
                                                     attachment.mediaUrl?.let { onPlayMedia(deliveryId, it, attachment.filename) }
                                                 },
                                                 modifier = Modifier.testTag("inbox-attachment-media-${attachment.id}"),
                                             ) {
-                                                Text(
-                                                    if (NativeMediaClient.isLikelyAudioUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN))
-                                                        "Ouvir áudio" else "Reproduzir vídeo",
-                                                )
+                                                Text(if (isAudioAttachment) "Ouvir áudio" else "Reproduzir vídeo")
                                             }
                                         NativeMediaClient.fileKeyFromImageUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) != null -> OutlinedButton(
                                             onClick = {
@@ -553,17 +551,22 @@ private fun InboxItemCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text(if (item.isRead) "Lida" else "Não lida", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (item.priority == "urgent") PwaBadge("URGENTE", background = Pwa.Primary, foreground = androidx.compose.ui.graphics.Color.White)
+                    else if (item.priority == "important") PwaBadge("IMPORTANTE", background = Pwa.Yellow, foreground = androidx.compose.ui.graphics.Color.Black)
+                    Text(if (item.isRead) "Lida" else "Não lida", style = MaterialTheme.typography.labelMedium)
+                }
             }
             LinkifiedText(item.content)
             val uploadKey = NativeMediaClient.fileKeyFromImageUrl(item.imageUrl, BuildConfig.API_ORIGIN)
+            val isVideoItem = NativeMediaClient.isLikelyVideoUrl(item.imageUrl, BuildConfig.API_ORIGIN)
+            val isAudioItem = NativeMediaClient.isLikelyAudioUrl(item.imageUrl, BuildConfig.API_ORIGIN) && !isVideoItem
             when {
-                NativeMediaClient.isLikelyVideoUrl(item.imageUrl, BuildConfig.API_ORIGIN) ||
-                    NativeMediaClient.isLikelyAudioUrl(item.imageUrl, BuildConfig.API_ORIGIN) -> OutlinedButton(
+                isVideoItem || isAudioItem -> OutlinedButton(
                         onClick = { item.imageUrl?.let { onPlayMedia(item.deliveryId, it, item.title) } },
                         modifier = Modifier.testTag("inbox-media-open-${item.deliveryId}"),
                     ) {
-                        Text(if (NativeMediaClient.isLikelyAudioUrl(item.imageUrl, BuildConfig.API_ORIGIN)) "Ouvir áudio" else "Reproduzir vídeo")
+                        Text(if (isAudioItem) "Ouvir áudio" else "Reproduzir vídeo")
                     }
                 uploadKey != null -> OutlinedButton(
                     onClick = { onLoadImagePreview(item.deliveryId) },
@@ -580,11 +583,11 @@ private fun InboxItemCard(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                 )
             }
-            if (item.imageUrl != null) {
+            if (item.imageUrl != null || item.attachmentCount > 0) {
                 OutlinedButton(
                     onClick = { onLoadAttachments(item.deliveryId) },
                     modifier = Modifier.testTag("inbox-attachments-open-${item.deliveryId}"),
-                ) { Text("Ver anexos") }
+                ) { Text(if (item.attachmentCount > 1) "Ver anexos (${item.attachmentCount})" else "Ver anexos") }
             }
             val options = item.feedbackOptions.ifEmpty { NATIVE_LEGACY_FEEDBACK_OPTIONS }
             if (options.isNotEmpty()) {
@@ -651,7 +654,7 @@ private fun LinkifiedText(text: String) {
 
     ClickableText(
         text = annotated,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
         onClick = { offset ->
             annotated.getStringAnnotations("url", offset, offset).firstOrNull()?.item?.let { value ->
                 val uri = runCatching { Uri.parse(value) }.getOrNull()

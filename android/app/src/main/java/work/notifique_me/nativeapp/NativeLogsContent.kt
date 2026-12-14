@@ -147,9 +147,10 @@ private fun LogCard(log: NativeLog) {
                 TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Ocultar detalhes" else "Mostrar detalhes") }
                 if (expanded) {
                     Card(modifier = Modifier.fillMaxWidth()) {
+                        // PwaPage already provides the vertical scroll; nesting verticalScroll here crashed on expand.
                         Text(
                             details,
-                            modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState()),
+                            modifier = Modifier.padding(10.dp),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

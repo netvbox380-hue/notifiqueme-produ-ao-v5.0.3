@@ -183,15 +183,18 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
     private fun toException(status: Int, body: JSONObject?): TrpcException {
         val error = body?.optJSONObject("error")?.optJSONObject("json")
         val data = error?.optJSONObject("data")
-        val code = data?.optString("code").orEmpty().ifBlank { error?.optString("code").orEmpty() }
+        val code = data?.stringOrNull("code") ?: error?.stringOrNull("code") ?: "UNKNOWN"
         val http = data?.optInt("httpStatus", status) ?: status
-        // Mensagens do servidor já são escritas para o usuário final (pt-BR) pelos routers.
+        val rawMessage = error?.stringOrNull("message")
+        val formatted = formatTrpcErrorMessage(rawMessage)
+        // Mensagens do servidor já são escritas para o usuário final (pt-BR) pelos routers;
+        // erros estruturados de validação (Zod JSONArray) são traduzidos aqui.
         val message = when {
             http == 429 -> "Muitas tentativas. Aguarde e tente novamente."
-            error?.optString("message").isNullOrBlank() -> "Não foi possível concluir a solicitação"
-            else -> error!!.optString("message")
+            formatted.isNullOrBlank() -> "Não foi possível concluir a solicitação"
+            else -> formatted
         }
-        return TrpcException(http, code.ifBlank { "UNKNOWN" }, message)
+        return TrpcException(http, code, message)
     }
 
     private fun unwrap(value: Any?): Any? = when (value) {
@@ -200,8 +203,78 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
     }
 }
 
-/** Atalhos tipados para ler campos opcionais sem estourar em dados ausentes. */
+/** Atalhos tipados para ler e gravar campos opcionais sem enviar null indevido. */
 internal fun JSONObject.stringOrNull(key: String): String? =
-    if (isNull(key) || !has(key)) null else optString(key).takeIf { it.isNotEmpty() }
+    if (isNull(key) || !has(key)) null else optString(key).takeIf { it.isNotEmpty() && it != "null" }
+
+internal fun JSONObject.putIfNotBlank(key: String, value: String?): JSONObject = apply {
+    if (!value.isNullOrBlank()) put(key, value)
+}
+
+internal fun JSONObject.putIfPositive(key: String, value: Long?): JSONObject = apply {
+    if (value != null && value > 0) put(key, value)
+}
 
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
+
+private val ZOD_FIELD_LABELS = mapOf(
+    "imageUrl" to "Imagem/anexo",
+    "email" to "E-mail",
+    "payerEmail" to "E-mail de cobrança",
+    "title" to "Título",
+    "content" to "Mensagem",
+    "body" to "Conteúdo",
+    "password" to "Senha",
+    "loginId" to "Login",
+    "name" to "Nome",
+    "slug" to "Slug",
+    "description" to "Descrição",
+    "scheduledFor" to "Data e hora",
+    "targetIds" to "Destinatários",
+    "brandLogoUrl" to "URL da logo",
+    "brandPrimaryColor" to "Cor primária",
+    "mercadoPagoLink" to "Link Mercado Pago",
+    "category" to "Categoria",
+    "segment" to "Segmento",
+)
+
+/** Translates raw tRPC Zod JSONArray validation errors into readable pt-BR messages. */
+internal fun formatTrpcErrorMessage(raw: String?): String? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
+    if (!trimmed.startsWith("[")) return trimmed
+    val array = runCatching { JSONArray(trimmed) }.getOrNull() ?: return trimmed
+    if (array.length() == 0) return trimmed
+    val parts = mutableListOf<String>()
+    for (index in 0 until array.length()) {
+        val issue = array.optJSONObject(index) ?: continue
+        val pathArray = issue.optJSONArray("path")
+        val fieldKey = pathArray?.let { arr ->
+            (0 until arr.length()).mapNotNull { i -> arr.opt(i)?.toString()?.takeIf(String::isNotBlank) }.lastOrNull()
+        }
+        val fieldLabel = fieldKey?.let { ZOD_FIELD_LABELS[it] ?: it }
+        val issueMsg = issue.stringOrNull("message").orEmpty()
+        val issueCode = issue.stringOrNull("code").orEmpty()
+        val receivedRaw = issue.optString("received", "")
+        val friendly = when {
+            issueCode == "invalid_type" && receivedRaw == "null" ->
+                "campo obrigatório ou formato inválido"
+            issueCode == "invalid_type" && receivedRaw == "undefined" ->
+                "campo obrigatório"
+            issueMsg.equals("Invalid email", ignoreCase = true) -> "e-mail inválido"
+            issueMsg.equals("Invalid url", ignoreCase = true) -> "URL inválida"
+            issueMsg.equals("Required", ignoreCase = true) -> "campo obrigatório"
+            issueMsg.startsWith("String must contain at least ") -> {
+                val n = issueMsg.removePrefix("String must contain at least ").substringBefore(" ")
+                "deve ter pelo menos $n caractere(s)"
+            }
+            issueMsg.startsWith("String must contain at most ") -> {
+                val n = issueMsg.removePrefix("String must contain at most ").substringBefore(" ")
+                "excede o limite de $n caractere(s)"
+            }
+            issueMsg.isNotBlank() -> issueMsg
+            else -> "valor inválido"
+        }
+        parts += if (fieldLabel != null) "$fieldLabel: $friendly" else friendly
+    }
+    return parts.distinct().joinToString(" • ").ifBlank { "Dados inválidos. Verifique os campos informados." }
+}

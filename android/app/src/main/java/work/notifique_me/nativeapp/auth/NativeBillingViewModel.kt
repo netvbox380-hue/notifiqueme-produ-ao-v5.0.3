@@ -44,6 +44,13 @@ internal data class NativeBillingData(
     val error: String? = null,
     val pending: String? = null,
     val success: String? = null,
+    val whiteLabel: Boolean = false,
+    val brandName: String? = null,
+    val brandLogoUrl: String? = null,
+    val brandPrimaryColor: String? = null,
+    val supportPhone: String? = null,
+    val pixKey: String? = null,
+    val mercadoPagoLink: String? = null,
 )
 
 internal sealed interface NativeBillingUiState {
@@ -89,6 +96,59 @@ internal class NativeBillingViewModel(application: Application) : AndroidViewMod
         client.mutation("billing.createCreditCheckout", JSONObject().put("packId", packId))
     }
 
+    var onBrandingUpdated: (() -> Unit)? = null
+
+    fun updateBranding(
+        brandName: String?,
+        brandPrimaryColor: String?,
+        supportPhone: String?,
+        pixKey: String?,
+        mercadoPagoLink: String?,
+    ) = mutateBilling("branding", "Personalização white-label salva.") { client ->
+        val input = JSONObject()
+            .put("brandName", brandName?.trim()?.ifBlank { null } ?: JSONObject.NULL)
+            .put("brandPrimaryColor", brandPrimaryColor?.trim()?.ifBlank { null } ?: JSONObject.NULL)
+            .put("supportPhone", supportPhone?.trim()?.ifBlank { null } ?: JSONObject.NULL)
+            .put("pixKey", pixKey?.trim()?.ifBlank { null } ?: JSONObject.NULL)
+            .put("mercadoPagoLink", mercadoPagoLink?.trim()?.ifBlank { null } ?: JSONObject.NULL)
+        client.mutation("tenant.updateBranding", input)
+    }
+
+    fun uploadLogo(filename: String, mimeType: String, fileDataBase64: String) =
+        mutateBilling("logo", "Logo da marca atualizada.") { client ->
+            val input = JSONObject()
+                .put("filename", filename)
+                .put("mimeType", mimeType)
+                .put("fileData", fileDataBase64)
+            client.mutation("tenant.uploadLogo", input)
+        }
+
+    fun reportError(message: String) = setError(message)
+
+    private fun mutateBilling(action: String, successMsg: String, operation: (TrpcClient) -> Any?) {
+        val mgr = manager ?: run { setError("Servidor não configurado."); return }
+        val current = (mutableState.value as? NativeBillingUiState.Loaded)?.data ?: return
+        if (busy) return
+        busy = true
+        val request = ++generation
+        mutableState.value = NativeBillingUiState.Loaded(current.copy(error = null, success = null, pending = action))
+        viewModelScope.launch {
+            try {
+                val refreshed = withContext(Dispatchers.IO) {
+                    val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
+                    operation(client)
+                    load(client)
+                }
+                if (request == generation) {
+                    mutableState.value = NativeBillingUiState.Loaded(refreshed.copy(success = successMsg, pending = null, error = null))
+                    onBrandingUpdated?.invoke()
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (error: Exception) { if (request == generation) setError(friendlyMessage(error)) }
+            finally { if (request == generation) busy = false }
+        }
+    }
+
     private fun checkout(action: String, operation: (TrpcClient) -> Any?) {
         val mgr = manager ?: run { setError("Servidor não configurado."); return }
         val current = (mutableState.value as? NativeBillingUiState.Loaded)?.data ?: return
@@ -122,16 +182,26 @@ internal class NativeBillingViewModel(application: Application) : AndroidViewMod
         val status = if (isSuperAdmin) JSONObject() else client.query("billing.status") as? JSONObject ?: JSONObject()
         val history = if (isSuperAdmin) JSONArray() else client.query("billing.history")
         val limits = subscription.optJSONObject("limits") ?: JSONObject()
+        val branding = subscription.optJSONObject("branding")
         val wallet = status.optJSONObject("wallet") ?: JSONObject()
         return NativeBillingData(
-            planName = subscription.optString("planDisplayName", subscription.optString("plan")), plan = subscription.optString("plan"),
-            planPrice = subscription.optString("monthlyPrice", "0"), status = subscription.optString("status", "unknown"),
+            planName = subscription.stringOrNull("planDisplayName") ?: subscription.stringOrNull("plan") ?: "—",
+            plan = subscription.stringOrNull("plan").orEmpty(),
+            planPrice = subscription.stringOrNull("monthlyPrice") ?: "0",
+            status = subscription.stringOrNull("status") ?: "unknown",
             daysRemaining = subscription.optInt("daysRemaining", 0), expiresAt = subscription.stringOrNull("subscriptionExpiresAt"),
             isSuperAdmin = isSuperAdmin,
             dailyCredits = limits.optInt("dailyCredits", 0), maxRecipients = limits.optInt("maxRecipientsPerSend", 0), maxUsers = limits.optInt("maxUsers", 0),
             usage = usage.optInt("creditsUsed", 0), usageLimit = usage.optInt("limit", limits.optInt("dailyCredits", 0)), usageRemaining = usage.optInt("remaining", limits.optInt("dailyCredits", 0)),
             walletBalance = wallet.optInt("balance", 0), configured = status.optBoolean("configured", false),
             plans = parsePlans(catalog.optJSONArray("plans")), packs = parsePacks(catalog.optJSONArray("extraCredits")), history = parseHistory(history),
+            whiteLabel = limits.optBoolean("whiteLabel", false),
+            brandName = branding?.stringOrNull("brandName"),
+            brandLogoUrl = branding?.stringOrNull("brandLogoUrl"),
+            brandPrimaryColor = branding?.stringOrNull("brandPrimaryColor"),
+            supportPhone = branding?.stringOrNull("supportPhone"),
+            pixKey = branding?.stringOrNull("pixKey"),
+            mercadoPagoLink = branding?.stringOrNull("mercadoPagoLink"),
         )
     }
 

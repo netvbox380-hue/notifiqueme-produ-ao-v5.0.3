@@ -47,6 +47,7 @@ internal fun VideoView.bindProtectedMedia(playback: NativeMediaPlayback) {
 internal fun NativeMediaPlayer(playback: NativeMediaPlayback, isAudio: Boolean) {
     var videoView by remember(playback.url, playback.headers) { mutableStateOf<VideoView?>(null) }
     var isPlaying by remember(playback.url) { mutableStateOf(false) }
+    var playbackError by remember(playback.url) { mutableStateOf<String?>(null) }
 
     DisposableEffect(playback.url) {
         onDispose {
@@ -59,21 +60,39 @@ internal fun NativeMediaPlayer(playback: NativeMediaPlayback, isAudio: Boolean) 
         AndroidView(
             factory = { context ->
                 VideoView(context).apply {
+                    tag = playback.url
                     bindProtectedMedia(playback)
                     setOnPreparedListener { mediaPlayer ->
+                        playbackError = null
                         mediaPlayer.setOnCompletionListener { isPlaying = false }
                     }
                     setOnCompletionListener { isPlaying = false }
+                    setOnErrorListener { _, _, _ ->
+                        isPlaying = false
+                        playbackError = "Não foi possível reproduzir esta mídia neste aparelho."
+                        true
+                    }
                     videoView = this
+                }
+            },
+            update = { view ->
+                videoView = view
+                if (view.tag != playback.url) {
+                    view.stopPlayback()
+                    view.tag = playback.url
+                    playbackError = null
+                    isPlaying = false
+                    view.bindProtectedMedia(playback)
                 }
             },
             modifier = if (isAudio) Modifier.size(1.dp) else Modifier.fillMaxWidth().heightIn(max = 360.dp),
         )
+        playbackError?.let { Text(it, color = Pwa.Primary) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 videoView?.let { view ->
                     if (view.isPlaying) { view.pause(); isPlaying = false }
-                    else { view.start(); isPlaying = true }
+                    else { playbackError = null; view.start(); isPlaying = true }
                 }
             }) { Text(if (isPlaying) "Pausar" else if (isAudio) "Ouvir" else "Reproduzir") }
             Text(if (isAudio) "Áudio protegido" else "Vídeo protegido")

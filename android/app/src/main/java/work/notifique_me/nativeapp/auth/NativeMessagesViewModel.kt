@@ -524,10 +524,10 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
         }.orEmpty()
         return NativeSentMessage(
             id = json.optLong("id"),
-            title = json.optString("title", "Sem título"),
-            content = json.optString("content"),
+            title = json.stringOrNull("title") ?: "Sem título",
+            content = json.stringOrNull("content").orEmpty(),
             createdAt = json.stringOrNull("createdAt"),
-            recipientLabel = json.optString("recipientLabel", "Destinatários"),
+            recipientLabel = json.stringOrNull("recipientLabel") ?: "Destinatários",
             delivered = json.optInt("delivered"),
             read = json.optInt("read"),
             failed = json.optInt("failed"),
@@ -581,9 +581,9 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     private fun parseDelivery(json: JSONObject): NativeDelivery = NativeDelivery(
         deliveryId = json.optLong("deliveryId"),
         userId = json.optLong("userId"),
-        name = json.optString("name", "Usuário"),
+        name = json.stringOrNull("name") ?: "Usuário",
         email = json.stringOrNull("email"),
-        status = json.optString("status", "pending"),
+        status = json.stringOrNull("status") ?: "pending",
         isRead = json.optBoolean("isRead"),
         deliveredAt = json.stringOrNull("deliveredAt"),
         readAt = json.stringOrNull("readAt"),

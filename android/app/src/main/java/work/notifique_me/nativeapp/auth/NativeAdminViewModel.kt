@@ -31,6 +31,8 @@ internal data class NativeAdminUser(
     val deliveredCount: Int,
     val readCount: Int,
     val failedCount: Int,
+    val announcementEnabled: Boolean = false,
+    val announcementBody: String? = null,
 )
 
 internal data class NativeAdminGroup(
@@ -63,6 +65,10 @@ internal data class NativeAdminUiData(
     val groups: List<NativeAdminGroup> = emptyList(),
     val totalGroups: Int = 0,
     val groupedUsers: Int = 0,
+    val usersWithoutGroup: Int = 0,
+    val usersNeverRead: Int = 0,
+    val inactiveUsers7Days: Int = 0,
+    val inactiveUsers30Days: Int = 0,
     val selectedGroupId: Long? = null,
     val selectedUserId: Long? = null,
     val selectedMemberIds: Set<Long> = emptySet(),
@@ -97,6 +103,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     private var generation = 0
     /** Set when the composer runs for the OWNER profile (target tenant selected in Conversas). */
     private var ownerTenantId: Long? = null
+    var onNotificationSent: (() -> Unit)? = null
     private data class PendingUpload(val filename: String, val mimeType: String, val bytes: ByteArray)
     private val pendingUploads = ArrayDeque<PendingUpload>()
 
@@ -108,7 +115,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         mutableState.value = NativeAdminUiState.Hidden
     }
 
-    fun refresh(tenantId: Long? = null) {
+    fun refresh(tenantId: Long? = ownerTenantId) {
         ownerTenantId = tenantId
         val mgr = manager ?: run {
             mutableState.value = NativeAdminUiState.Failed("Servidor não configurado.")
@@ -147,23 +154,34 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         client.mutation("tenant.createUser", input)
     }
 
-    fun sendNotification(title: String, content: String, targetType: String, targetIds: Set<Long>, feedbackSegment: String, attachments: List<NativeAdminAttachment>) = mutate("send-notification") { client ->
-        val ids = JSONArray().apply { targetIds.forEach { put(it) } }
+    fun sendNotification(
+        title: String,
+        content: String,
+        targetType: String,
+        targetIds: Set<Long>,
+        feedbackSegment: String,
+        attachments: List<NativeAdminAttachment>,
+        priority: String = "normal",
+    ) = mutate("send-notification") { client ->
+        val ids = JSONArray().apply { if (targetType != "all") targetIds.forEach { put(it) } }
         val attachmentKeys = JSONArray().apply { attachments.forEach { put(it.fileKey) } }
         val tenantId = ownerTenantId
-        client.mutation(
-            "notifications.send",
-            JSONObject()
-                .putOptionalLong("tenantId", tenantId)
-                .put("title", title)
-                .put("content", content)
-                .put("targetType", targetType)
-                .put("targetIds", ids)
-                .put("feedbackSegment", feedbackSegment)
-                .put("attachmentFileKeys", attachmentKeys)
-                .putOptional("imageUrl", attachments.firstOrNull()?.fileKey)
-                .put("audience", if (tenantId != null) "admins" else "users"),
+        val payload = buildSendNotificationPayload(
+            tenantId = tenantId,
+            title = title,
+            content = content,
+            priority = priority,
+            targetType = targetType,
+            targetIds = ids,
+            feedbackSegment = feedbackSegment,
+            attachmentKeys = attachmentKeys,
+            firstAttachmentKey = attachments.firstOrNull()?.fileKey,
         )
+        client.mutation("notifications.send", payload)
+    }
+
+    fun reportUploadError(message: String) {
+        setError(message)
     }
 
     fun removeAttachment(fileId: Long) {
@@ -172,9 +190,13 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     }
 
     fun uploadAttachment(filename: String, mimeType: String, bytes: ByteArray) {
-        val mgr = manager ?: run { setError("Servidor não configurado."); return }
-        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
-        if (current.attachments.size + pendingUploads.size >= 20) return
+        val mgr = manager ?: run { bytes.fill(0); setError("Servidor não configurado."); return }
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { bytes.fill(0); return }
+        if (current.attachments.size + pendingUploads.size >= 20) {
+            bytes.fill(0)
+            setError("Limite máximo de 20 anexos por mensagem.")
+            return
+        }
         if (current.uploadPending) {
             pendingUploads.addLast(PendingUpload(filename, mimeType, bytes))
             return
@@ -240,9 +262,26 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         }
     }
 
-    fun updateUser(id: Long, name: String, email: String?) = mutate("update-user") { client ->
+    fun updateUser(
+        id: Long,
+        name: String,
+        email: String?,
+        announcementEnabled: Boolean? = null,
+        announcementBody: String? = null,
+    ) = mutate("update-user") { client ->
         val input = JSONObject().put("id", id).put("name", name).putOptional("email", email)
+        if (announcementEnabled != null) input.put("announcementEnabled", announcementEnabled)
+        if (announcementBody != null) {
+            input.put("announcementBody", announcementBody.trim().ifBlank { JSONObject.NULL })
+        }
         client.mutation("tenant.updateUser", input)
+    }
+
+    fun resetUserPassword(id: Long, password: String) = mutate(
+        action = "reset-user-password",
+        successMessage = "Senha redefinida com sucesso. As sessões anteriores do usuário foram revogadas.",
+    ) { client ->
+        client.mutation("tenant.resetUserPassword", JSONObject().put("id", id).put("password", password))
     }
 
     fun deleteUser(id: Long) = mutate("delete-user") { client ->
@@ -342,7 +381,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         mutableState.value = NativeAdminUiState.Loaded(current.copy(selectedGroupId = null, selectedUserId = null, selectedMemberIds = emptySet()))
     }
 
-    private fun mutate(action: String, onSuccess: (() -> Unit)? = null, request: suspend (TrpcClient) -> Any?) {
+    private fun mutate(action: String, successMessage: String? = null, onSuccess: (() -> Unit)? = null, request: suspend (TrpcClient) -> Any?) {
         val mgr = manager ?: run {
             setError("Servidor não configurado.")
             return
@@ -366,9 +405,14 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                             attachments = emptyList(),
                             uploadPending = false,
                         ))
+                        onNotificationSent?.invoke()
                     } else {
                         onSuccess?.invoke()
-                        refresh()
+                        if (successMessage != null) {
+                            val current = mutableState.value as? NativeAdminUiState.Loaded
+                            if (current != null) mutableState.value = NativeAdminUiState.Loaded(current.data.copy(pendingAction = null, successMessage = successMessage))
+                        }
+                        refresh(ownerTenantId)
                     }
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -402,6 +446,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             groupsResult?.optJSONArray("data")?.objects().orEmpty().map(::parseGroup)
         }
         val overview = if (tenantId == null) client.query("groups.overview") as? JSONObject else null
+        val adminOverview = if (tenantId == null) runCatching { client.query("tenant.adminOverview") as? JSONObject }.getOrNull() else null
         val templates = (client.query("marketing.list") as? JSONArray)?.objects().orEmpty().map(::parseTemplate)
         val feedbackSegments = (client.query("marketing.segmentsCatalog") as? JSONArray)?.toStringList().orEmpty().ifEmpty { listOf("generic") }
         return NativeAdminUiData(
@@ -411,18 +456,23 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             feedbackSegments = feedbackSegments,
             totalGroups = overview?.optInt("totalGroups", groups.size) ?: groups.size,
             groupedUsers = overview?.optInt("groupedUsers", 0) ?: 0,
+            usersWithoutGroup = adminOverview?.optInt("usersWithoutGroup", 0) ?: 0,
+            usersNeverRead = adminOverview?.optInt("usersNeverRead", 0) ?: 0,
+            inactiveUsers7Days = adminOverview?.optInt("inactiveUsers7Days", 0) ?: 0,
+            inactiveUsers30Days = adminOverview?.optInt("inactiveUsers30Days", 0) ?: 0,
             selectedGroupId = previous?.selectedGroupId,
             selectedUserId = previous?.selectedUserId,
             selectedMemberIds = previous?.selectedMemberIds.orEmpty(),
             attachments = previous?.attachments.orEmpty(),
             uploadPending = previous?.uploadPending == true,
+            successMessage = previous?.successMessage,
         )
     }
 
     private fun parseUser(json: JSONObject): NativeAdminUser = NativeAdminUser(
         id = json.optLong("id"),
-        name = json.optString("name").ifBlank { "Sem nome" },
-        login = json.optString("openId"),
+        name = json.stringOrNull("name") ?: json.stringOrNull("openId") ?: "Sem nome",
+        login = json.stringOrNull("openId").orEmpty(),
         email = json.stringOrNull("email"),
         lastSignedIn = json.stringOrNull("lastSignedIn"),
         groupNames = json.optJSONArray("groupNames")?.toStringList().orEmpty(),
@@ -430,12 +480,14 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         deliveredCount = json.optInt("deliveredCount"),
         readCount = json.optInt("readCount"),
         failedCount = json.optInt("failedCount"),
+        announcementEnabled = json.optBoolean("announcementEnabled", false),
+        announcementBody = json.stringOrNull("announcementBody"),
     )
 
     private fun parseOwnerAdmin(json: JSONObject): NativeAdminUser = NativeAdminUser(
         id = json.optLong("id"),
-        name = json.optString("name").ifBlank { "Sem nome" },
-        login = json.optString("openId"),
+        name = json.stringOrNull("name") ?: json.stringOrNull("openId") ?: "Sem nome",
+        login = json.stringOrNull("openId").orEmpty(),
         email = json.stringOrNull("email"),
         lastSignedIn = json.stringOrNull("lastSignedIn"),
         groupNames = emptyList(),
@@ -447,7 +499,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
 
     private fun parseGroup(json: JSONObject): NativeAdminGroup = NativeAdminGroup(
         id = json.optLong("id"),
-        name = json.optString("name").ifBlank { "Grupo sem nome" },
+        name = json.stringOrNull("name") ?: "Grupo sem nome",
         description = json.stringOrNull("description"),
         memberCount = json.optInt("memberCount"),
         readRate = json.optInt("readRate"),
@@ -455,11 +507,11 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
 
     private fun parseTemplate(json: JSONObject): NativeAdminTemplate = NativeAdminTemplate(
         id = json.optLong("id"),
-        title = json.optString("title").ifBlank { "Modelo sem título" },
-        body = json.optString("body"),
-        segment = json.optString("segment").ifBlank { "generic" },
+        title = json.stringOrNull("title") ?: "Modelo sem título",
+        body = json.stringOrNull("body").orEmpty(),
+        segment = json.stringOrNull("segment") ?: "generic",
         category = json.stringOrNull("category"),
-        scope = json.optString("scope").ifBlank { "personal" },
+        scope = json.stringOrNull("scope") ?: "personal",
     )
 
     private fun setError(message: String) {
@@ -485,8 +537,35 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         else -> error.message ?: "Não foi possível concluir a operação com segurança."
     }
 
-    private fun JSONArray.toStringList(): List<String> = (0 until length()).mapNotNull { optString(it).takeIf(String::isNotBlank) }
+    private fun JSONArray.toStringList(): List<String> = (0 until length()).mapNotNull { optString(it).takeIf { s -> s.isNotBlank() && s != "null" } }
     private fun JSONArray.toLongSet(): Set<Long> = (0 until length()).map { optLong(it) }.filter { it > 0 }.toSet()
-    private fun JSONObject.putOptional(key: String, value: String?): JSONObject = apply { if (value.isNullOrBlank()) put(key, JSONObject.NULL) else put(key, value) }
+    /** Omit absent/blank optional strings so Zod `.optional()` never receives `null` (mirrors PWA `undefined`). */
+    private fun JSONObject.putOptional(key: String, value: String?): JSONObject = apply { if (!value.isNullOrBlank()) put(key, value) }
     private fun JSONObject.putOptionalLong(key: String, value: Long?): JSONObject = apply { if (value != null && value > 0) put(key, value) }
+
+    internal companion object {
+        fun buildSendNotificationPayload(
+            tenantId: Long?,
+            title: String,
+            content: String,
+            priority: String = "normal",
+            targetType: String,
+            targetIds: JSONArray,
+            feedbackSegment: String,
+            attachmentKeys: JSONArray,
+            firstAttachmentKey: String?,
+        ): JSONObject = JSONObject().apply {
+            if (tenantId != null && tenantId > 0) put("tenantId", tenantId)
+            put("title", title)
+            put("content", content)
+            put("priority", if (priority in setOf("normal", "important", "urgent")) priority else "normal")
+            put("targetType", targetType)
+            put("targetIds", targetIds)
+            put("feedbackSegment", feedbackSegment)
+            put("attachmentFileKeys", attachmentKeys)
+            // Crucial: omit imageUrl when absent instead of serializing JSONObject.NULL.
+            if (!firstAttachmentKey.isNullOrBlank()) put("imageUrl", firstAttachmentKey)
+            put("audience", if (tenantId != null && tenantId > 0) "admins" else "users")
+        }
+    }
 }

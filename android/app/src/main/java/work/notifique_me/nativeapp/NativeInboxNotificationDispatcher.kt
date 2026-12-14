@@ -77,6 +77,14 @@ internal object NativeInboxNotificationDispatcher {
         }
     }
 
+    fun clearOnLogout(context: Context) {
+        val app = context.applicationContext
+        synchronized(dispatchLock) {
+            runCatching { app.getSystemService(NotificationManager::class.java)?.cancelAll() }
+            runCatching { app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().clear().commit() }
+        }
+    }
+
     private fun canPost(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

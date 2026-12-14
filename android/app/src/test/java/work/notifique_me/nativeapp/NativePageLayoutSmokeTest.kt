@@ -10,28 +10,42 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import work.notifique_me.nativeapp.auth.AuthScreenState
+import work.notifique_me.nativeapp.auth.NativeAdminAttachment
+import work.notifique_me.nativeapp.auth.NativeAdminGroup
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
+import work.notifique_me.nativeapp.auth.NativeAdminUser
 import work.notifique_me.nativeapp.auth.NativeDashboardUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeBillingData
 import work.notifique_me.nativeapp.auth.NativeBillingUiState
+import work.notifique_me.nativeapp.auth.NativeDelivery
+import work.notifique_me.nativeapp.auth.NativeDeliverySummary
 import work.notifique_me.nativeapp.auth.NativeFeedbackPreset
+import work.notifique_me.nativeapp.auth.NativeLog
 import work.notifique_me.nativeapp.auth.NativeLogsData
 import work.notifique_me.nativeapp.auth.NativeLogsUiState
+import work.notifique_me.nativeapp.auth.NativeManagementRow
+import work.notifique_me.nativeapp.auth.NativeManagementSection
 import work.notifique_me.nativeapp.auth.NativeManagementStats
 import work.notifique_me.nativeapp.auth.NativeManagementUiState
+import work.notifique_me.nativeapp.auth.NativeMarketingAdmin
 import work.notifique_me.nativeapp.auth.NativeMarketingData
 import work.notifique_me.nativeapp.auth.NativeMarketingTemplate
 import work.notifique_me.nativeapp.auth.NativeMarketingUiState
 import work.notifique_me.nativeapp.auth.NativeMessagesUiState
+import work.notifique_me.nativeapp.auth.NativeReferral
 import work.notifique_me.nativeapp.auth.NativeReferralsUiState
+import work.notifique_me.nativeapp.auth.NativeSchedule
 import work.notifique_me.nativeapp.auth.NativeSchedulesData
 import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
 import work.notifique_me.nativeapp.auth.NativeSecurityData
 import work.notifique_me.nativeapp.auth.NativeSecurityDevice
 import work.notifique_me.nativeapp.auth.NativeSecurityEvent
 import work.notifique_me.nativeapp.auth.NativeSecurityUiState
+import work.notifique_me.nativeapp.auth.NativeSentMessage
 
 /**
  * Navigation audit: every page a profile can reach is composed through the real router
@@ -61,6 +75,85 @@ class NativePageLayoutSmokeTest {
             templates = listOf(NativeMarketingTemplate(7, "Aviso", "Conteudo", "personal", "generic", null)),
             segments = listOf("generic", "inactive"),
             feedback = listOf(NativeFeedbackPreset("ok", "Ok", "OK")),
+            admins = listOf(NativeMarketingAdmin(2, "Admin Teste", "admin1", 1L)),
+            selectedAdminId = 2L,
+            selectedAdminSegments = setOf("generic"),
+        ),
+    )
+
+    private val populatedMessages = NativeMessagesUiState.Loaded(
+        messages = listOf(
+            NativeSentMessage(
+                id = 101L,
+                title = "Aviso importante",
+                content = "Conteúdo da conversa para teste de layout.",
+                createdAt = "2026-12-14T12:00:00Z",
+                recipientLabel = "Cliente Um",
+                delivered = 1,
+                read = 1,
+                failed = 0,
+                attachmentCount = 0,
+                singleRecipientId = 10L,
+                singleRecipientName = "Cliente Um",
+                targetType = "users",
+            ),
+        ),
+        total = 1,
+        selectedId = 101L,
+        summary = NativeDeliverySummary(total = 1, sent = 1, read = 1, failed = 0, pending = 0),
+        deliveries = listOf(
+            NativeDelivery(1L, 10L, "Cliente Um", "c1@example.com", "read", true, "2026-12-14T12:00:00Z", "2026-12-14T12:05:00Z", null, "liked", listOf("VIP")),
+        ),
+    )
+
+    private val populatedLogs = NativeLogsUiState.Loaded(
+        NativeLogsData(
+            logs = listOf(NativeLog(1L, 1L, 2L, 10L, "notification.send", "notification", 101L, "{\"ok\":true}", "2026-12-14T12:00:00Z")),
+            total = 1,
+        ),
+    )
+
+    private val populatedManagement = NativeManagementUiState.Loaded(
+        sections = listOf(
+            NativeManagementSection("Clientes (tenants)", listOf(NativeManagementRow(1L, "Empresa A", "Slug: empresa-a", "Plano: pro", "tenant", plan = "pro", status = "active", expiresAt = "2027-01-01T00:00:00Z", slug = "empresa-a"))),
+            NativeManagementSection("Administradores", listOf(NativeManagementRow(2L, "Admin A", "admin@a.com", "Perfil: admin", "admin", tenantId = 1L, email = "admin@a.com"))),
+            NativeManagementSection("Usuários", listOf(NativeManagementRow(3L, "Usuário Final", "user@a.com", "Perfil: user", "user", tenantId = 1L))),
+        ),
+        stats = NativeManagementStats(totalTenants = 1, totalUsers = 2, totalNotifications = 5),
+    )
+
+    private val populatedReferrals = NativeReferralsUiState.Loaded(
+        invites = listOf(
+            NativeReferral(
+                id = 55L,
+                status = "accepted",
+                recipientName = "Indicado",
+                recipientEmail = "ind@example.com",
+                invitedName = "Indicado Silva",
+                createdAt = "2026-12-14T10:00:00Z",
+                acceptedAt = "2026-12-14T11:00:00Z",
+                expiresAt = "2026-12-21T10:00:00Z",
+                subscriptionConfirmed = false,
+                inviterName = "Cliente Um",
+                invitedUserId = 10L,
+            ),
+        ),
+    )
+
+    private val populatedAdmin = NativeAdminUiState.Loaded(
+        NativeAdminUiData(
+            users = listOf(NativeAdminUser(10L, "Cliente Um", "cliente1", "c1@example.com", null, listOf("VIP"), 100, 1, 1, 0, true, "Aviso fixo")),
+            groups = listOf(NativeAdminGroup(5L, "VIP", "Clientes VIP", 1, 100)),
+            totalGroups = 1,
+            groupedUsers = 1,
+            attachments = listOf(NativeAdminAttachment(1L, "uploads/1/2/foto.png", "foto.png", "image/png", 2048L)),
+        ),
+    )
+
+    private val populatedSchedules = NativeSchedulesUiState.Loaded(
+        NativeSchedulesData(
+            schedules = listOf(NativeSchedule(1L, "Lembrete", "Mensagem programada", "normal", "all", emptyList(), "2026-12-20T15:00:00Z", "daily", true, null, null, null, null, null, null, "generic")),
+            total = 1,
         ),
     )
 
@@ -71,6 +164,7 @@ class NativePageLayoutSmokeTest {
             role = role,
             installationRegistered = true,
             email = "teste@example.com",
+            userId = 2L,
         )
         compose.setContent {
             NotifiqueMePwaTheme {
@@ -79,18 +173,15 @@ class NativePageLayoutSmokeTest {
                     user = user,
                     window = PwaWindowInfo(Dp(width.toFloat())),
                     dashboardState = NativeDashboardUiState.Loaded(),
-                    messagesState = NativeMessagesUiState.Loaded(emptyList(), 0),
-                    managementState = NativeManagementUiState.Loaded(
-                        emptyList(),
-                        NativeManagementStats(totalTenants = 0, totalUsers = 0, totalNotifications = 0),
-                    ),
-                    adminState = NativeAdminUiState.Loaded(NativeAdminUiData()),
-                    schedulesState = NativeSchedulesUiState.Loaded(NativeSchedulesData()),
-                    logsState = NativeLogsUiState.Loaded(NativeLogsData()),
+                    messagesState = populatedMessages,
+                    managementState = populatedManagement,
+                    adminState = populatedAdmin,
+                    schedulesState = populatedSchedules,
+                    logsState = populatedLogs,
                     securityState = security,
                     marketingState = marketing,
-                    billingState = NativeBillingUiState.Loaded(NativeBillingData()),
-                    referralsState = NativeReferralsUiState.Loaded(emptyList()),
+                    billingState = NativeBillingUiState.Loaded(NativeBillingData(whiteLabel = true, planName = "Pro", plan = "pro", status = "active")),
+                    referralsState = populatedReferrals,
                     shellInfo = NativeShellInfo(
                         brandName = "Teste",
                         plan = "pro",
@@ -164,7 +255,18 @@ class NativePageLayoutSmokeTest {
     fun rendersLogsForAdminAt320dp() = render("admin", NativePage.Logs, 320)
 
     @Test
-    fun rendersLogsForAdminAt1024dp() = render("admin", NativePage.Logs, 1024)
+    fun rendersLogsForAdminAt1024dp() {
+        render("admin", NativePage.Logs, 1024)
+        compose.onNodeWithText("Mostrar detalhes").performClick()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun opensThreadDetailInConversationsAt320dpWithoutNestedScrollCrash() {
+        render("admin", NativePage.Conversations, 320)
+        compose.onNodeWithText("Cliente Um").performClick()
+        compose.waitForIdle()
+    }
 
     @Test
     fun rendersSubscriptionForAdminAt320dp() = render("admin", NativePage.Subscription, 320)

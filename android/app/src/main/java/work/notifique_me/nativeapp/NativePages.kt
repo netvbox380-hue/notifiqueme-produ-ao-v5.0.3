@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,11 +31,14 @@ import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,8 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import work.notifique_me.nativeapp.auth.AuthScreenState
 import work.notifique_me.nativeapp.auth.NativeAdminAttachment
@@ -58,9 +65,12 @@ import work.notifique_me.nativeapp.auth.NativeLogsUiState
 import work.notifique_me.nativeapp.auth.NativeManagementUiState
 import work.notifique_me.nativeapp.auth.NativeMarketingUiState
 import work.notifique_me.nativeapp.auth.NativeMessagesUiState
+import work.notifique_me.nativeapp.auth.NativeReferral
 import work.notifique_me.nativeapp.auth.NativeReferralsUiState
 import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
 import work.notifique_me.nativeapp.auth.NativeSecurityUiState
+import work.notifique_me.nativeapp.auth.nativeScheduleDisplayDate
+import java.util.Locale
 
 internal data class NativeAppActions(
     val onMessagesRefresh: () -> Unit = {},
@@ -80,13 +90,15 @@ internal data class NativeAppActions(
     val onManagementUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     val onManagementUploadLogo: (Long, String, String, String) -> Unit = { _, _, _, _ -> },
     val onManagementSetTenantExpiry: (Long, String?) -> Unit = { _, _ -> },
-    val onManagementCreateAdmin: (String, Long?, String, String, String?) -> Unit = { _, _, _, _, _ -> },
+    val onManagementCreateAdmin: (String, Long?, String, String, String?, String) -> Unit = { _, _, _, _, _, _ -> },
     val onManagementUpdateAdmin: (Long, String?, String?, Long?, String?) -> Unit = { _, _, _, _, _ -> },
     val onManagementDeleteAdmin: (Long) -> Unit = { _ -> },
     val onManagementResetAdminPassword: (Long, String) -> Unit = { _, _ -> },
+    val onManagementError: (String) -> Unit = { _ -> },
     val onAdminRefresh: () -> Unit = {},
     val onAdminCreateUser: (String, String, String, String?, Long?) -> Unit = { _, _, _, _, _ -> },
-    val onAdminUpdateUser: (Long, String, String?) -> Unit = { _, _, _ -> },
+    val onAdminUpdateUser: (Long, String, String?, Boolean?, String?) -> Unit = { _, _, _, _, _ -> },
+    val onAdminResetUserPassword: (Long, String) -> Unit = { _, _ -> },
     val onAdminDeleteUser: (Long) -> Unit = { _ -> },
     val onAdminCreateGroup: (String, String?) -> Unit = { _, _ -> },
     val onAdminUpdateGroup: (Long, String, String?) -> Unit = { _, _, _ -> },
@@ -96,9 +108,10 @@ internal data class NativeAppActions(
     val onAdminLoadUserGroups: (Long) -> Unit = { _ -> },
     val onAdminSaveUserGroups: (Long, Set<Long>) -> Unit = { _, _ -> },
     val onAdminClearMembers: () -> Unit = {},
-    val onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>) -> Unit = { _, _, _, _, _, _ -> },
+    val onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>, String) -> Unit = { _, _, _, _, _, _, _ -> },
     val onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
     val onAdminRemoveAttachment: (Long) -> Unit = { _ -> },
+    val onAdminUploadError: (String) -> Unit = { _ -> },
     val onSchedulesRefresh: () -> Unit = {},
     val onSchedulesCreate: (String, String, String, String, Set<Long>, String, String, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
     val onSchedulesUpdate: (Long, String, String, String, String, Set<Long>, String, String, String?, Boolean?) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
@@ -120,11 +133,23 @@ internal data class NativeAppActions(
     val onMarketingDuplicateTemplate: (Long) -> Unit = { _ -> },
     val onMarketingRemoveTemplate: (Long) -> Unit = { _ -> },
     val onMarketingSaveFeedback: (List<work.notifique_me.nativeapp.auth.NativeFeedbackPreset>) -> Unit = { _ -> },
+    val onMarketingSelectAdmin: (Long) -> Unit = { _ -> },
+    val onMarketingSaveAdminSegments: (Long, Set<String>) -> Unit = { _, _ -> },
+    val onMarketingInstallDefaultFeedbackPresets: () -> Unit = {},
     val onBillingRefresh: () -> Unit = {},
     val onBillingPlanCheckout: (String) -> Unit = { _ -> },
     val onBillingCreditCheckout: (String) -> Unit = { _ -> },
+    val onBillingUpdateBranding: (String?, String?, String?, String?, String?) -> Unit = { _, _, _, _, _ -> },
+    val onBillingUploadLogo: (String, String, String) -> Unit = { _, _, _ -> },
+    val onBillingBrandingError: (String) -> Unit = { _ -> },
     val onAdminSectionChanged: (String) -> Unit = { _ -> },
     val onReferralsRefresh: () -> Unit = {},
+    val onReferralsConfirmManual: (Long, String, Int?, String?) -> Unit = { _, _, _, _ -> },
+    val onReferralsCancelManual: (Long, String?) -> Unit = { _, _ -> },
+    val onReferralsSetRewardStatus: (Long, String, String?) -> Unit = { _, _, _ -> },
+    val onComposeForUser: (Long) -> Unit = { _ -> },
+    val prefillUserId: Long? = null,
+    val onPrefillConsumed: () -> Unit = {},
     val onNavigate: (NativePage) -> Unit = { _ -> },
 )
 
@@ -191,15 +216,17 @@ internal fun NativeSignedOutContent(
                     PwaText(state.message, style = Pwa.BodySm, color = Pwa.Primary)
                     Spacer(Modifier.height(16.dp))
                     PwaPrimaryButton(
+                        text = "Tentar novamente",
+                        onClick = onRetry,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PwaOutlineButton(
                         text = if (state.logoutPending) "Saindo…" else "Sair",
                         onClick = onLogout,
                         enabled = !state.logoutPending,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (state.logoutPending) {
-                        Spacer(Modifier.height(8.dp))
-                        PwaTextButton("Tentar novamente", onRetry)
-                    }
                 }
                 is AuthScreenState.SignedIn -> PwaLoadingRow("Abrindo painel…")
             }
@@ -345,7 +372,7 @@ internal fun NativeSignedInContent(
         NativePage.Dashboard -> NativeDashboardPage(dashboardState, user, shellInfo, window, actions)
         NativePage.Users -> {
             when (user.role) {
-                "reseller" -> NativeManagementPage("reseller", managementState, window, actions)
+                "reseller" -> NativeManagementPage("reseller", managementState, window, actions, onlyAdmins = true)
                 // PWA Users.tsx for owner lists the client admins (superadmin.listAdmins),
                 // not tenant users: tenant.listMyUsers is admin-only on the server.
                 "owner" -> NativeManagementPage("owner", managementState, window, actions, onlyAdmins = true)
@@ -371,6 +398,8 @@ internal fun NativeSignedInContent(
                         onRemoveAttachment = actions.onAdminRemoveAttachment,
                         initialTab = "users",
                         showTabs = false,
+                        onResetUserPassword = actions.onAdminResetUserPassword,
+                        onUploadError = actions.onAdminUploadError,
                     )
                 }
                 }
@@ -406,6 +435,8 @@ internal fun NativeSignedInContent(
                 onRemoveAttachment = actions.onAdminRemoveAttachment,
                 initialTab = "groups",
                 showTabs = false,
+                onResetUserPassword = actions.onAdminResetUserPassword,
+                onUploadError = actions.onAdminUploadError,
             )
         }
         NativePage.Messages -> PwaPage(window) {
@@ -426,7 +457,10 @@ internal fun NativeSignedInContent(
                 onSend = actions.onAdminSendNotification,
                 onUpload = actions.onAdminUploadAttachment,
                 onRemoveAttachment = actions.onAdminRemoveAttachment,
+                onUploadError = actions.onAdminUploadError,
                 isOwner = user.role == "owner",
+                prefillUserId = actions.prefillUserId,
+                onPrefillConsumed = actions.onPrefillConsumed,
             )
         }
         NativePage.Conversations -> PwaPage(window, spacing = 16.dp) {
@@ -450,6 +484,9 @@ internal fun NativeSignedInContent(
         }
         NativePage.Marketing -> PwaPage(window) {
             PwaPageHeader("CENTRAL DE MARKETING", "Templates, segmentos e feedbacks.", compact = window.compact)
+            if (user.role == "owner") {
+                NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant)
+            }
             NativeMarketingContent(
                 state = marketingState,
                 onRefresh = actions.onMarketingRefresh,
@@ -458,11 +495,23 @@ internal fun NativeSignedInContent(
                 onDuplicateTemplate = actions.onMarketingDuplicateTemplate,
                 onRemoveTemplate = actions.onMarketingRemoveTemplate,
                 onSaveFeedback = actions.onMarketingSaveFeedback,
+                isOwner = user.role == "owner",
+                onSelectAdmin = actions.onMarketingSelectAdmin,
+                onSaveAdminSegments = actions.onMarketingSaveAdminSegments,
+                onInstallDefaultFeedbackPresets = actions.onMarketingInstallDefaultFeedbackPresets,
             )
         }
         NativePage.Referrals -> PwaPage(window) {
             PwaPageHeader("INDICAÇÕES", "Convide novos clientes e acompanhe o status.", compact = window.compact)
-            NativeReferralsPage(referralsState, window, actions.onReferralsRefresh)
+            NativeReferralsPage(
+                state = referralsState,
+                window = window,
+                onRefresh = actions.onReferralsRefresh,
+                onConfirmManual = actions.onReferralsConfirmManual,
+                onCancelManual = actions.onReferralsCancelManual,
+                onSetRewardStatus = actions.onReferralsSetRewardStatus,
+                onComposeForUser = actions.onComposeForUser,
+            )
         }
         NativePage.Schedule -> PwaPage(window) {
             PwaPageHeader("AGENDAMENTOS", "Programe notificações para envio automático.", compact = window.compact)
@@ -478,10 +527,14 @@ internal fun NativeSignedInContent(
                 onDelete = actions.onSchedulesDelete,
                 onTimeline = actions.onSchedulesTimeline,
                 onCloseTimeline = actions.onSchedulesCloseTimeline,
+                isOwner = user.role == "owner",
             )
         }
         NativePage.History -> PwaPage(window) {
             PwaPageHeader("HISTÓRICO", "Histórico completo de entregas, leituras e anexos.", compact = window.compact)
+            if (user.role == "owner") {
+                NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant)
+            }
             NativeMessagesContent(
                 state = messagesState,
                 onRefresh = actions.onMessagesRefresh,
@@ -520,6 +573,9 @@ internal fun NativeSignedInContent(
                 onRefresh = actions.onBillingRefresh,
                 onPlanCheckout = actions.onBillingPlanCheckout,
                 onCreditCheckout = actions.onBillingCreditCheckout,
+                onUpdateBranding = actions.onBillingUpdateBranding,
+                onUploadLogo = actions.onBillingUploadLogo,
+                onBrandingError = actions.onBillingBrandingError,
             )
         }
         NativePage.Security -> PwaPage(window) {
@@ -580,6 +636,7 @@ private fun NativeManagementPage(
             onUpdateAdmin = actions.onManagementUpdateAdmin,
             onDeleteAdmin = actions.onManagementDeleteAdmin,
             onResetAdminPassword = actions.onManagementResetAdminPassword,
+            onError = actions.onManagementError,
         )
     }
 }
@@ -621,49 +678,204 @@ private fun NativeTenantSelector(tenants: List<NativeOwnerTenant>, selected: Lon
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NativeReferralsPage(state: NativeReferralsUiState, window: PwaWindowInfo, onRefresh: () -> Unit) {
+private fun NativeReferralsPage(
+    state: NativeReferralsUiState,
+    window: PwaWindowInfo,
+    onRefresh: () -> Unit,
+    onConfirmManual: (Long, String, Int?, String?) -> Unit = { _, _, _, _ -> },
+    onCancelManual: (Long, String?) -> Unit = { _, _ -> },
+    onSetRewardStatus: (Long, String, String?) -> Unit = { _, _, _ -> },
+    onComposeForUser: (Long) -> Unit = {},
+) {
+    var search by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("all") }
+    var confirmInvite by remember { mutableStateOf<NativeReferral?>(null) }
+    var cancelInvite by remember { mutableStateOf<NativeReferral?>(null) }
+
     when (state) {
         NativeReferralsUiState.Hidden, NativeReferralsUiState.Loading -> PwaLoadingRow("Carregando indicações…")
         is NativeReferralsUiState.Failed -> PwaErrorPanel(state.message, onRefresh)
         is NativeReferralsUiState.Loaded -> {
             state.error?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Primary) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                PwaText("${state.invites.size} indicação(ões)", style = Pwa.BodySm, color = Pwa.MutedForeground)
+            state.successMessage?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Green) }
+            state.pendingAction?.let { PwaText("Processando…", style = Pwa.BodyXs, color = Pwa.MutedForeground) }
+            val totalInvites = state.invites.size
+            val accountsCreated = state.invites.count { it.status == "accepted" || it.invitedUserId != null }
+            val confirmedSubs = state.invites.count { it.subscriptionConfirmed }
+            val rewardsDelivered = state.invites.count { it.rewardStatus == "delivered" }
+            PwaGrid(
+                items = listOf(
+                    "Convites" to totalInvites.toString(),
+                    "Contas criadas" to accountsCreated.toString(),
+                    "Assinaturas" to confirmedSubs.toString(),
+                    "Recompensas" to rewardsDelivered.toString(),
+                ),
+                columns = if (window.compact) 2 else 4,
+                gap = 8.dp,
+            ) { (label, value) ->
+                BrutalistCard(padding = 12.dp) {
+                    PwaField(label = label, value = value)
+                }
+            }
+            PwaFlowRow {
+                listOf(
+                    "all" to "Todos",
+                    "pending" to "Pendentes",
+                    "accepted" to "Conta criada",
+                    "confirmed" to "Confirmadas",
+                    "reward_pending" to "Recompensa pendente",
+                ).forEach { (id, label) ->
+                    if (filter == id) PwaPrimaryButton(label, onClick = { filter = id })
+                    else PwaOutlineButton(label, onClick = { filter = id })
+                }
                 PwaOutlineButton("Atualizar", onRefresh)
             }
-            if (state.invites.isEmpty()) {
-                PwaEmptyState("Nenhuma indicação registrada ainda. Quando um usuário gerar um convite, ele aparece aqui com o status atualizado.")
+            PwaTextField(search, { search = it }, label = "Buscar por indicado, quem indicou ou e-mail", modifier = Modifier.fillMaxWidth())
+            val q = search.trim().lowercase()
+            val visible = state.invites.filter { item ->
+                val matchesFilter = when (filter) {
+                    "pending" -> item.status == "pending" || item.status == "opened"
+                    "accepted" -> item.status == "accepted" && !item.subscriptionConfirmed
+                    "confirmed" -> item.subscriptionConfirmed
+                    "reward_pending" -> item.subscriptionConfirmed && item.rewardStatus != "delivered"
+                    else -> true
+                }
+                val hay = listOf(item.invitedName, item.recipientName, item.recipientEmail, item.inviterName, item.inviterOpenId, item.invitedOpenId)
+                    .filterNotNull().joinToString(" ").lowercase()
+                matchesFilter && (q.isBlank() || hay.contains(q))
             }
-            PwaGrid(state.invites, if (window.compact) 1 else 2) { invite ->
+            if (visible.isEmpty()) {
+                PwaEmptyState(if (state.invites.isEmpty()) "Nenhuma indicação registrada ainda. Quando um usuário gerar um convite, ele aparece aqui com o status atualizado." else "Nenhuma indicação corresponde aos filtros.")
+            }
+            PwaGrid(visible, if (window.compact) 1 else 2) { invite ->
+                var showHistory by remember(invite.id) { mutableStateOf(false) }
                 BrutalistCard(padding = 16.dp) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        PwaText(invite.invitedName ?: invite.recipientName ?: "Convite #${invite.id}", style = Pwa.Body.copy(fontWeight = FontWeight.Bold))
+                        PwaText(invite.invitedName ?: invite.recipientName ?: "Convite #${invite.id}", style = Pwa.Body.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
                         PwaBadge(
                             text = nativeReferralStatus(invite.status),
                             background = if (invite.subscriptionConfirmed) Pwa.Primary else Pwa.Secondary,
                             foreground = if (invite.subscriptionConfirmed) Color.White else Pwa.SecondaryForeground,
                         )
                     }
-                    invite.recipientEmail?.let {
+                    invite.inviterName?.let {
                         Spacer(Modifier.height(4.dp))
+                        PwaText("Indicado por: $it", style = Pwa.BodyXs, color = Pwa.MutedForeground)
+                    }
+                    invite.recipientEmail?.let {
+                        Spacer(Modifier.height(2.dp))
                         PwaText(it, style = Pwa.BodyXs, color = Pwa.MutedForeground)
                     }
-                    Spacer(Modifier.height(12.dp))
-                    PwaField("Criado em", invite.createdAt.nativeDisplay("—"))
+                    Spacer(Modifier.height(10.dp))
+                    PwaField("Criado em", nativeScheduleDisplayDate(invite.createdAt))
                     if (invite.acceptedAt != null) {
-                        Spacer(Modifier.height(8.dp))
-                        PwaField("Conta criada em", invite.acceptedAt.nativeDisplay("—"))
+                        Spacer(Modifier.height(6.dp))
+                        PwaField("Conta criada em", nativeScheduleDisplayDate(invite.acceptedAt))
                     }
                     Spacer(Modifier.height(8.dp))
-                    PwaText(
-                        if (invite.subscriptionConfirmed) "Assinatura confirmada" else "Assinatura pendente",
-                        style = Pwa.BodyXs,
-                        color = if (invite.subscriptionConfirmed) Pwa.Green else Pwa.MutedForeground,
-                    )
+                    val subLabel = when {
+                        invite.subscriptionConfirmed && invite.subscriptionSource == "mercado_pago" -> "Assinatura confirmada (Mercado Pago)"
+                        invite.subscriptionConfirmed -> {
+                            val amount = invite.amountCents?.let { " • R$ ${String.format(Locale("pt", "BR"), "%.2f", it / 100.0)}" }.orEmpty()
+                            "Assinatura confirmada (${invite.paymentMethod ?: "manual"}$amount)"
+                        }
+                        else -> "Assinatura pendente"
+                    }
+                    PwaText(subLabel, style = Pwa.BodyXs, color = if (invite.subscriptionConfirmed) Pwa.Green else Pwa.MutedForeground)
+                    if (invite.subscriptionConfirmed) {
+                        PwaText(
+                            if (invite.rewardStatus == "delivered") "Recompensa: entregue" else "Recompensa: pendente",
+                            style = Pwa.BodyXs,
+                            color = if (invite.rewardStatus == "delivered") Pwa.Green else Pwa.Yellow,
+                        )
+                    }
+                    invite.note?.let { PwaText("Obs.: $it", style = Pwa.BodyXs, color = Pwa.MutedForeground) }
+                    Spacer(Modifier.height(10.dp))
+                    PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
+                        if (invite.status == "accepted" && !invite.subscriptionConfirmed) {
+                            PwaPrimaryButton("Confirmar assinatura", onClick = { confirmInvite = invite }, enabled = state.pendingAction == null)
+                        }
+                        if (invite.subscriptionConfirmed && invite.subscriptionSource == "manual") {
+                            PwaOutlineButton("Cancelar confirmação", onClick = { cancelInvite = invite }, enabled = state.pendingAction == null)
+                        }
+                        if (invite.subscriptionConfirmed) {
+                            val nextStatus = if (invite.rewardStatus == "delivered") "pending" else "delivered"
+                            PwaOutlineButton(
+                                text = if (nextStatus == "delivered") "Entregar recompensa" else "Voltar pendente",
+                                onClick = { onSetRewardStatus(invite.id, nextStatus, null) },
+                                enabled = state.pendingAction == null,
+                            )
+                        }
+                        invite.invitedUserId?.let { uid ->
+                            PwaOutlineButton("Enviar mensagem", onClick = { onComposeForUser(uid) })
+                        }
+                        if (invite.eventsSummary.isNotEmpty()) {
+                            PwaTextButton(if (showHistory) "Ocultar histórico" else "Histórico (${invite.eventsSummary.size})", onClick = { showHistory = !showHistory })
+                        }
+                    }
+                    if (showHistory) {
+                        Spacer(Modifier.height(6.dp))
+                        invite.eventsSummary.forEach { line ->
+                            PwaText("• $line", style = Pwa.BodyXs, color = Pwa.MutedForeground)
+                        }
+                    }
                 }
             }
         }
+    }
+
+    confirmInvite?.let { target ->
+        var method by remember(target.id) { mutableStateOf("pix") }
+        var amountText by remember(target.id) { mutableStateOf("") }
+        var note by remember(target.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { confirmInvite = null },
+            title = { Text("Confirmar assinatura manual") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Indicado: ${target.invitedName ?: target.recipientName ?: "#${target.id}"}")
+                    PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                        listOf("pix" to "PIX", "cash" to "Dinheiro", "card" to "Cartão", "transfer" to "Transferência", "other" to "Outro").forEach { (id, label) ->
+                            if (method == id) PwaPrimaryButton(label, onClick = { method = id })
+                            else PwaOutlineButton(label, onClick = { method = id })
+                        }
+                    }
+                    OutlinedTextField(amountText, { amountText = it }, label = { Text("Valor opcional em reais (ex.: 39,90)") }, singleLine = true)
+                    OutlinedTextField(note, { note = it }, label = { Text("Observação opcional") }, minLines = 2)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val parsedCents = amountText.trim().replace(",", ".").toDoubleOrNull()?.let { Math.round(it * 100).toInt() }
+                    onConfirmManual(target.id, method, parsedCents, note.trim().ifBlank { null })
+                    confirmInvite = null
+                }) { Text("Confirmar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmInvite = null }) { Text("Cancelar") } },
+        )
+    }
+
+    cancelInvite?.let { target ->
+        var reason by remember(target.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { cancelInvite = null },
+            title = { Text("Cancelar confirmação manual?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("A assinatura manual de ${target.invitedName ?: "#${target.id}"} voltará para pendente.")
+                    OutlinedTextField(reason, { reason = it }, label = { Text("Motivo opcional") }, minLines = 2)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onCancelManual(target.id, reason.trim().ifBlank { null })
+                    cancelInvite = null
+                }) { Text("Cancelar confirmação") }
+            },
+            dismissButton = { TextButton(onClick = { cancelInvite = null }) { Text("Fechar") } },
+        )
     }
 }
 
@@ -690,23 +902,25 @@ internal fun NativeDashboardPage(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(pwaMainPadding(window) + 32.dp),
+            .padding(pwaMainPadding(window)),
     ) {
-        PwaPageHeader(title = "DASHBOARD", accentWidth = 128.dp, compact = window.compact)
-        Spacer(Modifier.height(16.dp))
-        Row {
-            PwaText("Bem-vindo, ", style = Pwa.Body, color = Pwa.MutedForeground)
-            PwaText(
-                text = if (isOwner) "Super Admin" else user.name.nativeDisplay("Admin"),
-                style = Pwa.Body.copy(fontWeight = FontWeight.Bold),
-                color = Pwa.Primary,
-            )
-            PwaText(
-                text = if (isOwner) "! Você tem acesso total ao sistema." else "! Marca/Tenant: ${info?.brandName.nativeDisplay("N/A")}",
-                style = Pwa.Body,
-                color = Pwa.MutedForeground,
-            )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            PwaPageHeader(title = "DASHBOARD", accentWidth = 128.dp, compact = window.compact)
+            PwaOutlineButton("Atualizar", actions.onDashboardRefresh)
         }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = Pwa.MutedForeground)) { append("Bem-vindo, ") }
+                withStyle(SpanStyle(color = Pwa.Primary, fontWeight = FontWeight.Bold)) {
+                    append(if (isOwner) "Super Admin" else user.name.nativeDisplay("Admin"))
+                }
+                withStyle(SpanStyle(color = Pwa.MutedForeground)) {
+                    append(if (isOwner) "! Você tem acesso total ao sistema." else "! Marca/Tenant: ${info?.brandName.nativeDisplay("N/A")}")
+                }
+            },
+            style = Pwa.Body,
+        )
         if (isOwner) {
             Spacer(Modifier.height(24.dp))
             Box(

@@ -113,13 +113,26 @@ class TrpcClientTest {
     }
 
     @Test fun unwrapNullAndHelpers() {
-        val json = JSONObject().put("present", "value").put("blank", "").put("nil", JSONObject.NULL)
+        val json = JSONObject().put("present", "value").put("blank", "").put("nil", JSONObject.NULL).put("literalNull", "null")
         assertEquals("value", json.stringOrNull("present"))
         assertNull(json.stringOrNull("blank"))
         assertNull(json.stringOrNull("nil"))
+        assertNull(json.stringOrNull("literalNull"))
         assertNull(json.stringOrNull("absent"))
+        val optional = JSONObject().putIfNotBlank("imageUrl", null).putIfNotBlank("email", "   ").putIfNotBlank("title", "Olá")
+        assertTrue(!optional.has("imageUrl"))
+        assertTrue(!optional.has("email"))
+        assertEquals("Olá", optional.getString("title"))
         val array = JSONArray().put(JSONObject().put("id", 1)).put(JSONObject.NULL)
         assertEquals(1, array.objects().size)
+    }
+
+    @Test fun formatsZodValidationArrayIntoFriendlyPtBrMessage() {
+        val zodError = """[{"code":"invalid_type","expected":"string","received":"null","path":["imageUrl"],"message":"Expected string, received null"}]"""
+        val formatted = formatTrpcErrorMessage(zodError)
+        assertEquals("Imagem/anexo: campo obrigatório ou formato inválido", formatted)
+        assertEquals("Mensagem simples do servidor", formatTrpcErrorMessage("Mensagem simples do servidor"))
+        assertNull(formatTrpcErrorMessage("null"))
     }
 
     @Test fun trpcExceptionClassifiesHttpAndCode() {

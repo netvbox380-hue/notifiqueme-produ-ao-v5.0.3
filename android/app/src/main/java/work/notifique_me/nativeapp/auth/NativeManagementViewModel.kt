@@ -28,6 +28,14 @@ internal data class NativeManagementRow(
     val plan: String? = null,
     val status: String? = null,
     val expiresAt: String? = null,
+    val slug: String? = null,
+    val brandName: String? = null,
+    val brandPrimaryColor: String? = null,
+    val supportPhone: String? = null,
+    val pixKey: String? = null,
+    val mercadoPagoLink: String? = null,
+    val email: String? = null,
+    val login: String? = null,
 )
 
 internal data class NativeManagementSection(
@@ -104,9 +112,17 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
         client.mutation(if (role == "owner") "superadmin.setExpiryDate" else "reseller.setExpiryDate", input)
     }
 
-    fun createAdmin(role: String, name: String, tenantId: Long?, loginId: String, password: String, email: String?) = mutate(role, "create-admin") { client ->
-        val input = JSONObject().put("name", name).putOptionalLong("tenantId", tenantId).put("loginId", loginId).put("password", password).putOptional("email", email).put("role", "admin")
+    fun createAdmin(role: String, name: String, tenantId: Long?, loginId: String, password: String, email: String?, targetRole: String = "admin") = mutate(role, "create-admin") { client ->
+        val effectiveTargetRole = if (role == "owner" && targetRole in setOf("admin", "reseller")) targetRole else "admin"
+        val input = JSONObject().put("name", name)
+            .putOptionalLong("tenantId", if (effectiveTargetRole == "reseller") null else tenantId)
+            .put("loginId", loginId).put("password", password).putOptional("email", email).put("role", effectiveTargetRole)
         client.mutation(if (role == "owner") "superadmin.createAdmin" else "reseller.createAdmin", input)
+    }
+
+    fun reportError(message: String) {
+        val current = mutableState.value as? NativeManagementUiState.Loaded
+        if (current != null) mutableState.value = current.copy(error = message)
     }
 
     fun deleteAdmin(role: String, id: Long) = mutate(role, "delete-admin") { client ->
@@ -243,14 +259,22 @@ internal class NativeManagementViewModel(application: Application) : AndroidView
                     plan = json.stringOrNull("plan"),
                     status = json.stringOrNull("status"),
                     expiresAt = json.stringOrNull("subscriptionExpiresAt") ?: json.stringOrNull("expiresAt"),
+                    slug = json.stringOrNull("slug"),
+                    brandName = json.stringOrNull("brandName"),
+                    brandPrimaryColor = json.stringOrNull("brandPrimaryColor"),
+                    supportPhone = json.stringOrNull("supportPhone"),
+                    pixKey = json.stringOrNull("pixKey"),
+                    mercadoPagoLink = json.stringOrNull("mercadoPagoLink"),
                 )
                 else -> NativeManagementRow(
                     id = id,
                     title = json.stringOrNull("name") ?: json.stringOrNull("openId") ?: "Usuário",
                     detail = json.stringOrNull("email") ?: json.stringOrNull("openId") ?: "Sem e-mail",
-                    meta = "Perfil: ${json.optString("role", "—")} • Tenant: ${json.optLong("tenantId").takeIf { it > 0 } ?: "—"}",
-                    kind = json.optString("role", "user"),
+                    meta = "Perfil: ${json.stringOrNull("role") ?: "—"} • Tenant: ${json.optLong("tenantId").takeIf { it > 0 } ?: "—"}",
+                    kind = json.stringOrNull("role") ?: "user",
                     tenantId = json.optLong("tenantId").takeIf { it > 0 },
+                    email = json.stringOrNull("email"),
+                    login = json.stringOrNull("openId"),
                 )
             }
         }

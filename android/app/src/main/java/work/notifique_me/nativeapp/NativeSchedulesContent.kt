@@ -35,6 +35,8 @@ import work.notifique_me.nativeapp.auth.NativeSchedule
 import work.notifique_me.nativeapp.auth.NativeScheduleTarget
 import work.notifique_me.nativeapp.auth.NativeSchedulesData
 import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
+import work.notifique_me.nativeapp.auth.nativeScheduleDisplayDate
+import work.notifique_me.nativeapp.auth.nativeScheduleLocalInput
 
 @Composable
 internal fun NativeSchedulesContent(
@@ -46,8 +48,10 @@ internal fun NativeSchedulesContent(
     onDelete: (Long) -> Unit,
     onTimeline: (Long) -> Unit,
     onCloseTimeline: () -> Unit,
+    isOwner: Boolean = false,
 ) {
     var search by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("all") }
     var editor by remember { mutableStateOf<NativeSchedule?>(null) }
     var createOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<NativeSchedule?>(null) }
@@ -66,12 +70,34 @@ internal fun NativeSchedulesContent(
             is NativeSchedulesUiState.Loaded -> {
                 val data = state.data
                 data.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                data.successMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                data.successMessage?.let { Text(it, color = Pwa.Green) }
                 data.pendingAction?.let { Text("Salvando…", style = MaterialTheme.typography.bodySmall) }
                 Summary(data)
+                val activeCount = data.schedules.count { it.isActive }
+                val pausedCount = data.schedules.count { !it.isActive }
+                val failedCount = data.schedules.count { it.lastRunStatus == "failed" || it.lastRunStatus == "partial" }
+                PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
+                    listOf(
+                        "all" to "Todos (${data.schedules.size})",
+                        "active" to "Ativos ($activeCount)",
+                        "paused" to "Pausados ($pausedCount)",
+                        "failed" to "Falhas ($failedCount)",
+                    ).forEach { (id, label) ->
+                        if (statusFilter == id) PwaPrimaryButton(label, onClick = { statusFilter = id })
+                        else PwaOutlineButton(label, onClick = { statusFilter = id })
+                    }
+                }
                 PwaTextField(search, { search = it }, label = "Buscar título ou conteúdo", modifier = Modifier.fillMaxWidth())
                 val q = search.trim().lowercase()
-                val rows = data.schedules.filter { q.isBlank() || "${it.title} ${it.content}".lowercase().contains(q) }
+                val rows = data.schedules.filter { item ->
+                    val matchesStatus = when (statusFilter) {
+                        "active" -> item.isActive
+                        "paused" -> !item.isActive
+                        "failed" -> item.lastRunStatus == "failed" || item.lastRunStatus == "partial"
+                        else -> true
+                    }
+                    matchesStatus && (q.isBlank() || "${item.title} ${item.content}".lowercase().contains(q))
+                }
                 if (rows.isEmpty()) Text(if (data.schedules.isEmpty()) "Nenhum agendamento criado." else "Nenhum agendamento encontrado.")
                 rows.forEach { schedule ->
                     ScheduleCard(schedule, data, { editor = schedule }, { onToggle(schedule.id, !schedule.isActive) }, { deleteTarget = schedule }, { onTimeline(schedule.id) })
@@ -80,8 +106,8 @@ internal fun NativeSchedulesContent(
             }
         }
     }
-    if (createOpen) ScheduleEditor(null, (state as? NativeSchedulesUiState.Loaded)?.data ?: NativeSchedulesData(), { createOpen = false }, onCreate = onCreate, onUpdate = onUpdate)
-    editor?.let { schedule -> ScheduleEditor(schedule, (state as? NativeSchedulesUiState.Loaded)?.data ?: NativeSchedulesData(), { editor = null }, onCreate, onUpdate) }
+    if (createOpen) ScheduleEditor(null, (state as? NativeSchedulesUiState.Loaded)?.data ?: NativeSchedulesData(), isOwner, { createOpen = false }, onCreate = onCreate, onUpdate = onUpdate)
+    editor?.let { schedule -> ScheduleEditor(schedule, (state as? NativeSchedulesUiState.Loaded)?.data ?: NativeSchedulesData(), isOwner, { editor = null }, onCreate, onUpdate) }
     deleteTarget?.let { schedule ->
         AlertDialog(onDismissRequest = { deleteTarget = null }, title = { Text("Excluir agendamento") }, text = { Text("Excluir ${schedule.title}? Esta ação não pode ser desfeita.") }, confirmButton = { TextButton(onClick = { onDelete(schedule.id); deleteTarget = null }) { Text("Excluir") } }, dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancelar") } })
     }
@@ -102,15 +128,36 @@ internal fun NativeSchedulesContent(
     }
 }
 
+private fun schedulePriorityLabel(value: String): String = when (value) {
+    "important" -> "Importante"
+    "urgent" -> "Urgente"
+    else -> "Normal"
+}
+
+private fun scheduleRecurrenceLabel(value: String): String = when (value) {
+    "hourly" -> "A cada hora"
+    "daily" -> "Diário"
+    "weekly" -> "Semanal"
+    "monthly" -> "Mensal"
+    "yearly" -> "Anual"
+    else -> "Uma vez"
+}
+
+private fun scheduleTargetLabel(value: String, isOwner: Boolean): String = when (value) {
+    "users" -> if (isOwner) "Admins" else "Usuários"
+    "groups" -> "Grupos"
+    else -> "Todos"
+}
+
 @Composable private fun ScheduleCard(schedule: NativeSchedule, data: NativeSchedulesData, onEdit: () -> Unit, onToggle: () -> Unit, onDelete: () -> Unit, onTimeline: () -> Unit) {
-    val names = when (schedule.targetType) { "all" -> "Todos os usuários"; "users" -> "${schedule.targetIds.size} usuário(s)"; else -> "${schedule.targetIds.size} grupo(s)" }
+    val names = when (schedule.targetType) { "all" -> "Todos os destinatários"; "users" -> "${schedule.targetIds.size} destinatário(s)"; else -> "${schedule.targetIds.size} grupo(s)" }
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) { Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(schedule.title, style = MaterialTheme.typography.titleMedium)
-            Text(if (schedule.isActive) "Ativo" else "Pausado", color = if (schedule.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            Text(if (schedule.isActive) "Ativo" else "Pausado", color = if (schedule.isActive) Pwa.Green else MaterialTheme.colorScheme.error)
         }
         Text(schedule.content, maxLines = 3)
-        Text("${schedule.scheduledFor ?: "Data não informada"} • ${schedule.recurrence} • prioridade ${schedule.priority}", style = MaterialTheme.typography.bodySmall)
+        Text("${nativeScheduleDisplayDate(schedule.scheduledFor)} • ${scheduleRecurrenceLabel(schedule.recurrence)} • ${schedulePriorityLabel(schedule.priority)}", style = MaterialTheme.typography.bodySmall)
         Text("Destinatários: $names", style = MaterialTheme.typography.bodySmall)
         schedule.lastRunStatus?.let { Text("Última execução: $it${schedule.lastRunMessage?.let { m -> " — $m" } ?: ""}", style = MaterialTheme.typography.bodySmall) }
         PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
@@ -122,42 +169,72 @@ internal fun NativeSchedulesContent(
     } }
 }
 
-@Composable private fun ScheduleEditor(schedule: NativeSchedule?, data: NativeSchedulesData, onDismiss: () -> Unit, onCreate: (String, String, String, String, Set<Long>, String, String, String?) -> Unit, onUpdate: (Long, String, String, String, String, Set<Long>, String, String, String?, Boolean?) -> Unit) {
+@Composable private fun ScheduleEditor(schedule: NativeSchedule?, data: NativeSchedulesData, isOwner: Boolean, onDismiss: () -> Unit, onCreate: (String, String, String, String, Set<Long>, String, String, String?) -> Unit, onUpdate: (Long, String, String, String, String, Set<Long>, String, String, String?, Boolean?) -> Unit) {
     var title by remember(schedule?.id) { mutableStateOf(schedule?.title.orEmpty()) }
     var content by remember(schedule?.id) { mutableStateOf(schedule?.content.orEmpty()) }
     var priority by remember(schedule?.id) { mutableStateOf(schedule?.priority ?: "normal") }
     var targetType by remember(schedule?.id) { mutableStateOf(schedule?.targetType ?: "all") }
     var targetIds by remember(schedule?.id) { mutableStateOf(schedule?.targetIds?.toSet() ?: emptySet()) }
     var recurrence by remember(schedule?.id) { mutableStateOf(schedule?.recurrence ?: "none") }
-    var date by remember(schedule?.id) { mutableStateOf(schedule?.scheduledFor?.take(16).orEmpty()) }
+    // Convert UTC ISO from server into local system timezone so editing never shifts the schedule time.
+    var date by remember(schedule?.id) { mutableStateOf(nativeScheduleLocalInput(schedule?.scheduledFor)) }
     var segment by remember(schedule?.id) { mutableStateOf(schedule?.feedbackSegment ?: "generic") }
-    val options: List<NativeScheduleTarget> = if (targetType == "users") data.users else data.groups
+    var targetSearch by remember(schedule?.id) { mutableStateOf("") }
+    var templatesOpen by remember(schedule?.id) { mutableStateOf(false) }
+    val options: List<NativeScheduleTarget> = (if (targetType == "users") data.users else data.groups).filter {
+        val q = targetSearch.trim().lowercase()
+        q.isBlank() || "${it.name} ${it.detail.orEmpty()}".lowercase().contains(q)
+    }
+    val targetChoices = if (isOwner) listOf("all", "users") else listOf("all", "users", "groups")
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (schedule == null) "Novo agendamento" else "Editar agendamento") }, text = {
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (data.templates.isNotEmpty()) {
+                OutlinedButton(onClick = { templatesOpen = !templatesOpen }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (templatesOpen) "Ocultar modelos" else "Usar modelo de marketing")
+                }
+                if (templatesOpen) {
+                    data.templates.take(10).forEach { tpl ->
+                        Card(onClick = {
+                            title = tpl.title
+                            content = tpl.body
+                            segment = tpl.segment
+                            templatesOpen = false
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(tpl.title, style = MaterialTheme.typography.titleSmall)
+                                Text(tpl.body, maxLines = 2, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
             OutlinedTextField(title, { title = it }, label = { Text("Título") }, singleLine = true)
             OutlinedTextField(content, { content = it }, label = { Text("Conteúdo") }, minLines = 3)
             Text("Prioridade")
-            ChoiceRow(listOf("normal", "important", "urgent"), priority) { priority = it }
+            ChoiceRow(listOf("normal", "important", "urgent"), priority, ::schedulePriorityLabel) { priority = it }
             Text("Destinatários")
-            ChoiceRow(listOf("all", "users", "groups"), targetType) { targetType = it; targetIds = emptySet() }
-            if (targetType != "all") options.forEach { target -> Row { Checkbox(targetIds.contains(target.id), { checked -> targetIds = if (checked) targetIds + target.id else targetIds - target.id }); Text(target.name, modifier = Modifier.padding(top = 12.dp)) } }
-            if (targetType != "all" && options.isEmpty()) Text("Nenhum destino disponível no seu escopo.", style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(date, { date = it }, label = { Text("Data e hora (AAAA-MM-DDTHH:MM)") }, singleLine = true)
+            ChoiceRow(targetChoices, targetType, { scheduleTargetLabel(it, isOwner) }) { targetType = it; targetIds = emptySet(); targetSearch = "" }
+            if (targetType != "all") {
+                OutlinedTextField(targetSearch, { targetSearch = it }, label = { Text("Filtrar destinatários") }, singleLine = true)
+                options.forEach { target -> Row { Checkbox(targetIds.contains(target.id), { checked -> targetIds = if (checked) targetIds + target.id else targetIds - target.id }); Text(target.name, modifier = Modifier.padding(top = 12.dp)) } }
+                if (options.isEmpty()) Text("Nenhum destino disponível no seu escopo.", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedTextField(date, { date = it }, label = { Text("Data e hora local (AAAA-MM-DDTHH:MM)") }, singleLine = true)
             Text("Recorrência")
-            ChoiceRow(listOf("none", "hourly", "daily", "weekly", "monthly", "yearly"), recurrence) { recurrence = it }
+            ChoiceRow(listOf("none", "hourly", "daily", "weekly", "monthly", "yearly"), recurrence, ::scheduleRecurrenceLabel) { recurrence = it }
             Text("Segmento")
-            ChoiceRow(data.feedbackSegments, segment) { segment = it }
+            ChoiceRow(data.feedbackSegments, segment, { it }) { segment = it }
         }
     }, confirmButton = { TextButton(enabled = title.isNotBlank() && content.isNotBlank() && date.isNotBlank() && (targetType == "all" || targetIds.isNotEmpty()), onClick = { if (schedule == null) onCreate(title.trim(), content.trim(), priority, targetType, targetIds, recurrence, date, segment) else onUpdate(schedule.id, title.trim(), content.trim(), priority, targetType, targetIds, recurrence, date, segment, null); onDismiss() }) { Text("Salvar") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } })
 }
 
-@Composable private fun ChoiceRow(values: List<String>, selected: String, onSelect: (String) -> Unit) {
+@Composable private fun ChoiceRow(values: List<String>, selected: String, labelOf: (String) -> String, onSelect: (String) -> Unit) {
     PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
         values.forEach { value ->
-            if (selected == value) PwaPrimaryButton(value, onClick = { onSelect(value) })
-            else PwaOutlineButton(value, onClick = { onSelect(value) })
+            if (selected == value) PwaPrimaryButton(labelOf(value), onClick = { onSelect(value) })
+            else PwaOutlineButton(labelOf(value), onClick = { onSelect(value) })
         }
     }
 }
 
-@Composable private fun TimelineDialog(data: NativeSchedulesData, onClose: () -> Unit) { AlertDialog(onDismissRequest = onClose, title = { Text("Timeline do agendamento") }, text = { Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { if (data.timeline.isEmpty()) Text("Carregando timeline…") else data.timeline.forEach { item -> Card(modifier = Modifier.fillMaxWidth()) { Column(modifier = Modifier.padding(10.dp)) { Text(item.title, style = MaterialTheme.typography.titleSmall); item.at?.let { Text(it, style = MaterialTheme.typography.bodySmall) }; item.description?.let { Text(it) } } } } } }, confirmButton = { TextButton(onClick = onClose) { Text("Fechar") } }) }
+@Composable private fun TimelineDialog(data: NativeSchedulesData, onClose: () -> Unit) { AlertDialog(onDismissRequest = onClose, title = { Text("Timeline do agendamento") }, text = { Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { if (data.timeline.isEmpty()) Text("Carregando timeline…") else data.timeline.forEach { item -> Card(modifier = Modifier.fillMaxWidth()) { Column(modifier = Modifier.padding(10.dp)) { Text(item.title, style = MaterialTheme.typography.titleSmall); item.at?.let { Text(nativeScheduleDisplayDate(it), style = MaterialTheme.typography.bodySmall) }; item.description?.let { Text(it) } } } } } }, confirmButton = { TextButton(onClick = onClose) { Text("Fechar") } }) }

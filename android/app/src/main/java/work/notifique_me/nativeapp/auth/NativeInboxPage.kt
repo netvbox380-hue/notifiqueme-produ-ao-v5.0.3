@@ -33,6 +33,7 @@ internal data class NativeInboxItem(
     val feedbackAt: Date? = null,
     val feedbackSegment: String? = null,
     val feedbackOptions: List<NativeInboxFeedbackOption> = emptyList(),
+    val attachmentCount: Int = 0,
 )
 
 internal data class NativeInboxAttachment(
@@ -97,6 +98,8 @@ internal data class NativeInboxPage(
             val feedback = row.optString("feedback").takeUnless {
                 row.isNull("feedback") || it.isBlank() || it == "null"
             }
+            val attachmentsCount = row.optJSONArray("attachments")?.length()
+                ?: row.optInt("attachmentCount", 0)
             return NativeInboxItem(
                 deliveryId = deliveryId,
                 notificationId = notificationId,
@@ -115,6 +118,7 @@ internal data class NativeInboxPage(
                     row.isNull("feedbackSegment") || it.isBlank() || it == "null"
                 },
                 feedbackOptions = options,
+                attachmentCount = attachmentsCount,
             )
         }
 

@@ -43,6 +43,12 @@ internal object NativeInboxSyncScheduler {
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_WORK_NAME)
     }
 
+    fun cancelAll(context: Context) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        wm.cancelUniqueWork(UNIQUE_WORK_NAME)
+        wm.cancelUniqueWork(PERIODIC_WORK_NAME)
+    }
+
     fun enqueue(context: Context) {
         val request = OneTimeWorkRequestBuilder<NativeInboxSyncWorker>()
             .setConstraints(

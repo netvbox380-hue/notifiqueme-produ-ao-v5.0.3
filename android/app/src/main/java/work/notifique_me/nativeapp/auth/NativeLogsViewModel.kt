@@ -116,7 +116,7 @@ internal class NativeLogsViewModel(application: Application) : AndroidViewModel(
         tenantId = row.optLong("tenantId"),
         createdByAdminId = row.optLong("createdByAdminId"),
         userId = row.longOrNull("userId"),
-        action = row.optString("action").ifBlank { "Ação não informada" },
+        action = row.stringOrNull("action") ?: "Ação não informada",
         entityType = row.stringOrNull("entityType"),
         entityId = row.longOrNull("entityId"),
         details = row.stringOrNull("details"),

@@ -32,7 +32,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import work.notifique_me.nativeapp.auth.nativeScheduleDisplayDate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -131,22 +137,39 @@ private fun NotifiqueMeApp(
     val ownerTenantsState by ownerTenantsModel.state.collectAsStateWithLifecycle()
     val ownerTenants = (ownerTenantsState as? NativeOwnerTenantsState.Loaded)?.tenants.orEmpty()
     var ownerTenantId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var composePrefillUserId by rememberSaveable { mutableStateOf<Long?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
-    DisposableEffect(billingModel, context) {
+    DisposableEffect(billingModel, model, context) {
         billingModel.onCheckoutUrl = { raw ->
             val uri = runCatching { Uri.parse(raw) }.getOrNull()
             if (uri != null && uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.userInfo == null) {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
             }
         }
-        onDispose { billingModel.onCheckoutUrl = null }
+        billingModel.onBrandingUpdated = { model.refreshShell() }
+        onDispose {
+            billingModel.onCheckoutUrl = null
+            billingModel.onBrandingUpdated = null
+        }
+    }
+
+    val signedInUser = state as? AuthScreenState.SignedIn
+    val signedInRole = signedInUser?.role
+    val signedInIdentity = signedInUser?.let { "${it.userId}:${it.role}" }
+
+    DisposableEffect(adminModel, messagesModel, signedInRole, ownerTenantId) {
+        adminModel.onNotificationSent = {
+            if (signedInRole == "owner") messagesModel.refresh(ownerTenantId)
+            else messagesModel.refresh()
+        }
+        onDispose { adminModel.onNotificationSent = null }
     }
 
     // Inbox refresh depends on account identity/role, not transient installation-status
     // messages. This prevents unrelated auth UI updates from issuing duplicate API requests.
-    val inboxIdentity = (state as? AuthScreenState.SignedIn)?.copy(installationStatus = null)
+    val inboxIdentity = signedInUser?.copy(installationStatus = null)
     LaunchedEffect(inboxIdentity) {
         if (inboxIdentity?.role == "user") {
             NativeInboxSyncScheduler.ensurePeriodic(context)
@@ -156,19 +179,20 @@ private fun NotifiqueMeApp(
             inboxModel.clear()
         }
     }
-    val signedInRole = (state as? AuthScreenState.SignedIn)?.role
-    LaunchedEffect(signedInRole) {
+    LaunchedEffect(signedInIdentity) {
         if (signedInRole in setOf("admin", "owner", "reseller")) model.refreshDashboard()
         else model.clearDashboard()
     }
     // Brand, plan strip and plan-gated navigation come from tenant.getSubscription,
     // exactly like DashboardLayout.tsx in the PWA.
-    LaunchedEffect(signedInRole) {
+    LaunchedEffect(signedInIdentity) {
         if (signedInRole != null && signedInRole != "user") model.refreshShell() else model.clearShell()
     }
     // PWA Notifications.tsx / Schedule.tsx: the owner picks a tenant (default: the first
     // one returned by superadmin.listTenants) and every procedure receives that tenantId.
-    LaunchedEffect(signedInRole) {
+    LaunchedEffect(signedInIdentity) {
+        ownerTenantId = null
+        composePrefillUserId = null
         if (signedInRole == "owner") ownerTenantsModel.refresh() else ownerTenantsModel.clear()
     }
     LaunchedEffect(ownerTenantsState, signedInRole) {
@@ -176,21 +200,21 @@ private fun NotifiqueMeApp(
             ownerTenantId = ownerTenants.firstOrNull()?.id
         }
     }
-    LaunchedEffect(signedInRole, ownerTenantId) {
+    LaunchedEffect(signedInIdentity, ownerTenantId) {
         when {
             signedInRole == "admin" -> messagesModel.refresh()
             signedInRole == "owner" && ownerTenantId != null -> messagesModel.refresh(ownerTenantId)
             else -> messagesModel.clear()
         }
     }
-    LaunchedEffect(signedInRole) {
+    LaunchedEffect(signedInIdentity) {
         if (signedInRole == "owner" || signedInRole == "reseller") {
             managementModel.refresh(requireNotNull(signedInRole))
         } else {
             managementModel.clear()
         }
     }
-    LaunchedEffect(signedInRole, ownerTenantId) {
+    LaunchedEffect(signedInIdentity, ownerTenantId) {
         // The composer is reachable from Conversas for admin and owner; the owner variant sends
         // to the selected tenant's admins, so it needs the tenant id before loading destinations.
         when {
@@ -199,28 +223,31 @@ private fun NotifiqueMeApp(
             else -> adminModel.clear()
         }
     }
-    LaunchedEffect(signedInRole, ownerTenantId) {
+    LaunchedEffect(signedInIdentity, ownerTenantId) {
         when {
             signedInRole == "admin" -> schedulesModel.refresh()
             signedInRole == "owner" && ownerTenantId != null -> schedulesModel.refresh(ownerTenantId)
             else -> schedulesModel.clear()
         }
     }
-    LaunchedEffect(signedInRole) {
+    LaunchedEffect(signedInIdentity) {
         if (signedInRole == "admin") logsModel.refresh() else logsModel.clear()
     }
-    LaunchedEffect(signedInRole) {
-        if (signedInRole == "admin") securityModel.refresh() else securityModel.clear()
+    LaunchedEffect(signedInIdentity) {
+        // Security is available to every protected admin profile (admin, owner, reseller).
+        if (signedInRole in setOf("admin", "owner", "reseller")) securityModel.refresh() else securityModel.clear()
     }
-    LaunchedEffect(signedInRole) {
+    LaunchedEffect(signedInIdentity, ownerTenantId) {
         // marketing.list supports owner (global templates) and admin; reseller has its own area.
-        if (signedInRole == "admin" || signedInRole == "owner") marketingModel.refresh() else marketingModel.clear()
+        if (signedInRole == "admin" || signedInRole == "owner") {
+            marketingModel.refresh(signedInRole, if (signedInRole == "owner") ownerTenantId else null)
+        } else marketingModel.clear()
     }
-    LaunchedEffect(signedInRole) {
+    LaunchedEffect(signedInIdentity) {
         // tenant.getSubscription returns the super-admin shell for owner; billing.* stays admin-only.
         if (signedInRole == "admin" || signedInRole == "owner") billingModel.refresh() else billingModel.clear()
     }
-    LaunchedEffect(signedInRole) {
+    LaunchedEffect(signedInIdentity) {
         if (signedInRole == "admin") referralsModel.refresh() else referralsModel.clear()
     }
     LaunchedEffect(inboxState) {
@@ -231,16 +258,13 @@ private fun NotifiqueMeApp(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
-                    if (model.state.value is AuthScreenState.SignedIn || model.state.value is AuthScreenState.Blocked) {
-                        model.restore()
-                    }
+                    // Revalidate silently in the background so returning from system file/image
+                    // pickers never unmounts the signed-in UI or wipes unsaved composer attachments.
+                    model.revalidateIfSignedIn()
                     when ((model.state.value as? AuthScreenState.SignedIn)?.role) {
                         "user" -> inboxModel.refresh()
-                        "admin" -> { messagesModel.refresh(); adminModel.refresh() }
-                        "owner" -> {
-                            messagesModel.refresh(ownerTenantId)
-                            ownerTenantId?.let { adminModel.refresh(it) }
-                        }
+                        "admin" -> messagesModel.refresh()
+                        "owner" -> ownerTenantId?.let { messagesModel.refresh(it) }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -287,7 +311,24 @@ private fun NotifiqueMeApp(
         onAuthorize = model::authorize,
         onCancel = model::cancelChallenge,
         onRetry = model::restore,
-            onLogout = { inboxModel.clear(); messagesModel.clear(); managementModel.clear(); adminModel.clear(); schedulesModel.clear(); logsModel.clear(); securityModel.clear(); marketingModel.clear(); billingModel.clear(); referralsModel.clear(); model.clearShell(); model.logout() },
+        onLogout = {
+            ownerTenantId = null
+            composePrefillUserId = null
+            ownerTenantsModel.clear()
+            model.clearDashboard()
+            inboxModel.clear()
+            messagesModel.clear()
+            managementModel.clear()
+            adminModel.clear()
+            schedulesModel.clear()
+            logsModel.clear()
+            securityModel.clear()
+            marketingModel.clear()
+            billingModel.clear()
+            referralsModel.clear()
+            model.clearShell()
+            model.logout()
+        },
         notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
         inboxState = inboxState,
         dashboardState = dashboardState,
@@ -316,13 +357,18 @@ private fun NotifiqueMeApp(
         onManagementUpdateTenant = { id, name, plan, status, brandName, color, phone, pix, mp -> signedInRole?.let { managementModel.updateTenant(it, id, name, plan, status, brandName, color, phone, pix, mp) } },
         onManagementUploadLogo = { tenantId, filename, mimeType, fileData -> signedInRole?.let { managementModel.uploadLogo(it, tenantId, filename, mimeType, fileData) } },
         onManagementSetTenantExpiry = { id, expiresAt -> signedInRole?.let { managementModel.setTenantExpiry(it, id, expiresAt) } },
-        onManagementCreateAdmin = { name, tenantId, login, password, email -> signedInRole?.let { managementModel.createAdmin(it, name, tenantId, login, password, email) } },
+        onManagementCreateAdmin = { name, tenantId, login, password, email, targetRole -> signedInRole?.let { managementModel.createAdmin(it, name, tenantId, login, password, email, targetRole) } },
         onManagementUpdateAdmin = { id, name, email, tenantId, targetRole -> signedInRole?.let { managementModel.updateAdmin(it, id, name, email, tenantId, targetRole) } },
         onManagementDeleteAdmin = { id -> signedInRole?.let { managementModel.deleteAdmin(it, id) } },
         onManagementResetAdminPassword = { id, password -> signedInRole?.let { managementModel.resetAdminPassword(it, id, password) } },
-        onAdminRefresh = { adminModel.refresh() },
+        onManagementError = managementModel::reportError,
+        onAdminRefresh = {
+            if (signedInRole == "owner") adminModel.refresh(ownerTenantId)
+            else adminModel.refresh()
+        },
         onAdminCreateUser = adminModel::createUser,
         onAdminUpdateUser = adminModel::updateUser,
+        onAdminResetUserPassword = adminModel::resetUserPassword,
         onAdminDeleteUser = adminModel::deleteUser,
         onAdminCreateGroup = adminModel::createGroup,
         onAdminUpdateGroup = adminModel::updateGroup,
@@ -335,6 +381,7 @@ private fun NotifiqueMeApp(
         onAdminSendNotification = adminModel::sendNotification,
         onAdminUploadAttachment = adminModel::uploadAttachment,
         onAdminRemoveAttachment = adminModel::removeAttachment,
+        onAdminUploadError = adminModel::reportUploadError,
         schedulesState = schedulesState,
         onSchedulesRefresh = {
             when (signedInRole) {
@@ -359,19 +406,34 @@ private fun NotifiqueMeApp(
         onSecurityRegenerateKey = securityModel::regenerateKey,
         onSecurityHideGeneratedKey = securityModel::hideGeneratedKey,
         marketingState = marketingState,
-        onMarketingRefresh = marketingModel::refresh,
+        onMarketingRefresh = {
+            if (signedInRole == "admin" || signedInRole == "owner") {
+                marketingModel.refresh(signedInRole, if (signedInRole == "owner") ownerTenantId else null)
+            }
+        },
         onMarketingSelectSegment = marketingModel::selectFeedbackSegment,
         onMarketingCreateTemplate = marketingModel::createTemplate,
         onMarketingDuplicateTemplate = marketingModel::duplicateTemplate,
         onMarketingRemoveTemplate = marketingModel::removeTemplate,
         onMarketingSaveFeedback = marketingModel::saveFeedback,
+        onMarketingSelectAdmin = marketingModel::selectAdmin,
+        onMarketingSaveAdminSegments = marketingModel::saveAdminSegments,
+        onMarketingInstallDefaultFeedbackPresets = marketingModel::installDefaultFeedbackPresets,
         billingState = billingState,
         onBillingRefresh = billingModel::refresh,
         onBillingPlanCheckout = billingModel::createPlanCheckout,
         onBillingCreditCheckout = billingModel::createCreditCheckout,
+        onBillingUpdateBranding = billingModel::updateBranding,
+        onBillingUploadLogo = billingModel::uploadLogo,
+        onBillingBrandingError = billingModel::reportError,
         shellInfo = shellInfo,
         referralsState = referralsState,
         onReferralsRefresh = referralsModel::refresh,
+        onReferralsConfirmManual = referralsModel::confirmManual,
+        onReferralsCancelManual = referralsModel::cancelManual,
+        onReferralsSetRewardStatus = referralsModel::setRewardStatus,
+        prefillUserId = composePrefillUserId,
+        onSetPrefillUserId = { composePrefillUserId = it },
         ownerTenants = ownerTenants,
         selectedTenantId = ownerTenantId,
         onSelectTenant = { ownerTenantId = it },
@@ -431,13 +493,15 @@ internal fun AuthContent(
     onManagementUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onManagementUploadLogo: (Long, String, String, String) -> Unit = { _, _, _, _ -> },
     onManagementSetTenantExpiry: (Long, String?) -> Unit = { _, _ -> },
-    onManagementCreateAdmin: (String, Long?, String, String, String?) -> Unit = { _, _, _, _, _ -> },
+    onManagementCreateAdmin: (String, Long?, String, String, String?, String) -> Unit = { _, _, _, _, _, _ -> },
     onManagementUpdateAdmin: (Long, String?, String?, Long?, String?) -> Unit = { _, _, _, _, _ -> },
     onManagementDeleteAdmin: (Long) -> Unit = {},
     onManagementResetAdminPassword: (Long, String) -> Unit = { _, _ -> },
+    onManagementError: (String) -> Unit = {},
     onAdminRefresh: () -> Unit = {},
     onAdminCreateUser: (String, String, String, String?, Long?) -> Unit = { _, _, _, _, _ -> },
-    onAdminUpdateUser: (Long, String, String?) -> Unit = { _, _, _ -> },
+    onAdminUpdateUser: (Long, String, String?, Boolean?, String?) -> Unit = { _, _, _, _, _ -> },
+    onAdminResetUserPassword: (Long, String) -> Unit = { _, _ -> },
     onAdminDeleteUser: (Long) -> Unit = {},
     onAdminCreateGroup: (String, String?) -> Unit = { _, _ -> },
     onAdminUpdateGroup: (Long, String, String?) -> Unit = { _, _, _ -> },
@@ -447,9 +511,10 @@ internal fun AuthContent(
     onAdminLoadUserGroups: (Long) -> Unit = {},
     onAdminSaveUserGroups: (Long, Set<Long>) -> Unit = { _, _ -> },
     onAdminClearMembers: () -> Unit = {},
-    onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>) -> Unit = { _, _, _, _, _, _ -> },
+    onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
     onAdminRemoveAttachment: (Long) -> Unit = {},
+    onAdminUploadError: (String) -> Unit = {},
     onSchedulesRefresh: () -> Unit = {},
     onSchedulesCreate: (String, String, String, String, Set<Long>, String, String, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSchedulesUpdate: (Long, String, String, String, String, Set<Long>, String, String, String?, Boolean?) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
@@ -471,9 +536,15 @@ internal fun AuthContent(
     onMarketingDuplicateTemplate: (Long) -> Unit = {},
     onMarketingRemoveTemplate: (Long) -> Unit = {},
     onMarketingSaveFeedback: (List<work.notifique_me.nativeapp.auth.NativeFeedbackPreset>) -> Unit = {},
+    onMarketingSelectAdmin: (Long) -> Unit = {},
+    onMarketingSaveAdminSegments: (Long, Set<String>) -> Unit = { _, _ -> },
+    onMarketingInstallDefaultFeedbackPresets: () -> Unit = {},
     onBillingRefresh: () -> Unit = {},
     onBillingPlanCheckout: (String) -> Unit = {},
     onBillingCreditCheckout: (String) -> Unit = {},
+    onBillingUpdateBranding: (String?, String?, String?, String?, String?) -> Unit = { _, _, _, _, _ -> },
+    onBillingUploadLogo: (String, String, String) -> Unit = { _, _, _ -> },
+    onBillingBrandingError: (String) -> Unit = {},
     onAdminSectionChanged: (String) -> Unit = {},
     onInboxRefresh: () -> Unit = {},
     onInboxMarkRead: (Long) -> Unit = {},
@@ -494,6 +565,11 @@ internal fun AuthContent(
     shellInfo: NativeShellInfo? = null,
     referralsState: work.notifique_me.nativeapp.auth.NativeReferralsUiState = work.notifique_me.nativeapp.auth.NativeReferralsUiState.Hidden,
     onReferralsRefresh: () -> Unit = {},
+    onReferralsConfirmManual: (Long, String, Int?, String?) -> Unit = { _, _, _, _ -> },
+    onReferralsCancelManual: (Long, String?) -> Unit = { _, _ -> },
+    onReferralsSetRewardStatus: (Long, String, String?) -> Unit = { _, _, _ -> },
+    prefillUserId: Long? = null,
+    onSetPrefillUserId: (Long?) -> Unit = {},
     ownerTenants: List<NativeOwnerTenant> = emptyList(),
     selectedTenantId: Long? = null,
     onSelectTenant: (Long) -> Unit = {},
@@ -537,9 +613,13 @@ internal fun AuthContent(
                 return@Scaffold
             }
             val landing = if (user != null) nativeLandingPage(user.role) else NativePage.Dashboard
-            var currentPage by rememberSaveable(user?.role) { mutableStateOf(landing) }
+            var currentPage by rememberSaveable(user?.userId, user?.role) { mutableStateOf(landing) }
             val navItems = nativeNavItems(user?.role ?: "", shellInfo)
-            LaunchedEffect(user?.role, navItems) {
+            val navigateTo: (NativePage) -> Unit = { target ->
+                currentPage = target
+                onNavigate(target)
+            }
+            LaunchedEffect(user?.userId, user?.role, navItems) {
                 if (user != null && navItems.none { it.page == currentPage }) {
                     currentPage = navItems.firstOrNull()?.page ?: landing
                 }
@@ -550,10 +630,7 @@ internal fun AuthContent(
                 navItems = navItems,
                 selected = currentPage,
                 info = shellInfo,
-                onNavigate = {
-                    currentPage = it
-                    onNavigate(it)
-                },
+                onNavigate = navigateTo,
                 onLogout = onLogout,
             ) { window ->
                 Box(Modifier.fillMaxSize().padding(insets)) {
@@ -600,9 +677,11 @@ internal fun AuthContent(
                                 onManagementUpdateAdmin = onManagementUpdateAdmin,
                                 onManagementDeleteAdmin = onManagementDeleteAdmin,
                                 onManagementResetAdminPassword = onManagementResetAdminPassword,
+                                onManagementError = onManagementError,
                                 onAdminRefresh = onAdminRefresh,
                                 onAdminCreateUser = onAdminCreateUser,
                                 onAdminUpdateUser = onAdminUpdateUser,
+                                onAdminResetUserPassword = onAdminResetUserPassword,
                                 onAdminDeleteUser = onAdminDeleteUser,
                                 onAdminCreateGroup = onAdminCreateGroup,
                                 onAdminUpdateGroup = onAdminUpdateGroup,
@@ -615,6 +694,7 @@ internal fun AuthContent(
                                 onAdminSendNotification = onAdminSendNotification,
                                 onAdminUploadAttachment = onAdminUploadAttachment,
                                 onAdminRemoveAttachment = onAdminRemoveAttachment,
+                                onAdminUploadError = onAdminUploadError,
                                 onSchedulesRefresh = onSchedulesRefresh,
                                 onSchedulesCreate = onSchedulesCreate,
                                 onSchedulesUpdate = onSchedulesUpdate,
@@ -636,12 +716,27 @@ internal fun AuthContent(
                                 onMarketingDuplicateTemplate = onMarketingDuplicateTemplate,
                                 onMarketingRemoveTemplate = onMarketingRemoveTemplate,
                                 onMarketingSaveFeedback = onMarketingSaveFeedback,
+                                onMarketingSelectAdmin = onMarketingSelectAdmin,
+                                onMarketingSaveAdminSegments = onMarketingSaveAdminSegments,
+                                onMarketingInstallDefaultFeedbackPresets = onMarketingInstallDefaultFeedbackPresets,
                                 onBillingRefresh = onBillingRefresh,
                                 onBillingPlanCheckout = onBillingPlanCheckout,
                                 onBillingCreditCheckout = onBillingCreditCheckout,
+                                onBillingUpdateBranding = onBillingUpdateBranding,
+                                onBillingUploadLogo = onBillingUploadLogo,
+                                onBillingBrandingError = onBillingBrandingError,
                                 onAdminSectionChanged = onAdminSectionChanged,
                                 onReferralsRefresh = onReferralsRefresh,
-                                onNavigate = onNavigate,
+                                onReferralsConfirmManual = onReferralsConfirmManual,
+                                onReferralsCancelManual = onReferralsCancelManual,
+                                onReferralsSetRewardStatus = onReferralsSetRewardStatus,
+                                onComposeForUser = { uid ->
+                                    onSetPrefillUserId(uid)
+                                    navigateTo(NativePage.Messages)
+                                },
+                                prefillUserId = prefillUserId,
+                                onPrefillConsumed = { onSetPrefillUserId(null) },
+                                onNavigate = navigateTo,
                             ),
                         )
                     }
@@ -762,11 +857,13 @@ internal fun NativeManagementContent(
     onUpdateTenant: (Long, String?, String?, String?, String?, String?, String?, String?, String?) -> Unit,
     onUploadLogo: (Long, String, String, String) -> Unit,
     onSetTenantExpiry: (Long, String?) -> Unit,
-    onCreateAdmin: (String, Long?, String, String, String?) -> Unit,
+    onCreateAdmin: (String, Long?, String, String, String?, String) -> Unit,
     onUpdateAdmin: (Long, String?, String?, Long?, String?) -> Unit,
     onDeleteAdmin: (Long) -> Unit,
     onResetAdminPassword: (Long, String) -> Unit,
+    onError: (String) -> Unit = {},
 ) {
+    var search by remember { mutableStateOf("") }
     var createOpen by remember { mutableStateOf(false) }
     var createName by remember { mutableStateOf("") }
     var createSlug by remember { mutableStateOf("") }
@@ -785,19 +882,28 @@ internal fun NativeManagementContent(
     var pixKey by remember { mutableStateOf("") }
     var mercadoPagoLink by remember { mutableStateOf("") }
     var logoTenantId by remember { mutableStateOf<Long?>(null) }
+    var dialogValidationError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val mimeType = resolveLogoMime(context, uri) ?: error("Tipo de imagem não identificado")
-            require(mimeType in setOf("image/png", "image/jpeg", "image/webp")) { "Use PNG, JPG ou WebP" }
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Não foi possível ler a imagem")
-            require(bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) { "A logo deve ter no máximo 2 MB" }
-            val filename = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "logo"
-            val tenantId = logoTenantId ?: error("Cliente não selecionado")
-            onUploadLogo(tenantId, filename, mimeType, Base64.encodeToString(bytes, Base64.NO_WRAP))
-        }
+        val targetTenantId = logoTenantId
         logoTenantId = null
+        if (uri == null || targetTenantId == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val mimeType = resolveLogoMime(context, uri) ?: error("Use uma imagem PNG, JPG ou WebP.")
+                    require(mimeType in setOf("image/png", "image/jpeg", "image/webp")) { "Use PNG, JPG ou WebP." }
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("Não foi possível ler a imagem.")
+                    require(bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) { "A logo deve ter no máximo 2 MB." }
+                    val filename = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "logo.png"
+                    Triple(filename, mimeType, Base64.encodeToString(bytes, Base64.NO_WRAP))
+                }
+            }
+            result.onSuccess { (filename, mimeType, b64) -> onUploadLogo(targetTenantId, filename, mimeType, b64) }
+                .onFailure { err -> onError(err.message ?: "Falha ao carregar logo.") }
+        }
     }
     var expiryTenantId by remember { mutableStateOf<Long?>(null) }
     var expiryDate by remember { mutableStateOf("") }
@@ -807,6 +913,7 @@ internal fun NativeManagementContent(
     var adminLogin by remember { mutableStateOf("") }
     var adminPassword by remember { mutableStateOf("") }
     var adminEmail by remember { mutableStateOf("") }
+    var adminRole by remember { mutableStateOf("admin") }
     var resetAdminId by remember { mutableStateOf<Long?>(null) }
     var resetPassword by remember { mutableStateOf("") }
     var deleteAdminId by remember { mutableStateOf<Long?>(null) }
@@ -815,22 +922,38 @@ internal fun NativeManagementContent(
     var editAdminEmail by remember { mutableStateOf("") }
     var editAdminTenantId by remember { mutableStateOf("") }
     var editAdminRole by remember { mutableStateOf("admin") }
+    val loadedTenants = (state as? NativeManagementUiState.Loaded)?.sections
+        ?.firstOrNull { it.title.startsWith("Clientes") }?.rows.orEmpty()
     if (createOpen) AlertDialog(
-        onDismissRequest = { createOpen = false },
+        onDismissRequest = { createOpen = false; dialogValidationError = null },
         title = { Text("Novo cliente") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(createName, { createName = it }, label = { Text("Nome") }, singleLine = true)
-            OutlinedTextField(createSlug, { createSlug = it }, label = { Text("Slug") }, singleLine = true)
-            OutlinedTextField(createPlan, { createPlan = it }, label = { Text("Plano: basic, pro ou enterprise") }, singleLine = true)
-            OutlinedTextField(createMonths, { createMonths = it.filter(Char::isDigit) }, label = { Text("Meses") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        text = { Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(createName, { createName = it; dialogValidationError = null }, label = { Text("Nome") }, singleLine = true)
+            OutlinedTextField(createSlug, { createSlug = it; dialogValidationError = null }, label = { Text("Slug") }, singleLine = true)
+            Text("Plano", style = MaterialTheme.typography.labelMedium)
+            PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                listOf("basic" to "Starter", "pro" to "Pro", "enterprise" to "Business").forEach { (id, label) ->
+                    if (createPlan == id) PwaPrimaryButton(label, onClick = { createPlan = id })
+                    else PwaOutlineButton(label, onClick = { createPlan = id })
+                }
+            }
+            OutlinedTextField(createMonths, { createMonths = it.filter(Char::isDigit); dialogValidationError = null }, label = { Text("Meses") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            dialogValidationError?.let { Text(it, color = Pwa.Primary, style = MaterialTheme.typography.bodySmall) }
         } },
         confirmButton = { Button(onClick = {
             val months = createMonths.toLongOrNull() ?: 0L
-            if (createName.isNotBlank() && createSlug.isNotBlank() && createPlan in setOf("basic", "pro", "enterprise") && months > 0) {
-                onCreateTenant(createName.trim(), createSlug.trim(), createPlan, months); createOpen = false
+            when {
+                createName.isBlank() -> dialogValidationError = "Informe o nome do cliente."
+                createSlug.isBlank() -> dialogValidationError = "Informe o slug."
+                months <= 0 -> dialogValidationError = "Informe pelo menos 1 mês."
+                else -> {
+                    onCreateTenant(createName.trim(), createSlug.trim(), createPlan, months)
+                    createOpen = false
+                    dialogValidationError = null
+                }
             }
         }) { Text("Criar") } },
-        dismissButton = { OutlinedButton(onClick = { createOpen = false }) { Text("Cancelar") } },
+        dismissButton = { OutlinedButton(onClick = { createOpen = false; dialogValidationError = null }) { Text("Cancelar") } },
     )
     renewTenantId?.let { id -> AlertDialog(
         onDismissRequest = { renewTenantId = null }, title = { Text("Renovar cliente") },
@@ -840,18 +963,30 @@ internal fun NativeManagementContent(
     ) }
     deleteTenantId?.let { id -> AlertDialog(
         onDismissRequest = { deleteTenantId = null }, title = { Text("Remover cliente?") },
-        text = { Text("A remoção rebaixa usuários vinculados e não pode ser desfeita pelo aplicativo.") },
+        text = { Text("A remoção rebaixa usuários vinculados, revoga sessões ativas e não pode ser desfeita pelo aplicativo.") },
         confirmButton = { Button(onClick = { onDeleteTenant(id); deleteTenantId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Remover") } },
         dismissButton = { OutlinedButton(onClick = { deleteTenantId = null }) { Text("Cancelar") } },
     ) }
     editTenantId?.let { id -> AlertDialog(
         onDismissRequest = { editTenantId = null }, title = { Text("Editar cliente") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(editName, { editName = it }, label = { Text("Nome (opcional)") }, singleLine = true)
-            OutlinedTextField(editPlan, { editPlan = it }, label = { Text("Plano: basic, pro ou enterprise") }, singleLine = true)
-            OutlinedTextField(editStatus, { editStatus = it }, label = { Text("Status: active, suspended ou expired") }, singleLine = true)
+        text = { Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(editName, { editName = it }, label = { Text("Nome") }, singleLine = true)
+            Text("Plano", style = MaterialTheme.typography.labelMedium)
+            PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                listOf("basic" to "Starter", "pro" to "Pro", "enterprise" to "Business").forEach { (pId, label) ->
+                    if (editPlan == pId) PwaPrimaryButton(label, onClick = { editPlan = pId })
+                    else PwaOutlineButton(label, onClick = { editPlan = pId })
+                }
+            }
+            Text("Status", style = MaterialTheme.typography.labelMedium)
+            PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                listOf("active" to "Ativo", "suspended" to "Suspenso", "expired" to "Expirado").forEach { (sId, label) ->
+                    if (editStatus == sId) PwaPrimaryButton(label, onClick = { editStatus = sId })
+                    else PwaOutlineButton(label, onClick = { editStatus = sId })
+                }
+            }
             OutlinedTextField(brandName, { brandName = it }, label = { Text("Nome da marca") }, singleLine = true)
-            OutlinedTextField(brandColor, { brandColor = it }, label = { Text("Cor primária") }, singleLine = true)
+            OutlinedTextField(brandColor, { brandColor = it }, label = { Text("Cor primária (ex.: #FF0000)") }, singleLine = true)
             OutlinedTextField(supportPhone, { supportPhone = it }, label = { Text("Telefone de suporte") }, singleLine = true)
             OutlinedTextField(pixKey, { pixKey = it }, label = { Text("Chave Pix") }, singleLine = true)
             OutlinedTextField(mercadoPagoLink, { mercadoPagoLink = it }, label = { Text("Link Mercado Pago HTTPS") }, singleLine = true)
@@ -874,54 +1009,102 @@ internal fun NativeManagementContent(
         dismissButton = { OutlinedButton(onClick = { expiryTenantId = null }) { Text("Cancelar") } },
     ) }
     if (createAdminOpen) AlertDialog(
-        onDismissRequest = { createAdminOpen = false }, title = { Text("Novo administrador") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(adminName, { adminName = it }, label = { Text("Nome") }, singleLine = true)
-            OutlinedTextField(adminTenantId, { adminTenantId = it.filter(Char::isDigit) }, label = { Text("ID do tenant") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            OutlinedTextField(adminLogin, { adminLogin = it }, label = { Text("Login") }, singleLine = true)
-            OutlinedTextField(adminPassword, { adminPassword = it }, label = { Text("Senha") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+        onDismissRequest = { createAdminOpen = false; dialogValidationError = null }, title = { Text("Novo administrador") },
+        text = { Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(adminName, { adminName = it; dialogValidationError = null }, label = { Text("Nome") }, singleLine = true)
+            if (managerRole == "owner") {
+                Text("Perfil", style = MaterialTheme.typography.labelMedium)
+                PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                    if (adminRole == "admin") PwaPrimaryButton("Admin", onClick = { adminRole = "admin" }) else PwaOutlineButton("Admin", onClick = { adminRole = "admin" })
+                    if (adminRole == "reseller") PwaPrimaryButton("Revenda", onClick = { adminRole = "reseller" }) else PwaOutlineButton("Revenda", onClick = { adminRole = "reseller" })
+                }
+            }
+            if (adminRole != "reseller") {
+                if (loadedTenants.isNotEmpty()) {
+                    Text("Selecionar cliente:", style = MaterialTheme.typography.labelMedium)
+                    PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                        loadedTenants.forEach { t ->
+                            val selected = adminTenantId == t.id.toString()
+                            if (selected) PwaPrimaryButton("${t.title} (#${t.id})", onClick = { adminTenantId = t.id.toString() })
+                            else PwaOutlineButton("${t.title} (#${t.id})", onClick = { adminTenantId = t.id.toString() })
+                        }
+                    }
+                }
+                OutlinedTextField(adminTenantId, { adminTenantId = it.filter(Char::isDigit); dialogValidationError = null }, label = { Text("ID do tenant") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+            OutlinedTextField(adminLogin, { adminLogin = it; dialogValidationError = null }, label = { Text("Login") }, singleLine = true)
+            OutlinedTextField(adminPassword, { adminPassword = it; dialogValidationError = null }, label = { Text("Senha (mín. 4 caracteres)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
             OutlinedTextField(adminEmail, { adminEmail = it }, label = { Text("E-mail opcional") }, singleLine = true)
+            dialogValidationError?.let { Text(it, color = Pwa.Primary, style = MaterialTheme.typography.bodySmall) }
         } },
         confirmButton = { Button(onClick = {
             val tenantId = adminTenantId.toLongOrNull()
-            if (adminName.isNotBlank() && tenantId != null && adminLogin.isNotBlank() && adminPassword.length >= 4) {
-                onCreateAdmin(adminName.trim(), tenantId, adminLogin.trim(), adminPassword, adminEmail.trim().ifBlank { null }); createAdminOpen = false
+            when {
+                adminName.isBlank() -> dialogValidationError = "Informe o nome."
+                adminRole != "reseller" && tenantId == null -> dialogValidationError = "Selecione ou informe o ID do tenant."
+                adminLogin.trim().length < 3 -> dialogValidationError = "O login deve ter pelo menos 3 caracteres."
+                adminPassword.length < 4 -> dialogValidationError = "A senha deve ter pelo menos 4 caracteres."
+                else -> {
+                    onCreateAdmin(adminName.trim(), if (adminRole == "reseller") null else tenantId, adminLogin.trim(), adminPassword, adminEmail.trim().ifBlank { null }, adminRole)
+                    createAdminOpen = false
+                    dialogValidationError = null
+                }
             }
         }) { Text("Criar") } },
-        dismissButton = { OutlinedButton(onClick = { createAdminOpen = false }) { Text("Cancelar") } },
+        dismissButton = { OutlinedButton(onClick = { createAdminOpen = false; dialogValidationError = null }) { Text("Cancelar") } },
     )
     editAdminId?.let { id -> AlertDialog(
-        onDismissRequest = { editAdminId = null }, title = { Text("Editar administrador") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(editAdminName, { editAdminName = it }, label = { Text("Nome") }, singleLine = true)
-            OutlinedTextField(editAdminEmail, { editAdminEmail = it }, label = { Text("E-mail") }, singleLine = true)
+        onDismissRequest = { editAdminId = null; dialogValidationError = null }, title = { Text("Editar administrador") },
+        text = { Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(editAdminName, { editAdminName = it; dialogValidationError = null }, label = { Text("Nome") }, singleLine = true)
+            OutlinedTextField(editAdminEmail, { editAdminEmail = it }, label = { Text("E-mail opcional") }, singleLine = true)
             if (managerRole == "owner") {
-                OutlinedTextField(editAdminRole, { editAdminRole = it.lowercase() }, label = { Text("Perfil: admin ou reseller") }, singleLine = true)
+                Text("Perfil", style = MaterialTheme.typography.labelMedium)
+                PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                    if (editAdminRole == "admin") PwaPrimaryButton("Admin", onClick = { editAdminRole = "admin" }) else PwaOutlineButton("Admin", onClick = { editAdminRole = "admin" })
+                    if (editAdminRole == "reseller") PwaPrimaryButton("Revenda", onClick = { editAdminRole = "reseller" }) else PwaOutlineButton("Revenda", onClick = { editAdminRole = "reseller" })
+                }
             }
             if (editAdminRole != "reseller") {
-                OutlinedTextField(editAdminTenantId, { editAdminTenantId = it.filter(Char::isDigit) }, label = { Text("ID do tenant") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (loadedTenants.isNotEmpty()) {
+                    Text("Selecionar cliente:", style = MaterialTheme.typography.labelMedium)
+                    PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                        loadedTenants.forEach { t ->
+                            val selected = editAdminTenantId == t.id.toString()
+                            if (selected) PwaPrimaryButton("${t.title} (#${t.id})", onClick = { editAdminTenantId = t.id.toString() })
+                            else PwaOutlineButton("${t.title} (#${t.id})", onClick = { editAdminTenantId = t.id.toString() })
+                        }
+                    }
+                }
+                OutlinedTextField(editAdminTenantId, { editAdminTenantId = it.filter(Char::isDigit); dialogValidationError = null }, label = { Text("ID do tenant") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
+            dialogValidationError?.let { Text(it, color = Pwa.Primary, style = MaterialTheme.typography.bodySmall) }
         } },
         confirmButton = { Button(onClick = {
             val targetRole = editAdminRole.takeIf { managerRole == "owner" && it in setOf("admin", "reseller") }
                 ?: if (managerRole == "reseller") "admin" else null
             val tenantId = editAdminTenantId.toLongOrNull().takeIf { editAdminRole != "reseller" }
-            if (editAdminName.isNotBlank() && (editAdminRole == "reseller" || tenantId != null) && targetRole != null) {
-                onUpdateAdmin(id, editAdminName.trim(), editAdminEmail.trim().ifBlank { null }, tenantId, targetRole)
-                editAdminId = null
+            when {
+                editAdminName.isBlank() -> dialogValidationError = "Informe o nome."
+                editAdminRole != "reseller" && tenantId == null -> dialogValidationError = "Informe o ID do tenant."
+                targetRole != null -> {
+                    onUpdateAdmin(id, editAdminName.trim(), editAdminEmail.trim().ifBlank { null }, tenantId, targetRole)
+                    editAdminId = null
+                    dialogValidationError = null
+                }
             }
         }) { Text("Salvar") } },
-        dismissButton = { OutlinedButton(onClick = { editAdminId = null }) { Text("Cancelar") } },
+        dismissButton = { OutlinedButton(onClick = { editAdminId = null; dialogValidationError = null }) { Text("Cancelar") } },
     ) }
     resetAdminId?.let { id -> AlertDialog(
         onDismissRequest = { resetAdminId = null }, title = { Text("Redefinir senha") },
-        text = { OutlinedTextField(resetPassword, { resetPassword = it }, label = { Text("Nova senha") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) },
+        text = { OutlinedTextField(resetPassword, { resetPassword = it }, label = { Text("Nova senha (mín. 4 caracteres)") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) },
         confirmButton = { Button(onClick = { if (resetPassword.length >= 4) { onResetAdminPassword(id, resetPassword); resetAdminId = null } }) { Text("Salvar") } },
         dismissButton = { OutlinedButton(onClick = { resetAdminId = null }) { Text("Cancelar") } },
     ) }
     deleteAdminId?.let { id -> AlertDialog(
         onDismissRequest = { deleteAdminId = null }, title = { Text("Remover administrador?") },
-        text = { Text("O administrador será rebaixado para usuário e os dispositivos confiáveis serão revogados.") },
+        text = { Text("O administrador será rebaixado para usuário e todas as sessões e dispositivos confiáveis serão revogados.") },
         confirmButton = { Button(onClick = { onDeleteAdmin(id); deleteAdminId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Remover") } },
         dismissButton = { OutlinedButton(onClick = { deleteAdminId = null }) { Text("Cancelar") } },
     ) }
@@ -935,9 +1118,16 @@ internal fun NativeManagementContent(
         // PWA SuperAdmin.tsx: primary actions live at the top-right, above the stat cards.
         PwaFlowRow(modifier = Modifier.fillMaxWidth(), content = {
             if (!onlyAdmins) {
-                Button(onClick = { createOpen = true }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Novo cliente") }
+                Button(onClick = {
+                    createName = ""; createSlug = ""; createPlan = "basic"; createMonths = "1"; dialogValidationError = null
+                    createOpen = true
+                }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Novo cliente") }
             }
-            OutlinedButton(onClick = { createAdminOpen = true }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Novo admin") }
+            OutlinedButton(onClick = {
+                adminName = ""; adminTenantId = loadedTenants.firstOrNull()?.id?.toString().orEmpty()
+                adminLogin = ""; adminPassword = ""; adminEmail = ""; adminRole = "admin"; dialogValidationError = null
+                createAdminOpen = true
+            }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Novo admin") }
         })
         when (state) {
             NativeManagementUiState.Hidden -> Unit
@@ -959,8 +1149,14 @@ internal fun NativeManagementContent(
                         NativeManagementStat("Notificações enviadas", state.stats.totalNotifications, Icons.Outlined.Notifications, Modifier.weight(1f))
                     }
                 }
+                PwaTextField(search, { search = it }, label = "Buscar cliente, admin ou usuário", modifier = Modifier.fillMaxWidth())
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                val q = search.trim().lowercase()
                 state.sections.filter { !onlyAdmins || it.title.startsWith("Administradores") }.forEach { section ->
+                    val filteredRows = section.rows.filter { row ->
+                        q.isBlank() || listOf(row.title, row.detail, row.meta.orEmpty(), row.slug.orEmpty(), row.login.orEmpty())
+                            .joinToString(" ").lowercase().contains(q)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (section.title.startsWith("Clientes")) {
                             Icon(Icons.Outlined.Shield, contentDescription = null, tint = Pwa.Primary, modifier = Modifier.size(18.dp))
@@ -971,35 +1167,48 @@ internal fun NativeManagementContent(
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         )
                     }
-                    if (section.rows.isEmpty()) {
+                    if (filteredRows.isEmpty()) {
                         Text("Nenhum registro disponível.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        section.rows.forEach { row ->
-                            if (section.title.startsWith("Clientes")) {
-                                NativeTenantCard(
-                                    row = row,
-                                    onEdit = {
-                                        editName = ""; editPlan = ""; editStatus = ""; brandName = ""
-                                        brandColor = ""; supportPhone = ""; pixKey = ""; mercadoPagoLink = ""
-                                        editTenantId = row.id
-                                    },
-                                    onExpiry = { expiryDate = ""; expiryTenantId = row.id },
-                                    onRenew = { renewMonths = "1"; renewTenantId = row.id },
-                                    onDelete = { deleteTenantId = row.id },
-                                )
-                            } else {
-                                NativeAdminCard(
-                                    row = row,
-                                    onEdit = {
-                                        editAdminName = row.title
-                                        editAdminEmail = row.detail.takeUnless { it == "Sem e-mail" } ?: ""
-                                        editAdminTenantId = row.tenantId?.toString() ?: ""
-                                        editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
-                                        editAdminId = row.id
-                                    },
-                                    onReset = { resetPassword = ""; resetAdminId = row.id },
-                                    onDelete = { deleteAdminId = row.id },
-                                )
+                        filteredRows.forEach { row ->
+                            when {
+                                section.title.startsWith("Clientes") -> {
+                                    NativeTenantCard(
+                                        row = row,
+                                        onEdit = {
+                                            editName = row.title
+                                            editPlan = row.plan.orEmpty()
+                                            editStatus = row.status.orEmpty()
+                                            brandName = row.brandName.orEmpty()
+                                            brandColor = row.brandPrimaryColor.orEmpty()
+                                            supportPhone = row.supportPhone.orEmpty()
+                                            pixKey = row.pixKey.orEmpty()
+                                            mercadoPagoLink = row.mercadoPagoLink.orEmpty()
+                                            editTenantId = row.id
+                                        },
+                                        onExpiry = { expiryDate = row.expiresAt?.take(10).orEmpty(); expiryTenantId = row.id },
+                                        onRenew = { renewMonths = "1"; renewTenantId = row.id },
+                                        onDelete = { deleteTenantId = row.id },
+                                    )
+                                }
+                                section.title.startsWith("Administradores") -> {
+                                    NativeAdminCard(
+                                        row = row,
+                                        onEdit = {
+                                            editAdminName = row.title
+                                            editAdminEmail = row.email.orEmpty()
+                                            editAdminTenantId = row.tenantId?.toString() ?: ""
+                                            editAdminRole = row.kind.takeIf { it in setOf("admin", "reseller") } ?: "admin"
+                                            dialogValidationError = null
+                                            editAdminId = row.id
+                                        },
+                                        onReset = { resetPassword = ""; resetAdminId = row.id },
+                                        onDelete = { deleteAdminId = row.id },
+                                    )
+                                }
+                                else -> {
+                                    NativeUserReadOnlyCard(row = row)
+                                }
                             }
                         }
                     }
@@ -1125,6 +1334,25 @@ private fun NativeAdminCard(
                 OutlinedButton(onClick = onReset, modifier = Modifier.heightIn(min = 44.dp)) { Text("Resetar senha") }
                 OutlinedButton(onClick = onDelete, modifier = Modifier.heightIn(min = 44.dp)) { Text("Remover admin") }
             }
+        }
+    }
+}
+
+/** Read-only global user card shown under Owner "Usuários" (avoids calling admin-only reset/delete on regular users). */
+@Composable
+private fun NativeUserReadOnlyCard(row: NativeManagementRow) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, Pwa.Border),
+        colors = CardDefaults.cardColors(containerColor = Pwa.Sidebar),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                PwaBadge(text = row.kind.uppercase())
+            }
+            Text(row.detail, style = MaterialTheme.typography.bodySmall, color = Pwa.MutedForeground)
+            row.meta?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground) }
         }
     }
 }
@@ -1427,7 +1655,7 @@ private fun NativeSentMessageCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            message.createdAt?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+            message.createdAt?.let { Text(nativeScheduleDisplayDate(it), style = MaterialTheme.typography.labelSmall) }
             OutlinedButton(onClick = { onOpenDetails(message.id) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Ver entregas e destinatários")
             }
@@ -1453,8 +1681,8 @@ private fun NativeDeliveryCard(delivery: NativeDelivery) {
             Text(status, style = MaterialTheme.typography.bodyMedium)
             delivery.feedback?.let { Text("Feedback: $it", style = MaterialTheme.typography.bodySmall) }
             delivery.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            delivery.readAt?.let { Text("Lida em: $it", style = MaterialTheme.typography.labelSmall) }
-                ?: delivery.deliveredAt?.let { Text("Enviada em: $it", style = MaterialTheme.typography.labelSmall) }
+            delivery.readAt?.let { Text("Lida em: ${nativeScheduleDisplayDate(it)}", style = MaterialTheme.typography.labelSmall) }
+                ?: delivery.deliveredAt?.let { Text("Enviada em: ${nativeScheduleDisplayDate(it)}", style = MaterialTheme.typography.labelSmall) }
         }
     }
 }

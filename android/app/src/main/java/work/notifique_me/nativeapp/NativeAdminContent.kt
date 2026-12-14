@@ -2,8 +2,10 @@
 
 package work.notifique_me.nativeapp
 
+import android.content.Intent
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +28,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,17 +36,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import work.notifique_me.nativeapp.auth.NativeAdminGroup
 import work.notifique_me.nativeapp.auth.NativeAdminAttachment
 import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
+import java.io.ByteArrayOutputStream
+
+private const val MAX_ATTACHMENT_READ_BYTES = 40 * 1024 * 1024
 
 private val nativeAllowedUploadTypes = setOf(
     "image/jpeg", "image/png", "image/gif", "image/webp",
@@ -59,12 +72,35 @@ private fun resolveUploadMime(context: android.content.Context, uri: android.net
     return inferred?.takeIf { it in nativeAllowedUploadTypes }
 }
 
+private fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> String.format(java.util.Locale("pt", "BR"), "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024 -> "${bytes / 1024} KB"
+    else -> "$bytes bytes"
+}
+
+private fun readUriBounded(context: android.content.Context, uri: android.net.Uri, maxBytes: Int): ByteArray {
+    val stream = context.contentResolver.openInputStream(uri) ?: error("Não foi possível abrir o arquivo selecionado.")
+    stream.use { input ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            if (out.size() + read > maxBytes) {
+                error("Arquivo excede o limite permitido de ${maxBytes / (1024 * 1024)} MB.")
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+}
+
 @Composable
 internal fun NativeAdminContent(
     state: NativeAdminUiState,
     onRefresh: () -> Unit,
     onCreateUser: (String, String, String, String?, Long?) -> Unit,
-    onUpdateUser: (Long, String, String?) -> Unit,
+    onUpdateUser: (Long, String, String?, Boolean?, String?) -> Unit,
     onDeleteUser: (Long) -> Unit,
     onCreateGroup: (String, String?) -> Unit,
     onUpdateGroup: (Long, String, String?) -> Unit,
@@ -74,16 +110,20 @@ internal fun NativeAdminContent(
     onLoadUserGroups: (Long) -> Unit,
     onSaveUserGroups: (Long, Set<Long>) -> Unit,
     onClearMembers: () -> Unit,
-    onSendNotification: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
+    onSendNotification: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>, String) -> Unit,
     onUploadAttachment: (String, String, ByteArray) -> Unit,
     onRemoveAttachment: (Long) -> Unit,
     initialTab: String = "users",
     showTabs: Boolean = true,
+    onResetUserPassword: (Long, String) -> Unit = { _, _ -> },
+    onUploadError: (String) -> Unit = {},
 ) {
     var tab by remember(initialTab) { mutableStateOf(initialTab) }
     var search by remember { mutableStateOf("") }
     var createUserOpen by remember { mutableStateOf(false) }
     var editingUser by remember { mutableStateOf<NativeAdminUser?>(null) }
+    var resetPasswordUser by remember { mutableStateOf<NativeAdminUser?>(null) }
+    var shareCreds by remember { mutableStateOf<Pair<String, String>?>(null) }
     var createGroupOpen by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<NativeAdminGroup?>(null) }
     var deleteUser by remember { mutableStateOf<NativeAdminUser?>(null) }
@@ -112,14 +152,24 @@ internal fun NativeAdminContent(
             }
             is NativeAdminUiState.Loaded -> {
                 state.data.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                state.data.successMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                state.data.successMessage?.let { Text(it, color = Pwa.Green) }
                 state.data.pendingAction?.let { Text("Salvando…", style = MaterialTheme.typography.bodySmall) }
                 if (tab == "users") {
-                    UsersPanel(state.data, search, { search = it }, { createUserOpen = true }, { editingUser = it }, { deleteUser = it }, onLoadUserGroups)
+                    UsersPanel(
+                        data = state.data,
+                        search = search,
+                        onSearch = { search = it },
+                        onCreate = { createUserOpen = true },
+                        onEdit = { editingUser = it },
+                        onResetPassword = { resetPasswordUser = it },
+                        onDelete = { deleteUser = it },
+                        onGroups = onLoadUserGroups,
+                        onRefresh = onRefresh,
+                    )
                 } else if (tab == "groups") {
-                    GroupsPanel(state.data, search, { search = it }, { createGroupOpen = true }, { editingGroup = it }, { deleteGroup = it }, onLoadMembers)
+                    GroupsPanel(state.data, search, { search = it }, { createGroupOpen = true }, { editingGroup = it }, { deleteGroup = it }, onLoadMembers, onRefresh)
                 } else {
-                    SendPanel(state.data, onSendNotification, onUploadAttachment, onRemoveAttachment, isOwner = false)
+                    SendPanel(state.data, onSendNotification, onUploadAttachment, onRemoveAttachment, onUploadError, isOwner = false)
                 }
             }
         }
@@ -130,8 +180,29 @@ internal fun NativeAdminContent(
             user = editingUser,
             groups = (state as? NativeAdminUiState.Loaded)?.data?.groups.orEmpty(),
             onDismiss = { createUserOpen = false; editingUser = null },
-            onCreate = onCreateUser,
+            onCreate = { name, login, password, email, groupId ->
+                onCreateUser(name, login, password, email, groupId)
+                shareCreds = login to password
+            },
             onUpdate = onUpdateUser,
+        )
+    }
+    resetPasswordUser?.let { target ->
+        ResetUserPasswordDialog(
+            user = target,
+            onDismiss = { resetPasswordUser = null },
+            onConfirm = { newPass ->
+                onResetUserPassword(target.id, newPass)
+                shareCreds = target.login to newPass
+                resetPasswordUser = null
+            },
+        )
+    }
+    shareCreds?.let { (login, password) ->
+        ShareCredentialsDialog(
+            login = login,
+            password = password,
+            onDismiss = { shareCreds = null },
         )
     }
     if (createGroupOpen || editingGroup != null) {
@@ -146,7 +217,7 @@ internal fun NativeAdminContent(
         AlertDialog(
             onDismissRequest = { deleteUser = null },
             title = { Text("Remover usuário") },
-            text = { Text("Remover ${user.name}? As entregas dele também serão removidas.") },
+            text = { Text("Remover ${user.name}? As entregas e sessões ativas dele também serão removidas.") },
             confirmButton = { TextButton(onClick = { onDeleteUser(user.id); deleteUser = null }) { Text("Remover") } },
             dismissButton = { TextButton(onClick = { deleteUser = null }) { Text("Cancelar") } },
         )
@@ -199,10 +270,13 @@ internal fun NativeAdminContent(
 internal fun NativeComposerPage(
     state: NativeAdminUiState,
     onRefresh: () -> Unit,
-    onSend: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
+    onSend: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>, String) -> Unit,
     onUpload: (String, String, ByteArray) -> Unit,
     onRemoveAttachment: (Long) -> Unit,
+    onUploadError: (String) -> Unit = {},
     isOwner: Boolean = false,
+    prefillUserId: Long? = null,
+    onPrefillConsumed: () -> Unit = {},
 ) {
     when (state) {
         NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
@@ -212,7 +286,16 @@ internal fun NativeComposerPage(
             state.data.error?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Primary) }
             state.data.successMessage?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Green) }
             PwaSurface {
-                SendPanel(state.data, onSend, onUpload, onRemoveAttachment, isOwner)
+                SendPanel(
+                    data = state.data,
+                    onSend = onSend,
+                    onUpload = onUpload,
+                    onRemoveAttachment = onRemoveAttachment,
+                    onUploadError = onUploadError,
+                    isOwner = isOwner,
+                    prefillUserId = prefillUserId,
+                    onPrefillConsumed = onPrefillConsumed,
+                )
             }
         }
     }
@@ -225,27 +308,44 @@ private fun UsersPanel(
     onSearch: (String) -> Unit,
     onCreate: () -> Unit,
     onEdit: (NativeAdminUser) -> Unit,
+    onResetPassword: (NativeAdminUser) -> Unit,
     onDelete: (NativeAdminUser) -> Unit,
     onGroups: (Long) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val query = search.trim().lowercase()
     val users = data.users.filter { query.isBlank() || listOf(it.name, it.login, it.email.orEmpty(), it.groupNames.joinToString()).joinToString(" ").lowercase().contains(query) }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("${users.size} usuário(s) • ${data.groupedUsers} em grupos", style = MaterialTheme.typography.bodySmall)
-        Button(onClick = onCreate) { Text("Novo usuário") }
+    PwaSurface(padding = 12.dp) {
+        PwaFlowRow(horizontalGap = 16.dp, verticalGap = 8.dp) {
+            PwaField("Total", data.users.size.toString())
+            PwaField("Em grupos", data.groupedUsers.toString())
+            PwaField("Sem grupo", data.usersWithoutGroup.toString())
+            PwaField("Sem leitura", data.usersNeverRead.toString())
+            PwaField("Inativos 7d", data.inactiveUsers7Days.toString())
+        }
     }
-    OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), label = { Text("Buscar usuário") }, singleLine = true)
+    PwaFlowRow {
+        PwaPrimaryButton("Novo usuário", onCreate)
+        PwaOutlineButton("Atualizar", onRefresh)
+    }
+    OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), label = { Text("Buscar usuário por nome, login, e-mail ou grupo") }, singleLine = true)
     users.forEach { user ->
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(user.name, style = MaterialTheme.typography.titleMedium)
-                Text(user.email ?: user.login, style = MaterialTheme.typography.bodySmall)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(user.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    if (user.announcementEnabled && !user.announcementBody.isNullOrBlank()) {
+                        PwaBadge("AVISO ATIVO", background = Pwa.Primary, foreground = androidx.compose.ui.graphics.Color.White)
+                    }
+                }
+                Text("Login: ${user.login}" + (user.email?.let { " • $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
                 Text("Grupos: ${user.groupNames.joinToString().ifBlank { "Nenhum" }}", style = MaterialTheme.typography.bodySmall)
                 Text("Leitura: ${user.readRate}% • ${user.readCount}/${user.deliveredCount} lidas", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onGroups(user.id) }) { Text("Grupos") }
-                    OutlinedButton(onClick = { onEdit(user) }) { Text("Editar") }
-                    TextButton(onClick = { onDelete(user) }) { Text("Remover") }
+                PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
+                    PwaOutlineButton("Grupos", onClick = { onGroups(user.id) })
+                    PwaOutlineButton("Editar", onClick = { onEdit(user) })
+                    PwaOutlineButton("Resetar senha", onClick = { onResetPassword(user) })
+                    PwaTextButton("Remover", onClick = { onDelete(user) })
                 }
             }
         }
@@ -262,13 +362,15 @@ private fun GroupsPanel(
     onEdit: (NativeAdminGroup) -> Unit,
     onDelete: (NativeAdminGroup) -> Unit,
     onMembers: (Long) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val query = search.trim().lowercase()
     val groups = data.groups.filter { query.isBlank() || listOf(it.name, it.description.orEmpty(), it.id.toString()).joinToString(" ").lowercase().contains(query) }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("${groups.size} grupo(s) • ${data.groupedUsers} usuário(s) vinculados", style = MaterialTheme.typography.bodySmall)
-        Button(onClick = onCreate) { Text("Novo grupo") }
+    PwaFlowRow {
+        PwaPrimaryButton("Novo grupo", onCreate)
+        PwaOutlineButton("Atualizar", onRefresh)
     }
+    Text("${groups.size} grupo(s) • ${data.groupedUsers} usuário(s) vinculados", style = MaterialTheme.typography.bodySmall)
     OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), label = { Text("Buscar grupo") }, singleLine = true)
     groups.forEach { group ->
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -276,10 +378,10 @@ private fun GroupsPanel(
                 Text(group.name, style = MaterialTheme.typography.titleMedium)
                 group.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Text("${group.memberCount} membro(s) • leitura ${group.readRate}%", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onMembers(group.id) }) { Text("Membros") }
-                    OutlinedButton(onClick = { onEdit(group) }) { Text("Editar") }
-                    TextButton(onClick = { onDelete(group) }) { Text("Remover") }
+                PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
+                    PwaOutlineButton("Membros", onClick = { onMembers(group.id) })
+                    PwaOutlineButton("Editar", onClick = { onEdit(group) })
+                    PwaTextButton("Remover", onClick = { onDelete(group) })
                 }
             }
         }
@@ -290,27 +392,65 @@ private fun GroupsPanel(
 @Composable
 private fun SendPanel(
     data: NativeAdminUiData,
-    onSend: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>) -> Unit,
+    onSend: (String, String, String, Set<Long>, String, List<NativeAdminAttachment>, String) -> Unit,
     onUpload: (String, String, ByteArray) -> Unit,
     onRemoveAttachment: (Long) -> Unit,
+    onUploadError: (String) -> Unit,
     isOwner: Boolean,
+    prefillUserId: Long? = null,
+    onPrefillConsumed: () -> Unit = {},
 ) {
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
+    var priority by remember { mutableStateOf("normal") }
     var targetType by remember { mutableStateOf("all") }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var targetSearch by remember { mutableStateOf("") }
     var feedbackSegment by remember { mutableStateOf("generic") }
     var templateSearch by remember { mutableStateOf("") }
     var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(prefillUserId, data.users) {
+        if (prefillUserId != null && prefillUserId > 0 && !isOwner) {
+            if (data.users.any { it.id == prefillUserId }) {
+                targetType = "users"
+                selectedIds = setOf(prefillUserId)
+                targetSearch = ""
+                onPrefillConsumed()
+            } else if (data.users.isNotEmpty()) {
+                onUploadError("Este usuário não está disponível no seu escopo.")
+                onPrefillConsumed()
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.take(20 - data.attachments.size).forEach { uri ->
-            val mime = resolveUploadMime(context, uri) ?: return@forEach
-            val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            } ?: "anexo"
-            context.contentResolver.openInputStream(uri)?.use { input -> onUpload(name, mime, input.readBytes()) }
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val remainingSlots = (20 - data.attachments.size).coerceAtLeast(0)
+        if (remainingSlots <= 0) {
+            onUploadError("Limite máximo de 20 anexos atingido.")
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            uris.take(remainingSlots).forEach { uri ->
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val mime = resolveUploadMime(context, uri)
+                            ?: error("Formato não suportado. Envie imagem (JPG/PNG/GIF/WebP), vídeo (MP4/WebM/MOV) ou áudio (MP3/WAV/OGG).")
+                        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }?.takeIf { it.isNotBlank() } ?: "anexo"
+                        val bytes = readUriBounded(context, uri, MAX_ATTACHMENT_READ_BYTES)
+                        if (bytes.isEmpty()) error("O arquivo \"$name\" está vazio.")
+                        Triple(name, mime, bytes)
+                    }
+                }
+                result.onSuccess { (name, mime, bytes) -> onUpload(name, mime, bytes) }
+                    .onFailure { err -> onUploadError(err.message ?: "Falha ao ler anexo selecionado.") }
+            }
         }
     }
 
@@ -324,8 +464,10 @@ private fun SendPanel(
         if (data.successMessage != null) {
             title = ""
             content = ""
+            priority = "normal"
             targetType = "all"
             selectedIds = emptySet()
+            targetSearch = ""
             feedbackSegment = "generic"
         }
     }
@@ -375,17 +517,24 @@ private fun SendPanel(
             label = { Text("Mensagem") },
             minLines = 5,
         )
+        Text("Prioridade", style = MaterialTheme.typography.titleMedium)
+        PwaFlowRow {
+            listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
+                if (priority == id) PwaPrimaryButton(label, onClick = { priority = id })
+                else PwaOutlineButton(label, onClick = { priority = id })
+            }
+        }
         Text("Destinatários", style = MaterialTheme.typography.titleMedium)
         PwaFlowRow {
-            if (targetType == "all") PwaPrimaryButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet() })
-            else PwaOutlineButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet() })
+            if (targetType == "all") PwaPrimaryButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet(); targetSearch = "" })
+            else PwaOutlineButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet(); targetSearch = "" })
             val usersLabel = if (isOwner) "Admins" else "Usuários"
-            if (targetType == "users") PwaPrimaryButton(usersLabel, onClick = { targetType = "users"; selectedIds = emptySet() })
-            else PwaOutlineButton(usersLabel, onClick = { targetType = "users"; selectedIds = emptySet() })
+            if (targetType == "users") PwaPrimaryButton(usersLabel, onClick = { targetType = "users"; selectedIds = emptySet(); targetSearch = "" })
+            else PwaOutlineButton(usersLabel, onClick = { targetType = "users"; selectedIds = emptySet(); targetSearch = "" })
             // PWA hides the group destination for the owner: groups belong to the tenant admin.
             if (!isOwner) {
-                if (targetType == "groups") PwaPrimaryButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet() })
-                else PwaOutlineButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet() })
+                if (targetType == "groups") PwaPrimaryButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet(); targetSearch = "" })
+                else PwaOutlineButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet(); targetSearch = "" })
             }
         }
         Text("Segmento de reações", style = MaterialTheme.typography.titleMedium)
@@ -396,14 +545,31 @@ private fun SendPanel(
             }
         }
         if (targetType != "all") {
-            val options = if (targetType == "users") data.users.map { it.id to it.name } else data.groups.map { it.id to it.name }
+            val allOptions = if (targetType == "users") data.users.map { it.id to it.name } else data.groups.map { it.id to it.name }
+            val tq = targetSearch.trim().lowercase()
+            val options = allOptions.filter { tq.isBlank() || it.second.lowercase().contains(tq) }
+            OutlinedTextField(
+                value = targetSearch,
+                onValueChange = { targetSearch = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Filtrar destinatários") },
+                singleLine = true,
+            )
+            if (options.isNotEmpty()) {
+                PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
+                    PwaOutlineButton("Selecionar todos (${options.size})", onClick = { selectedIds = selectedIds + options.map { it.first } })
+                    if (selectedIds.isNotEmpty()) {
+                        PwaTextButton("Limpar (${selectedIds.size})", onClick = { selectedIds = emptySet() })
+                    }
+                }
+            }
             options.forEach { (id, name) ->
-                Row(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = selectedIds.contains(id),
                         onCheckedChange = { checked -> selectedIds = if (checked) selectedIds + id else selectedIds - id },
                     )
-                    Text(name, modifier = Modifier.padding(top = 12.dp))
+                    Text(name)
                 }
                 HorizontalDivider()
             }
@@ -414,7 +580,7 @@ private fun SendPanel(
             PwaOutlineButton(
                 "Adicionar arquivos",
                 onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) },
-                enabled = !data.uploadPending && data.attachments.size < 20,
+                enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
             )
         }
         if (data.uploadPending) {
@@ -425,24 +591,25 @@ private fun SendPanel(
         }
         data.attachments.forEach { attachment ->
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(attachment.filename, style = MaterialTheme.typography.bodyMedium)
-                        Text("${attachment.mimeType} • ${attachment.fileSize} bytes", style = MaterialTheme.typography.labelSmall)
+                        Text("${attachment.mimeType} • ${formatFileSize(attachment.fileSize)}", style = MaterialTheme.typography.labelSmall)
                     }
                     TextButton(onClick = { onRemoveAttachment(attachment.fileId) }) { Text("Remover") }
                 }
             }
         }
+        val sending = data.pendingAction == "send-notification"
         Button(
             onClick = { confirm = true },
-            enabled = !data.uploadPending && title.trim().isNotEmpty() && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
+            enabled = !sending && !data.uploadPending && title.trim().isNotEmpty() && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("Enviar mensagem") }
+        ) { Text(if (sending) "Enviando…" else "Enviar mensagem") }
     }
 
     if (confirm) {
-        val label = if (targetType == "all") "todos os usuários" else "${selectedIds.size} destino(s)"
+        val label = if (targetType == "all") (if (isOwner) "todos os admins" else "todos os usuários") else "${selectedIds.size} destino(s)"
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Confirmar envio") },
@@ -450,7 +617,7 @@ private fun SendPanel(
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    onSend(title.trim(), content.trim(), targetType, selectedIds, feedbackSegment, data.attachments)
+                    onSend(title.trim(), content.trim(), targetType, selectedIds, feedbackSegment, data.attachments, priority)
                 }) { Text("Enviar") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
@@ -479,47 +646,144 @@ private fun UserDialog(
     groups: List<NativeAdminGroup>,
     onDismiss: () -> Unit,
     onCreate: (String, String, String, String?, Long?) -> Unit,
-    onUpdate: (Long, String, String?) -> Unit,
+    onUpdate: (Long, String, String?, Boolean?, String?) -> Unit,
 ) {
     var name by remember(user?.id) { mutableStateOf(user?.name.orEmpty()) }
     var login by remember(user?.id) { mutableStateOf(user?.login.orEmpty()) }
     var password by remember(user?.id) { mutableStateOf("") }
     var email by remember(user?.id) { mutableStateOf(user?.email.orEmpty()) }
     var groupId by remember(user?.id) { mutableStateOf<Long?>(null) }
+    var announcementEnabled by remember(user?.id) { mutableStateOf(user?.announcementEnabled == true) }
+    var announcementBody by remember(user?.id) { mutableStateOf(user?.announcementBody.orEmpty()) }
+    var validationError by remember(user?.id) { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (user == null) "Novo usuário" else "Editar usuário") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true)
+                OutlinedTextField(name, { name = it; validationError = null }, label = { Text("Nome") }, singleLine = true)
                 if (user == null) {
-                    OutlinedTextField(login, { login = it }, label = { Text("Login") }, singleLine = true)
-                    OutlinedTextField(password, { password = it }, label = { Text("Senha") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                    Text("A senha será enviada somente nesta requisição autenticada; não é copiada nem persistida pelo app.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(login, { login = it; validationError = null }, label = { Text("Login") }, singleLine = true)
+                    OutlinedTextField(password, { password = it; validationError = null }, label = { Text("Senha (mín. 4 caracteres)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    Text("Após criar, você poderá copiar ou compartilhar as credenciais com o usuário.", style = MaterialTheme.typography.bodySmall)
                     if (groups.isNotEmpty()) {
                         Text("Grupo inicial opcional:", style = MaterialTheme.typography.bodySmall)
                         groups.forEach { group ->
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = groupId == group.id, onCheckedChange = { groupId = if (it) group.id else null })
-                                Text(group.name, modifier = Modifier.padding(top = 12.dp))
+                                Text(group.name)
                             }
                         }
                     }
                 }
                 OutlinedTextField(email, { email = it }, label = { Text("E-mail opcional") }, singleLine = true)
+                if (user != null) {
+                    HorizontalDivider()
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Aviso fixo pessoal", style = MaterialTheme.typography.titleSmall)
+                        Switch(checked = announcementEnabled, onCheckedChange = { announcementEnabled = it })
+                    }
+                    OutlinedTextField(
+                        value = announcementBody,
+                        onValueChange = { announcementBody = it.take(2000) },
+                        label = { Text("Mensagem fixa exibida no app do usuário") },
+                        minLines = 3,
+                    )
+                }
+                validationError?.let { Text(it, color = Pwa.Primary, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (name.trim().isBlank()) return@TextButton
+                if (name.trim().isBlank()) { validationError = "Informe o nome do usuário."; return@TextButton }
                 if (user == null) {
-                    if (login.trim().isBlank() || password.isBlank()) return@TextButton
+                    if (login.trim().length < 3) { validationError = "O login deve ter pelo menos 3 caracteres."; return@TextButton }
+                    if (password.length < 4) { validationError = "A senha deve ter pelo menos 4 caracteres."; return@TextButton }
                     onCreate(name.trim(), login.trim(), password, email.trim().ifBlank { null }, groupId)
-                } else onUpdate(user.id, name.trim(), email.trim().ifBlank { null })
+                } else {
+                    onUpdate(user.id, name.trim(), email.trim().ifBlank { null }, announcementEnabled, announcementBody)
+                }
                 onDismiss()
             }) { Text("Salvar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun ResetUserPasswordDialog(
+    user: NativeAdminUser,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var password by remember(user.id) { mutableStateOf("") }
+    var error by remember(user.id) { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Redefinir senha — ${user.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Todas as sessões anteriores do usuário serão revogadas imediatamente.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    label = { Text("Nova senha (mín. 4 caracteres)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                )
+                error?.let { Text(it, color = Pwa.Primary, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (password.length < 4) { error = "Informe ao menos 4 caracteres."; return@TextButton }
+                onConfirm(password)
+            }) { Text("Redefinir") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun ShareCredentialsDialog(
+    login: String,
+    password: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val text = "Seu acesso ao Notifique-me:\nLogin: $login\nSenha: $password\nAcesso: https://notifique-me.work"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Credenciais prontas") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Compartilhe ou copie agora. A senha não é salva pelo aplicativo após fechar esta janela.", style = MaterialTheme.typography.bodySmall)
+                Text("Login: $login", style = MaterialTheme.typography.bodyMedium)
+                Text("Senha: $password", style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Acesso ao Notifique-me")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                runCatching { context.startActivity(Intent.createChooser(intent, "Compartilhar credenciais")) }
+                onDismiss()
+            }) { Text("Compartilhar") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(text))
+                    Toast.makeText(context, "Credenciais copiadas.", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                }) { Text("Copiar") }
+                TextButton(onClick = onDismiss) { Text("Fechar") }
+            }
+        },
     )
 }
 

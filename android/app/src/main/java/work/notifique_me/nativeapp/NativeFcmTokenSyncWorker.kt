@@ -39,6 +39,10 @@ internal object NativeFcmTokenSyncScheduler {
         WorkManager.getInstance(context.applicationContext)
             .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
     }
+
+    fun cancel(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_WORK_NAME)
+    }
 }
 
 internal object NativeFcmTokenSyncPolicy {
@@ -67,8 +71,17 @@ internal class NativeFcmTokenSyncWorker(
             !NativeMessagingAvailability.hasDefaultApp(applicationContext) ||
             !NativeFcmTokenBinder.hasActiveInstallation(applicationContext)) return Result.success()
         return try {
-            val token = Tasks.await(FirebaseMessaging.getInstance().token)
-            NativeFcmTokenBinder.bind(applicationContext, token)
+            val messaging = FirebaseMessaging.getInstance()
+            val token = Tasks.await(messaging.token)
+            try {
+                NativeFcmTokenBinder.bind(applicationContext, token)
+            } catch (conflict: NativeAuthException) {
+                if (conflict.httpStatus != 409) throw conflict
+                // Stale FCM token bound to a prior account/installation: rotate and bind once.
+                Tasks.await(messaging.deleteToken())
+                val freshToken = Tasks.await(messaging.token)
+                NativeFcmTokenBinder.bind(applicationContext, freshToken)
+            }
             Result.success()
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()

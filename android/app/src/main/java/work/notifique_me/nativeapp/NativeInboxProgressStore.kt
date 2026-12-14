@@ -156,7 +156,7 @@ internal class SharedPreferencesNativeInboxProgressStore(context: Context) : Nat
         val slot: String?,
     )
 
-    private companion object {
+    companion object {
         const val PREFERENCES = "native_inbox_notification_progress"
         const val SCHEMA_VERSION = 1L
         const val SLOT_A = "slot_a"
@@ -167,5 +167,14 @@ internal class SharedPreferencesNativeInboxProgressStore(context: Context) : Nat
             "scan_target", "has_cursor", "cursor", "checksum",
         )
         val processLock = Any()
+
+        fun clearAll(context: Context) {
+            synchronized(processLock) {
+                runCatching {
+                    context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+                        .edit().clear().commit()
+                }
+            }
+        }
     }
 }
