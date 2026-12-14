@@ -5,7 +5,7 @@ import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { getTenantPlanLimits } from "../_core/credits";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
-import { assertUserInScopeOrThrow, getResellerIdForUser } from "../_core/ownership";
+import { assertTenantInScopeOrThrow, assertUserInScopeOrThrow, getResellerIdForUser } from "../_core/ownership";
 import { adminMarketingSegments, feedbackPresets, marketingTemplates, users, tenants } from "../../drizzle/schema";
 
 export const MARKETING_SEGMENTS = [
@@ -64,6 +64,7 @@ export const marketingRouter = router({
       const tenantId = ctx.user.role === "owner" ? input.tenantId : ctx.user.tenantId;
       if (!tenantId) throw new TRPCError({ code: "BAD_REQUEST", message: "Empresa não informada." });
       if (ctx.user.role === "reseller") throw new TRPCError({ code: "FORBIDDEN", message: "Revenda não altera reações diretamente." });
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
       await db.transaction(async (tx) => {
         await tx.delete(feedbackPresets).where(and(
           eq(feedbackPresets.tenantId, tenantId),
@@ -127,7 +128,16 @@ export const marketingRouter = router({
     if (ctx.user.role === "owner") {
       return db.select().from(marketingTemplates).where(eq(marketingTemplates.active, true)).orderBy(sql`${marketingTemplates.updatedAt} DESC`);
     }
-    const { limits } = await getTenantPlanLimits(ctx.user.tenantId!);
+    if (ctx.user.role === "reseller" || !ctx.user.tenantId) {
+      return db.select().from(marketingTemplates).where(and(
+        eq(marketingTemplates.active, true),
+        or(
+          and(eq(marketingTemplates.scope, "global"), eq(marketingTemplates.segment, "generic")),
+          and(eq(marketingTemplates.scope, "personal"), eq(marketingTemplates.createdByUserId, ctx.user.id)),
+        )
+      )).orderBy(sql`${marketingTemplates.updatedAt} DESC`);
+    }
+    const { limits } = await getTenantPlanLimits(ctx.user.tenantId);
     const segments = await db.select({ segment: adminMarketingSegments.segment }).from(adminMarketingSegments)
       .where(eq(adminMarketingSegments.userId, ctx.user.id));
     const allowed = segments.map((x) => x.segment);
@@ -188,10 +198,35 @@ export const marketingRouter = router({
     requireStaff(ctx);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-    const [source] = await db.select().from(marketingTemplates).where(eq(marketingTemplates.id, input.id)).limit(1);
-    if (!source) throw new TRPCError({ code: "NOT_FOUND" });
-    const canReadSource = ctx.user.role === "owner" || source.scope === "global" || Number(source.createdByUserId) === Number(ctx.user.id);
+    const [source] = await db.select().from(marketingTemplates).where(and(eq(marketingTemplates.id, input.id), eq(marketingTemplates.active, true))).limit(1);
+    if (!source) throw new TRPCError({ code: "NOT_FOUND", message: "Modelo não encontrado" });
+    const isOwner = ctx.user.role === "owner";
+    const isCreator = Number(source.createdByUserId) === Number(ctx.user.id);
+    let canReadSource = isOwner || isCreator;
+    if (!canReadSource && source.scope === "global") {
+      if (source.segment === "generic") {
+        canReadSource = true;
+      } else {
+        const allowedRows = await db.select({ segment: adminMarketingSegments.segment })
+          .from(adminMarketingSegments)
+          .where(and(eq(adminMarketingSegments.userId, ctx.user.id), eq(adminMarketingSegments.segment, source.segment)))
+          .limit(1);
+        canReadSource = allowedRows.length > 0;
+      }
+    }
     if (!canReadSource) throw new TRPCError({ code: "FORBIDDEN", message: "Modelo fora do seu escopo" });
+    if (!isOwner && ctx.user.tenantId) {
+      const { limits } = await getTenantPlanLimits(ctx.user.tenantId);
+      if (!limits.whiteLabel && source.segment !== "generic") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Segmentos especializados disponíveis nos planos Pro e Business." });
+      }
+      if (!limits.whiteLabel) {
+        const [countRow] = await db.select({ value: sql<number>`count(*)` }).from(marketingTemplates).where(and(eq(marketingTemplates.createdByUserId, ctx.user.id), eq(marketingTemplates.scope, "personal"), eq(marketingTemplates.active, true)));
+        if (Number(countRow?.value || 0) >= 15) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "O plano Starter permite até 15 modelos pessoais." });
+        }
+      }
+    }
     const [row] = await db.insert(marketingTemplates).values({
       tenantId: null, createdByUserId: ctx.user.id, scope: "personal", segment: source.segment,
       category: source.category, title: `${source.title} (cópia)`, body: source.body,

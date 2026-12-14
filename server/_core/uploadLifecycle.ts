@@ -188,7 +188,6 @@ export async function lockMetadataRegistration(tx: any, fileKey: string, tenantI
     if (states.some((row: { state: string }) => row.state !== "CONFIRMED")) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Upload ainda não confirmado" });
     }
-    // A second metadata row would create an untracked alias for the same object.
     if (states.length) {
       throw new TRPCError({ code: "CONFLICT", message: "O arquivo já possui cadastro de upload" });
     }

@@ -5,6 +5,9 @@ import { schedules, notifications, deliveries, logs, feedbackPresets, adminMarke
 import { and, eq, sql, desc, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { assertPlanFeature } from "../_core/planFeatures";
+import { getTenantPlanLimits } from "../_core/credits";
+import { assertTenantInScopeOrThrow } from "../_core/ownership";
+import { optionalMediaUrlSchema } from "../_core/mediaUrl";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
 import { resolveRecipientIds } from "../_core/recipientScope";
 import { confirmScheduleUpload, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
@@ -58,9 +61,13 @@ function resolveScheduleTenant(ctx: any, tenantId?: number | null): number {
 }
 
 async function deleteScheduleById(db: any, tenantId: number, actorId: number, id: number) {
-  await db
+  const deleted = await db
     .delete(schedules)
-    .where(and(eq(schedules.id, id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, actorId)));
+    .where(and(eq(schedules.id, id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, actorId)))
+    .returning({ id: schedules.id });
+  if (!deleted.length) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Agendamento não encontrado" });
+  }
 }
 
 export const schedulesRouter = router({
@@ -75,7 +82,7 @@ export const schedulesRouter = router({
         priority: z.enum(["normal", "important", "urgent"]).default("normal"),
         targetType: z.enum(["all", "users", "groups"]),
         targetIds: z.array(z.number()).default([]),
-        imageUrl: z.string().optional(),
+        imageUrl: optionalMediaUrlSchema,
         feedbackSegment: z.string().min(1).max(80).optional(),
         scheduledFor: z.date(),
         recurrence: z.enum(["none", "hourly", "daily", "weekly", "monthly", "yearly"]).default("none"),
@@ -85,6 +92,7 @@ export const schedulesRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       const tenantId = resolveScheduleTenant(ctx, input.tenantId);
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
       if (ctx.user?.role !== "owner") await assertPlanFeature(tenantId, "scheduling");
 
       const actorId = Number(ctx.user.id);
@@ -98,6 +106,15 @@ export const schedulesRouter = router({
         audience: "users",
       });
       if (!resolvedRecipients.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Nenhum destinatário válido no seu escopo" });
+      if (ctx.user?.role !== "owner") {
+        const { limits } = await getTenantPlanLimits(tenantId);
+        if (resolvedRecipients.length > limits.maxRecipientsPerSend) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Este plano permite até ${limits.maxRecipientsPerSend} destinatários por envio.`,
+          });
+        }
+      }
       await confirmScheduleUpload(db, input.imageUrl, tenantId, Number(ctx.user.id), ctx.user.role === "owner");
       const feedbackSnapshot = await resolveFeedbackSnapshot(db, actorId, tenantId, input.feedbackSegment);
 
@@ -112,7 +129,7 @@ export const schedulesRouter = router({
           priority: input.priority,
           createdBy: ctx.user.id,
           targetType: input.targetType,
-          targetIds: jsonbParam(input.targetIds),
+          targetIds: jsonbParam(input.targetType === "all" ? [] : input.targetIds),
           imageUrl: input.imageUrl,
           feedbackSegment: feedbackSnapshot.segment,
           feedbackOptions: jsonbParam(feedbackSnapshot.options),
@@ -136,10 +153,9 @@ export const schedulesRouter = router({
     .query(async ({ ctx, input }) => {
       const db = await getDb();
       const tenantId = resolveScheduleTenant(ctx, input?.tenantId);
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
       if (ctx.user?.role !== "owner") await assertPlanFeature(tenantId, "scheduling");
-      const whereClause = ctx.user?.role === "owner"
-        ? eq(schedules.tenantId, tenantId)
-        : and(eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id)));
+      const whereClause = and(eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id)));
 
       const data = await db
         .select()
@@ -164,15 +180,19 @@ export const schedulesRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       const tenantId = resolveScheduleTenant(ctx, input.tenantId);
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
       if (ctx.user?.role !== "owner") await assertPlanFeature(tenantId, "scheduling");
-      const whereClause = ctx.user?.role === "owner"
-        ? and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId))
-        : and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id)));
+      const whereClause = and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id)));
 
-      await db
+      const updated = await db
         .update(schedules)
         .set({ isActive: input.isActive })
-        .where(whereClause as any);
+        .where(whereClause as any)
+        .returning({ id: schedules.id });
+
+      if (!updated.length) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Agendamento não encontrado" });
+      }
 
       return { success: true };
     }),
@@ -191,7 +211,7 @@ export const schedulesRouter = router({
         priority: z.enum(["normal", "important", "urgent"]).default("normal"),
         targetType: z.enum(["all", "users", "groups"]),
         targetIds: z.array(z.number()).default([]),
-        imageUrl: z.string().optional(),
+        imageUrl: optionalMediaUrlSchema,
         feedbackSegment: z.string().min(1).max(80).optional(),
         scheduledFor: z.date(),
         recurrence: z.enum(["none", "hourly", "daily", "weekly", "monthly", "yearly"]).default("none"),
@@ -203,10 +223,9 @@ export const schedulesRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       const tenantId = resolveScheduleTenant(ctx, input.tenantId);
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
       if (ctx.user?.role !== "owner") await assertPlanFeature(tenantId, "scheduling");
-      const whereClause = ctx.user?.role === "owner"
-        ? and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId))
-        : and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id)));
+      const whereClause = and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id)));
 
       const found = await db
         .select({ id: schedules.id })
@@ -230,6 +249,15 @@ export const schedulesRouter = router({
         audience: "users",
       });
       if (!resolvedRecipients.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Nenhum destinatário válido no seu escopo" });
+      if (ctx.user?.role !== "owner") {
+        const { limits } = await getTenantPlanLimits(tenantId);
+        if (resolvedRecipients.length > limits.maxRecipientsPerSend) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Este plano permite até ${limits.maxRecipientsPerSend} destinatários por envio.`,
+          });
+        }
+      }
       const feedbackSnapshot = await resolveFeedbackSnapshot(db, actorId, tenantId, input.feedbackSegment);
 
       await db.transaction(async tx => {
@@ -241,7 +269,7 @@ export const schedulesRouter = router({
           content: input.content,
           priority: input.priority,
           targetType: input.targetType,
-          targetIds: jsonbParam(input.targetIds),
+          targetIds: jsonbParam(input.targetType === "all" ? [] : input.targetIds),
           imageUrl: input.imageUrl,
           feedbackSegment: feedbackSnapshot.segment,
           feedbackOptions: jsonbParam(feedbackSnapshot.options),
@@ -262,10 +290,9 @@ export const schedulesRouter = router({
     .query(async ({ ctx, input }) => {
       const db = await getDb();
       const tenantId = resolveScheduleTenant(ctx, input.tenantId);
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
       if (ctx.user?.role !== "owner") await assertPlanFeature(tenantId, "scheduling");
-      const whereClause = ctx.user?.role === "owner"
-        ? and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId))
-        : and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id)));
+      const whereClause = and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id)));
 
       const scheduleRow = await db
         .select()
@@ -367,13 +394,10 @@ export const schedulesRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       const tenantId = resolveScheduleTenant(ctx, input.tenantId);
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
       if (ctx.user?.role !== "owner") await assertPlanFeature(tenantId, "scheduling");
 
-      if (ctx.user?.role === "owner") {
-        await db.delete(schedules).where(and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id))));
-      } else {
-        await deleteScheduleById(db, tenantId, Number(ctx.user.id), input.id);
-      }
+      await deleteScheduleById(db, tenantId, Number(ctx.user.id), input.id);
 
       return { success: true };
     }),
@@ -386,13 +410,10 @@ export const schedulesRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       const tenantId = resolveScheduleTenant(ctx, input.tenantId);
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
       if (ctx.user?.role !== "owner") await assertPlanFeature(tenantId, "scheduling");
 
-      if (ctx.user?.role === "owner") {
-        await db.delete(schedules).where(and(eq(schedules.id, input.id), eq(schedules.tenantId, tenantId), eq(schedules.createdBy, Number(ctx.user.id))));
-      } else {
-        await deleteScheduleById(db, tenantId, Number(ctx.user.id), input.id);
-      }
+      await deleteScheduleById(db, tenantId, Number(ctx.user.id), input.id);
 
       return { success: true };
     }),

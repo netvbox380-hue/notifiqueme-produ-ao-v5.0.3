@@ -4,16 +4,19 @@ import { resellers, tenants, users } from "../../drizzle/schema";
 
 export async function getResellerIdForUser(db: any, userId: number): Promise<number> {
   const found = await db
-    .select({ id: resellers.id })
+    .select({ id: resellers.id, status: resellers.status })
     .from(resellers)
     .where(eq(resellers.userId, userId))
     .limit(1);
 
-  const resellerId = found?.[0]?.id;
-  if (!resellerId) {
+  const row = found?.[0];
+  if (!row?.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Revenda não encontrada" });
   }
-  return Number(resellerId);
+  if (row.status && row.status !== "active") {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Revenda suspensa ou inativa" });
+  }
+  return Number(row.id);
 }
 
 export async function assertTenantInScopeOrThrow(db: any, user: any, tenantId: number) {

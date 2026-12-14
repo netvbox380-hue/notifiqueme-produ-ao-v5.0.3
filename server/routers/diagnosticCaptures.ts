@@ -12,6 +12,7 @@ import {
 } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { adminProcedure, protectedProcedure, router } from "../_core/trpc";
+import { sanitizeAuditLogDetails } from "./tenant";
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_EVENTS_PER_UPLOAD = 100;
@@ -203,7 +204,7 @@ export const diagnosticCapturesRouter = router({
         events,
         subscriptions: subscriptions.map((item) => ({ ...item, endpoint: item.endpoint.replace(/(.{28}).+(.{12})$/, "$1…$2") })),
         deliveries: deliveryRows,
-        audit: auditRows,
+        audit: auditRows.map((row) => ({ ...row, details: sanitizeAuditLogDetails(row.details) })),
       };
     }),
 });

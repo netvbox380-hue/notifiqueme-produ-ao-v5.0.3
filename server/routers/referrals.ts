@@ -9,6 +9,8 @@ import { hashPassword, isValidLoginIdOrEmail, isValidPassword } from "../_core/p
 import { assertRateLimit } from "../_core/rateLimit";
 import { requestIp } from "../_core/requestIp";
 import { ENV } from "../_core/env";
+import { getTenantStatusInfo } from "../_core/tenantAccess";
+import { optionalEmailSchema } from "../_core/mediaUrl";
 
 const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=work.notifique_me.twa";
 const tokenHash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -61,7 +63,7 @@ export const referralsRouter = router({
     return { companyName: tenant?.brandName || tenant?.name || "Notifique-me", companyLogo: tenant?.brandLogoUrl || null, inviterName: inviter?.name || "um cliente", expiresAt: invite.expiresAt, playStoreUrl: PLAY_STORE_URL };
   }),
 
-  accept: publicProcedure.input(z.object({ token: z.string().min(20).max(200), name: z.string().min(2).max(255), loginId: z.string().min(3).max(64), password: z.string().min(4).max(128), email: z.string().email().optional() })).mutation(async ({ ctx, input }) => {
+  accept: publicProcedure.input(z.object({ token: z.string().min(20).max(200), name: z.string().min(2).max(255), loginId: z.string().min(3).max(64), password: z.string().min(4).max(128), email: optionalEmailSchema })).mutation(async ({ ctx, input }) => {
     await assertRateLimit({ req: ctx.req, key: "referral.accept", scope: requestIp(ctx.req) || "unknown", limit: 8, windowMs: 60 * 60_000 });
     const openId = input.loginId.trim().toLowerCase();
     if (!isValidLoginIdOrEmail(openId) || !isValidPassword(input.password)) throw new TRPCError({ code: "BAD_REQUEST", message: "Usuário ou senha inválidos." });
@@ -69,6 +71,11 @@ export const referralsRouter = router({
     return db.transaction(async (tx) => {
       const [invite] = await tx.select().from(referralInvites).where(eq(referralInvites.tokenHash, tokenHash(input.token))).for("update").limit(1);
       if (!invite || invite.status === "accepted" || invite.status === "revoked" || invite.expiresAt < new Date()) throw new TRPCError({ code: "NOT_FOUND", message: "Convite inválido ou expirado." });
+
+      const tenantStatus = await getTenantStatusInfo(invite.tenantId);
+      if (tenantStatus.effectiveStatus !== "active") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Esta empresa não está ativa para aceitar convites no momento." });
+      }
 
       // O convite não pode mudar de escopo por dados antigos ou inconsistentes.
       const [inviter] = await tx.select({ id: users.id })
@@ -334,6 +341,7 @@ export const referralsRouter = router({
           eq(referralSubscriptionConfirmations.adminId, adminId)
         )).for("update").limit(1);
         if (!confirmation || confirmation.canceledAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Não existe confirmação manual ativa para cancelar." });
+        if (confirmation.source !== "manual") throw new TRPCError({ code: "BAD_REQUEST", message: "Apenas confirmações manuais podem ser canceladas por esta ação." });
         const now = new Date();
         await tx.update(referralSubscriptionConfirmations).set({
           canceledAt: now,

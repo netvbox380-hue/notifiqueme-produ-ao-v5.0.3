@@ -43,6 +43,9 @@ function extFromMime(mime: string) {
   if (mime === "video/mp4") return "mp4";
   if (mime === "video/webm") return "webm";
   if (mime === "video/quicktime") return "mov";
+  if (mime === "audio/mpeg") return "mp3";
+  if (mime === "audio/wav") return "wav";
+  if (mime === "audio/ogg") return "ogg";
   return "bin";
 }
 
@@ -89,7 +92,7 @@ export const uploadRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      if (ctx.user.role === "user") {
+      if (ctx.user.role !== "admin" && ctx.user.role !== "owner") {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "Apenas admin/owner podem enviar arquivos",
@@ -134,10 +137,7 @@ export const uploadRouter = router({
       }
 
       const safeName = sanitizeFilename(input.filename);
-      const providedExt = safeName.includes(".") ? safeName.split(".").pop() : null;
-      const ext = (
-        providedExt && providedExt.length <= 8 ? providedExt : extFromMime(input.mimeType)
-      ).toLowerCase();
+      const ext = extFromMime(input.mimeType);
 
       const ts = Date.now();
       const rand = Math.random().toString(36).slice(2, 10);
@@ -206,7 +206,7 @@ export const uploadRouter = router({
   confirmPutUpload: protectedProcedure
     .input(z.object({ fileId: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {
-      if (ctx.user.role === "user") {
+      if (ctx.user.role !== "admin" && ctx.user.role !== "owner") {
         throw new TRPCError({ code: "FORBIDDEN", message: "Apenas admin/owner podem confirmar uploads" });
       }
 
@@ -291,7 +291,7 @@ export const uploadRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      if (ctx.user.role === "user") {
+      if (ctx.user.role !== "admin" && ctx.user.role !== "owner") {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "Apenas admin/owner podem enviar arquivos",
@@ -338,10 +338,7 @@ export const uploadRouter = router({
       }
 
       const safeName = sanitizeFilename(input.filename);
-      const providedExt = safeName.includes(".") ? safeName.split(".").pop() : null;
-      const ext = (
-        providedExt && providedExt.length <= 8 ? providedExt : extFromMime(input.mimeType)
-      ).toLowerCase();
+      const ext = extFromMime(input.mimeType);
 
       const ts = Date.now();
       const rand = Math.random().toString(36).slice(2, 10);
@@ -423,53 +420,67 @@ export const uploadRouter = router({
         });
       }
 
-      // 🔒 USER pode ver apenas anexos das notificações que recebeu
-      if (ctx.user.role === "user") {
+      const hasDeliveredAccess = async (tid: number) => {
+        if (row.relatedNotificationId) {
+          const direct = await db
+            .select({ id: deliveries.id })
+            .from(deliveries)
+            .where(
+              and(
+                eq(deliveries.notificationId, row.relatedNotificationId),
+                eq(deliveries.userId, ctx.user.id),
+                eq(deliveries.tenantId, tid),
+              ),
+            )
+            .limit(1);
+          if (direct.length) return true;
+        }
+        if (typeof row.fileKey === "string" && row.fileKey.startsWith("uploads/")) {
+          const viaImageUrl = await db
+            .select({ id: deliveries.id })
+            .from(deliveries)
+            .innerJoin(notifications, eq(notifications.id, deliveries.notificationId))
+            .where(
+              and(
+                eq(deliveries.userId, ctx.user.id),
+                eq(deliveries.tenantId, tid),
+                eq(notifications.tenantId, tid),
+                eq(notifications.imageUrl, row.fileKey),
+              ),
+            )
+            .limit(1);
+          if (viaImageUrl.length) return true;
+        }
+        return false;
+      };
+
+      // 🔒 Controle de acesso estrito por perfil (fail-closed)
+      if (ctx.user.role === "owner") {
+        // owner tem escopo global
+      } else if (ctx.user.role === "reseller") {
+        await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));
+      } else if (ctx.user.role === "admin") {
+        const tid = requireTenantId(ctx);
+        const isOwnUpload = Number(row.tenantId) === Number(tid) && Number(row.uploadedBy) === Number(ctx.user.id);
+        if (!isOwnUpload && !(Number(row.tenantId) === Number(tid) && await hasDeliveredAccess(tid))) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Sem acesso",
+          });
+        }
+      } else if (ctx.user.role === "user") {
         const tid = requireTenantId(ctx);
         if (Number(row.tenantId) !== Number(tid)) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Sem acesso" });
         }
-
-        if (!row.relatedNotificationId) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Sem acesso (arquivo sem notificação vinculada)",
-          });
-        }
-
-        const hasAccess = await db
-          .select({ id: deliveries.id })
-          .from(deliveries)
-          .where(
-            and(
-              eq(deliveries.notificationId, row.relatedNotificationId),
-              eq(deliveries.userId, ctx.user.id)
-            )
-          )
-          .limit(1);
-
-        if (!hasAccess.length) {
+        if (Number(row.uploadedBy) !== Number(ctx.user.id) && !(await hasDeliveredAccess(tid))) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Sem acesso",
           });
         }
-      }
-
-      // 🔒 ADMIN só do tenant
-      if (ctx.user.role === "admin") {
-        const tid = requireTenantId(ctx);
-        if (Number(row.tenantId) !== Number(tid) || Number(row.uploadedBy) !== Number(ctx.user.id)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Sem acesso",
-          });
-        }
-      }
-
-      // 🔒 REVENDA só dos tenants da própria revenda
-      if (ctx.user.role === "reseller") {
-        await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));
+      } else {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Sem acesso" });
       }
 
       if (!(await confirmLegacyPendingUpload(db, row))) {

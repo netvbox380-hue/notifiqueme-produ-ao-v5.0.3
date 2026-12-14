@@ -216,9 +216,14 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
       "name" varchar(255) NOT NULL,
       "slug" varchar(120) NOT NULL UNIQUE,
       "userId" integer NOT NULL UNIQUE REFERENCES "users"("id") ON DELETE CASCADE,
+      "status" "status" NOT NULL DEFAULT 'active',
       "createdAt" timestamp DEFAULT NOW() NOT NULL,
       "updatedAt" timestamp DEFAULT NOW() NOT NULL
     );
+  `);
+  await db.execute(sql`
+    ALTER TABLE IF EXISTS "resellers"
+      ADD COLUMN IF NOT EXISTS "status" "status" NOT NULL DEFAULT 'active';
   `);
 
 

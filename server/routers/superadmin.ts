@@ -8,8 +8,9 @@ import { eq, sql, count, or, and, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { sanitizeBrandingInput } from "../_core/branding";
 import { isValidLoginIdOrEmail, isValidPassword, hashPassword } from "../_core/password";
-import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
+import { resetPasswordAndRevokeSessionsInTransaction, revokeAllUserSessionsInTransaction } from "../_core/authSessions";
 import { normalizeSlug } from "../_core/slug";
+import { optionalEmailSchema } from "../_core/mediaUrl";
 
 
 
@@ -126,7 +127,7 @@ export const superAdminRouter = router({
         name: z.string().optional(),
         status: z.enum(["active", "suspended", "expired"]).optional(),
         plan: z.enum(["basic", "pro", "enterprise"]).optional(),
-        months: z.number().optional(),
+        months: z.number().int().positive("Número de meses deve ser positivo").max(60).optional(),
         brandName: z.string().max(255).nullable().optional(),
         brandLogoUrl: z.string().max(500).nullable().optional(),
         brandPrimaryColor: z.string().max(32).nullable().optional(),
@@ -151,7 +152,12 @@ export const superAdminRouter = router({
       if (input.status !== undefined) updateData.status = input.status;
       if (input.plan !== undefined) updateData.plan = input.plan;
       if (input.brandName !== undefined) updateData.brandName = branding.brandName ?? null;
-      if (input.brandLogoUrl !== undefined) updateData.brandLogoUrl = branding.brandLogoUrl ?? null;
+      if (input.brandLogoUrl !== undefined) {
+        updateData.brandLogoUrl = branding.brandLogoUrl ?? null;
+        if (branding.brandLogoUrl !== `/api/tenant-logo/${input.id}`) {
+          updateData.brandLogoFileKey = null;
+        }
+      }
       if (input.brandPrimaryColor !== undefined) updateData.brandPrimaryColor = branding.brandPrimaryColor ?? null;
       if (input.supportPhone !== undefined) updateData.supportPhone = branding.supportPhone ?? null;
       if (input.pixKey !== undefined) updateData.pixKey = branding.pixKey ?? null;
@@ -189,8 +195,22 @@ export const superAdminRouter = router({
         });
       }
 
-      await db.update(users).set({ tenantId: null, role: "user" }).where(eq(users.tenantId, input));
-      await db.delete(tenants).where(eq(tenants.id, input));
+      await db.transaction(async (tx) => {
+        const tenantUsers = await tx
+          .select({ id: users.id, role: users.role })
+          .from(users)
+          .where(eq(users.tenantId, input));
+        for (const u of tenantUsers) {
+          if (u.role !== "owner") {
+            await revokeAllUserSessionsInTransaction(tx, u.id);
+          }
+        }
+        await tx
+          .update(users)
+          .set({ tenantId: null, role: "user", updatedAt: new Date() })
+          .where(and(eq(users.tenantId, input), sql`${users.role} <> 'owner'`));
+        await tx.delete(tenants).where(eq(tenants.id, input));
+      });
 
       return { success: true };
     }),
@@ -312,7 +332,7 @@ export const superAdminRouter = router({
         tenantId: z.number().positive("Tenant é obrigatório").optional(),
         loginId: z.string().min(3).max(64),
         password: z.string().min(4).max(128),
-        email: z.string().email("Email inválido").optional(),
+        email: optionalEmailSchema,
         role: z.enum(["admin", "reseller"]).optional(),
       })
     )
@@ -362,6 +382,12 @@ export const superAdminRouter = router({
       }
 
       const existing = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
+      if (existing[0]?.role === "owner") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Não é permitido sobrescrever ou rebaixar a conta Owner",
+        });
+      }
       if (targetRole === "admin" && input.tenantId) {
         await assertAdminLimit(db, input.tenantId, existing[0]?.role === "admin" ? existing[0].id : undefined);
       }
@@ -434,7 +460,7 @@ export const superAdminRouter = router({
       z.object({
         id: z.number(),
         name: z.string().optional(),
-        email: z.string().email().optional(),
+        email: optionalEmailSchema,
         tenantId: z.number().nullable().optional(),
         role: z.enum(["user", "admin", "reseller"]).optional(),
       })
@@ -453,6 +479,12 @@ export const superAdminRouter = router({
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Usuário não encontrado",
+        });
+      }
+      if (current[0].role === "owner") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Não é permitido alterar ou rebaixar a conta Owner",
         });
       }
 
@@ -493,27 +525,35 @@ export const superAdminRouter = router({
       if (input.name) updateData.name = input.name;
       if (input.email !== undefined) updateData.email = input.email.trim().toLowerCase();
 
-      await db.update(users).set(updateData).where(eq(users.id, input.id));
+      const scopeChanged = nextRole !== current[0].role || (nextRole === "reseller" ? null : nextTenantId) !== current[0].tenantId;
 
-      if (nextRole === "reseller") {
-        const existingReseller = await db
-          .select()
-          .from(resellers)
-          .where(eq(resellers.userId, input.id))
-          .limit(1);
+      await db.transaction(async (tx) => {
+        await tx.update(users).set(updateData).where(eq(users.id, input.id));
 
-        if (!existingReseller.length) {
-          await db.insert(resellers).values({
-            userId: input.id,
-            name: input.name || current[0].name || current[0].openId,
-            slug: String(current[0].openId || `reseller-${input.id}`)
-              .replace(/[^a-z0-9-_.]/g, "-")
-              .slice(0, 100),
-          });
+        if (nextRole === "reseller") {
+          const existingReseller = await tx
+            .select()
+            .from(resellers)
+            .where(eq(resellers.userId, input.id))
+            .limit(1);
+
+          if (!existingReseller.length) {
+            await tx.insert(resellers).values({
+              userId: input.id,
+              name: input.name || current[0].name || current[0].openId,
+              slug: String(current[0].openId || `reseller-${input.id}`)
+                .replace(/[^a-z0-9-_.]/g, "-")
+                .slice(0, 100),
+            });
+          }
+        } else {
+          await tx.delete(resellers).where(eq(resellers.userId, input.id));
         }
-      } else {
-        await db.delete(resellers).where(eq(resellers.userId, input.id));
-      }
+
+        if (scopeChanged) {
+          await revokeAllUserSessionsInTransaction(tx, input.id);
+        }
+      });
 
       const security = nextRole === "admin" || nextRole === "reseller" ? await ensureSecurityKey(input.id) : { key: null };
       return { success: true, authorizationKey: security.key };
@@ -533,14 +573,25 @@ export const superAdminRouter = router({
         });
       }
 
-      await db
-        .update(users)
-        .set({ role: "user", tenantId: null, updatedAt: new Date() })
-        .where(eq(users.id, input));
+      const [target] = await db.select({ id: users.id, role: users.role }).from(users).where(eq(users.id, input)).limit(1);
+      if (!target) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
+      }
+      if (target.role === "owner") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Não é permitido remover a conta Owner" });
+      }
 
-      await db.delete(resellers).where(eq(resellers.userId, input));
-      await db.delete(trustedDevices).where(eq(trustedDevices.userId, input));
-      await db.delete(adminSecurity).where(eq(adminSecurity.userId, input));
+      await db.transaction(async (tx) => {
+        await revokeAllUserSessionsInTransaction(tx, input);
+        await tx
+          .update(users)
+          .set({ role: "user", tenantId: null, updatedAt: new Date() })
+          .where(and(eq(users.id, input), sql`${users.role} <> 'owner'`));
+
+        await tx.delete(resellers).where(eq(resellers.userId, input));
+        await tx.delete(trustedDevices).where(eq(trustedDevices.userId, input));
+        await tx.delete(adminSecurity).where(eq(adminSecurity.userId, input));
+      });
 
       return { success: true };
     }),
@@ -564,6 +615,14 @@ export const superAdminRouter = router({
         });
       }
 
+      const [target] = await db.select({ id: users.id, role: users.role }).from(users).where(eq(users.id, input.userId)).limit(1);
+      if (!target) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
+      }
+      if (target.role === "owner") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Não é permitido alterar o perfil do Owner" });
+      }
+
       const tenant = await db.select().from(tenants).where(eq(tenants.id, input.tenantId)).limit(1);
       if (tenant.length === 0) {
         throw new TRPCError({
@@ -573,12 +632,15 @@ export const superAdminRouter = router({
       }
 
       await assertAdminLimit(db, input.tenantId, input.userId);
-      await db
-        .update(users)
-        .set({ role: "admin", tenantId: input.tenantId, updatedAt: new Date() })
-        .where(eq(users.id, input.userId));
+      await db.transaction(async (tx) => {
+        await tx
+          .update(users)
+          .set({ role: "admin", tenantId: input.tenantId, updatedAt: new Date() })
+          .where(eq(users.id, input.userId));
 
-      await db.delete(resellers).where(eq(resellers.userId, input.userId));
+        await tx.delete(resellers).where(eq(resellers.userId, input.userId));
+        await revokeAllUserSessionsInTransaction(tx, input.userId);
+      });
       const security = await ensureSecurityKey(input.userId);
 
       return { success: true, authorizationKey: security.key };
@@ -640,6 +702,12 @@ export const superAdminRouter = router({
   resetAdminPassword: ownerProcedure
     .input(z.object({ id: z.number(), password: z.string().min(4).max(128) }))
     .mutation(async ({ input }) => {
+      if (!isValidPassword(input.password)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Senha inválida. Use apenas letras, números e ; . _ -",
+        });
+      }
       const db = await getDb();
       const passwordHash = hashPassword(input.password);
       await db.transaction(async tx => {

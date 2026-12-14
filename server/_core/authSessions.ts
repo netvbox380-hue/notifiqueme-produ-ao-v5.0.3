@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
-import { authSessions, nativeDeviceChallenges, users } from "../../drizzle/schema";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { authSessions, nativeDeviceChallenges, nativeRefreshTokens, pushSubscriptions, users } from "../../drizzle/schema";
 import { revokeNativeInstallationInTransaction } from "./nativeInstallations";
 import { getDb } from "../db";
 import type { RefreshTransaction } from "./nativeRefresh";
@@ -108,8 +108,49 @@ export async function resetPasswordAndRevokeSessionsInTransaction(
     revokedAt: sql`coalesce(${authSessions.revokedAt}, clock_timestamp())`,
   }).where(eq(authSessions.userId, userId));
   for (const session of sessions) await revokeNativeInstallationInTransaction(session.id, tx);
+  await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
 
   await tx.update(nativeDeviceChallenges).set({
     consumedAt: sql`coalesce(${nativeDeviceChallenges.consumedAt}, clock_timestamp())`,
   }).where(and(eq(nativeDeviceChallenges.userId, userId), isNull(nativeDeviceChallenges.consumedAt)));
+}
+
+/** Revoke every auth session, native installation, FCM token, challenge and web push subscription for a user. */
+export async function revokeAllUserSessionsInTransaction(
+  tx: RefreshTransaction,
+  userId: number,
+) {
+  if (!validUserId(userId)) return;
+  const sessions = await tx.select({ id: authSessions.id }).from(authSessions)
+    .where(eq(authSessions.userId, userId)).orderBy(authSessions.id).for("update");
+  await tx.update(authSessions).set({
+    revokedAt: sql`coalesce(${authSessions.revokedAt}, clock_timestamp())`,
+  }).where(eq(authSessions.userId, userId));
+  for (const session of sessions) await revokeNativeInstallationInTransaction(session.id, tx);
+  await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+  await tx.update(nativeDeviceChallenges).set({
+    consumedAt: sql`coalesce(${nativeDeviceChallenges.consumedAt}, clock_timestamp())`,
+  }).where(and(eq(nativeDeviceChallenges.userId, userId), isNull(nativeDeviceChallenges.consumedAt)));
+}
+
+/** Revoke native sessions/installations/FCM tokens bound to specific revoked trusted device token hashes. */
+export async function revokeSessionsByDeviceHashesInTransaction(
+  tx: RefreshTransaction,
+  userId: number,
+  deviceHashes: string[],
+) {
+  if (!validUserId(userId) || !deviceHashes.length) return;
+  const rows = await tx.select({ sessionId: nativeRefreshTokens.sessionId })
+    .from(nativeRefreshTokens)
+    .innerJoin(authSessions, eq(authSessions.id, nativeRefreshTokens.sessionId))
+    .where(and(
+      eq(authSessions.userId, userId),
+      inArray(nativeRefreshTokens.deviceHash, deviceHashes),
+    ));
+  const sessionIds = Array.from(new Set(rows.map((r) => r.sessionId)));
+  if (!sessionIds.length) return;
+  await tx.update(authSessions).set({
+    revokedAt: sql`coalesce(${authSessions.revokedAt}, clock_timestamp())`,
+  }).where(and(eq(authSessions.userId, userId), inArray(authSessions.id, sessionIds)));
+  for (const sid of sessionIds) await revokeNativeInstallationInTransaction(sid, tx);
 }

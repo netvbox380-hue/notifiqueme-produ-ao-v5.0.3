@@ -11,6 +11,7 @@ export type JobType = "dispatch_notification";
 export type DispatchNotificationPayload = {
   notificationId: number;
   userIds?: number[];
+  audience?: "users" | "admins";
 };
 
 function now() {
@@ -419,6 +420,7 @@ async function handleJob(type: JobType, payloadStr: string) {
     if (!creator) return;
 
     const actor = { id: Number(n.createdBy), role: String(creator.role || "admin") };
+    const audience = payload.audience === "admins" && actor.role === "owner" ? "admins" : "users";
     const snapshotUserIds = (payload.userIds ?? [])
       .map((id) => Number(id))
       .filter((id) => Number.isInteger(id) && id > 0);
@@ -429,7 +431,7 @@ async function handleJob(type: JobType, payloadStr: string) {
           actor,
           tenantId: Number(n.tenantId),
           userIds: snapshotUserIds,
-          audience: "users",
+          audience,
         })
       : await resolveRecipientIds({
           db,
@@ -437,7 +439,7 @@ async function handleJob(type: JobType, payloadStr: string) {
           tenantId: Number(n.tenantId),
           targetType: n.targetType as "all" | "users" | "groups",
           targetIds: ((n.targetIds || []) as unknown as number[]),
-          audience: "users",
+          audience,
           strictExplicit: false,
         });
 

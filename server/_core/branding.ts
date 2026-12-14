@@ -26,6 +26,9 @@ function normalizeHttpUrl(value?: string | null, fieldLabel = "URL") {
 function normalizeBrandLogoUrl(value?: string | null) {
   const v = trimToNull(value);
   if (!v) return null;
+  if (v.startsWith("//")) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "URL da logo inválida. Use um caminho relativo simples ou https://." });
+  }
   // A logo enviada pelo próprio sistema usa uma rota estável relativa.
   if (v.startsWith("/")) return v;
   return normalizeHttpUrl(v, "URL da logo");

@@ -21,8 +21,10 @@ import { EXTRA_CREDIT_PACKS, PLANS } from "../_core/plans";
 import { getTenantStatusInfo } from "../_core/tenantAccess";
 import { storagePut } from "../storage";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
-import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
+import { resetPasswordAndRevokeSessionsInTransaction, revokeAllUserSessionsInTransaction } from "../_core/authSessions";
 import { normalizeSlug } from "../_core/slug";
+import { optionalEmailSchema } from "../_core/mediaUrl";
+import { assertRateLimit } from "../_core/rateLimit";
 
 
 
@@ -263,7 +265,12 @@ getPlanLimits: protectedProcedure
       // Campos omitidos são preservados. Isso é importante para a logo, que é salva
       // exclusivamente por uploadLogo e não deve ser apagada ao salvar os demais campos.
       if (input.brandName !== undefined) patch.brandName = branding.brandName ?? null;
-      if (input.brandLogoUrl !== undefined) patch.brandLogoUrl = branding.brandLogoUrl ?? null;
+      if (input.brandLogoUrl !== undefined) {
+        patch.brandLogoUrl = branding.brandLogoUrl ?? null;
+        if (branding.brandLogoUrl !== `/api/tenant-logo/${tenantId}`) {
+          patch.brandLogoFileKey = null;
+        }
+      }
       if (input.brandPrimaryColor !== undefined) patch.brandPrimaryColor = branding.brandPrimaryColor ?? null;
       if (input.supportPhone !== undefined) patch.supportPhone = branding.supportPhone ?? null;
       if (input.pixKey !== undefined) patch.pixKey = branding.pixKey ?? null;
@@ -385,8 +392,22 @@ getPlanLimits: protectedProcedure
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco de dados não disponível" });
 
-      await db.update(users).set({ tenantId: null, updatedAt: new Date() }).where(eq(users.tenantId, input));
-      await db.delete(tenants).where(eq(tenants.id, input));
+      await db.transaction(async (tx) => {
+        const tenantUsers = await tx
+          .select({ id: users.id, role: users.role })
+          .from(users)
+          .where(eq(users.tenantId, input));
+        for (const u of tenantUsers) {
+          if (u.role !== "owner") {
+            await revokeAllUserSessionsInTransaction(tx, u.id);
+          }
+        }
+        await tx
+          .update(users)
+          .set({ tenantId: null, role: "user", updatedAt: new Date() })
+          .where(and(eq(users.tenantId, input), sql`${users.role} <> 'owner'`));
+        await tx.delete(tenants).where(eq(tenants.id, input));
+      });
 
       return { success: true };
     }),
@@ -795,7 +816,7 @@ getPlanLimits: protectedProcedure
         name: z.string().min(1).max(255),
         loginId: z.string().min(3).max(64),
         password: z.string().min(4).max(128),
-        email: z.string().email().optional(),
+        email: optionalEmailSchema,
         groupId: z.number().positive().optional(),
       })
     )
@@ -805,6 +826,18 @@ getPlanLimits: protectedProcedure
 
       const tenantId = requireTenantAdmin(ctx);
       const adminId = ctx.user.id;
+
+      const { limits } = await getTenantPlanLimits(tenantId);
+      const [currentUsersCount] = await db
+        .select({ value: count() })
+        .from(users)
+        .where(and(eq(users.tenantId, tenantId), eq(users.role, "user")));
+      if (Number(currentUsersCount?.value ?? 0) >= limits.maxUsers) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `Limite de ${limits.maxUsers} usuários do plano atingido. Faça upgrade para adicionar mais usuários.`,
+        });
+      }
 
       const openId = input.loginId.trim().toLowerCase();
 
@@ -885,7 +918,7 @@ getPlanLimits: protectedProcedure
       z.object({
         id: z.number(),
         name: z.string().min(1).max(255).optional(),
-        email: z.string().email().optional(),
+        email: optionalEmailSchema,
         // ✅ Card informativo persistente e personalizado desse usuário
         announcementEnabled: z.boolean().optional(),
         announcementBody: z.string().max(2000).optional().nullable(),
@@ -935,9 +968,14 @@ getPlanLimits: protectedProcedure
 
       if (!found.length) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
 
-      await db.delete(userGroups).where(eq(userGroups.userId, input.id));
-      await db.delete(deliveries).where(eq(deliveries.userId, input.id));
-      await db.delete(users).where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))));
+      await db.transaction(async (tx) => {
+        await revokeAllUserSessionsInTransaction(tx, input.id);
+        await tx.delete(userGroups).where(eq(userGroups.userId, input.id));
+        await tx.delete(deliveries).where(eq(deliveries.userId, input.id));
+        await tx
+          .delete(users)
+          .where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))));
+      });
 
       return { success: true };
     }),
@@ -1022,8 +1060,10 @@ getPlanLimits: protectedProcedure
 
       if (!u.length) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
 
+      const uniqueGroupIds = Array.from(new Set(input.groupIds));
+
       // valida grupos do tenant do admin e criados pelo admin (igual groupsRouter)
-      if (input.groupIds.length) {
+      if (uniqueGroupIds.length) {
         const validGroups = await db
           .select({ id: groups.id })
           .from(groups)
@@ -1031,12 +1071,12 @@ getPlanLimits: protectedProcedure
             and(
               eq(groups.tenantId, tenantId),
               eq(groups.createdByAdminId, adminId),
-              inArray(groups.id, input.groupIds)
+              inArray(groups.id, uniqueGroupIds)
             )
           );
 
         const validIds = new Set(validGroups.map((g) => g.id));
-        const bad = input.groupIds.filter((id) => !validIds.has(id));
+        const bad = uniqueGroupIds.filter((id) => !validIds.has(id));
         if (bad.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Grupos inválidos" });
       }
 
@@ -1061,9 +1101,9 @@ getPlanLimits: protectedProcedure
             );
         }
 
-        if (input.groupIds.length) {
+        if (uniqueGroupIds.length) {
           await tx.insert(userGroups).values(
-            input.groupIds.map((groupId) => ({
+            uniqueGroupIds.map((groupId) => ({
               userId: input.userId,
               groupId,
               createdAt: new Date(),
@@ -1124,11 +1164,18 @@ getPlanLimits: protectedProcedure
     if (!ctx.user || !["admin", "owner", "reseller"].includes(ctx.user.role)) {
       throw new TRPCError({ code: "FORBIDDEN" });
     }
+    await assertRateLimit({
+      req: ctx.req,
+      key: "tenant.uploadLogo",
+      scope: String(ctx.user.id),
+      limit: 30,
+      windowMs: 60_000,
+    });
     const tenantId = ctx.user.role === "admin" ? ctx.user.tenantId : input.tenantId;
     if (!tenantId) throw new TRPCError({ code: "BAD_REQUEST", message: "Empresa não informada." });
     const dbScope = await getDb();
     if (!dbScope) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-    if (ctx.user.role === "reseller") await assertTenantInScopeOrThrow(dbScope, ctx.user, tenantId);
+    await assertTenantInScopeOrThrow(dbScope, ctx.user, tenantId);
     const { limits } = await getTenantPlanLimits(tenantId);
     if (ctx.user.role === "admin" && !limits.whiteLabel) {
       throw new TRPCError({ code: "FORBIDDEN", message: "Troca de logo disponível nos planos Pro e Business." });

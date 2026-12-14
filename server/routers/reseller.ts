@@ -9,8 +9,9 @@ import { TRPCError } from "@trpc/server";
 import { sanitizeBrandingInput } from "../_core/branding";
 import { hashPassword, isValidLoginIdOrEmail, isValidPassword } from "../_core/password";
 import { assertUserInScopeOrThrow } from "../_core/ownership";
-import { resetPasswordAndRevokeSessionsInTransaction } from "../_core/authSessions";
+import { resetPasswordAndRevokeSessionsInTransaction, revokeAllUserSessionsInTransaction } from "../_core/authSessions";
 import { normalizeSlug } from "../_core/slug";
+import { optionalEmailSchema } from "../_core/mediaUrl";
 
 async function getCurrentResellerOrThrow(ctx: any) {
   if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
@@ -19,6 +20,9 @@ async function getCurrentResellerOrThrow(ctx: any) {
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB indisponível" });
   const found = await db.select().from(resellers).where(eq(resellers.userId, ctx.user.id)).limit(1);
   if (!found.length) throw new TRPCError({ code: "FORBIDDEN", message: "Revenda não encontrada" });
+  if (found[0].status && found[0].status !== "active") {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Revenda suspensa ou inativa" });
+  }
   return { db, reseller: found[0] };
 }
 
@@ -84,7 +88,12 @@ export const resellerRouter = router({
     if (input.plan !== undefined) patch.plan = input.plan;
     if (input.status !== undefined) patch.status = input.status;
     if (input.brandName !== undefined) patch.brandName = branding.brandName ?? null;
-    if (input.brandLogoUrl !== undefined) patch.brandLogoUrl = branding.brandLogoUrl ?? null;
+    if (input.brandLogoUrl !== undefined) {
+      patch.brandLogoUrl = branding.brandLogoUrl ?? null;
+      if (branding.brandLogoUrl !== `/api/tenant-logo/${input.id}`) {
+        patch.brandLogoFileKey = null;
+      }
+    }
     if (input.brandPrimaryColor !== undefined) patch.brandPrimaryColor = branding.brandPrimaryColor ?? null;
     if (input.supportPhone !== undefined) patch.supportPhone = branding.supportPhone ?? null;
     if (input.pixKey !== undefined) patch.pixKey = branding.pixKey ?? null;
@@ -96,8 +105,19 @@ export const resellerRouter = router({
   deleteTenant: protectedProcedure.input(z.number()).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     await assertTenantBelongsToReseller(db, reseller.id, input);
-    await db.update(users).set({ tenantId: null, role: "user", updatedAt: new Date() }).where(eq(users.tenantId, input));
-    await db.delete(tenants).where(and(eq(tenants.id, input), eq(tenants.resellerId as any, reseller.id)));
+    await db.transaction(async (tx) => {
+      const tenantUsers = await tx
+        .select({ id: users.id, role: users.role })
+        .from(users)
+        .where(eq(users.tenantId, input));
+      for (const u of tenantUsers) {
+        if (u.role !== "owner") {
+          await revokeAllUserSessionsInTransaction(tx, u.id);
+        }
+      }
+      await tx.update(users).set({ tenantId: null, role: "user", updatedAt: new Date() }).where(and(eq(users.tenantId, input), sql`${users.role} <> 'owner'`));
+      await tx.delete(tenants).where(and(eq(tenants.id, input), eq(tenants.resellerId as any, reseller.id)));
+    });
     return { success: true };
   }),
 
@@ -135,7 +155,7 @@ export const resellerRouter = router({
     return db.select({ id: users.id, openId: users.openId, name: users.name, email: users.email, role: users.role, tenantId: users.tenantId, createdAt: users.createdAt, updatedAt: users.updatedAt, lastSignedIn: users.lastSignedIn }).from(users).leftJoin(tenants, eq(users.tenantId, tenants.id)).where(and(eq(users.role, "admin"), eq(tenants.resellerId as any, reseller.id))).orderBy(desc(users.createdAt));
   }),
 
-  createAdmin: protectedProcedure.input(z.object({ name: z.string().min(1), tenantId: z.number().optional(), loginId: z.string().min(3).max(64), password: z.string().min(4).max(128), email: z.string().email().optional(), role: z.enum(["admin"]).optional() })).mutation(async ({ ctx, input }) => {
+  createAdmin: protectedProcedure.input(z.object({ name: z.string().min(1), tenantId: z.number().optional(), loginId: z.string().min(3).max(64), password: z.string().min(4).max(128), email: optionalEmailSchema, role: z.enum(["admin"]).optional() })).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     if (!input.tenantId) throw new TRPCError({ code: "BAD_REQUEST", message: "Selecione um tenant" });
     await assertTenantBelongsToReseller(db, reseller.id, input.tenantId);
@@ -150,7 +170,7 @@ export const resellerRouter = router({
     return { success: true, userId: result[0]?.id || 0, authorizationKey: security.key };
   }),
 
-  updateAdmin: protectedProcedure.input(z.object({ id: z.number(), name: z.string().optional(), email: z.string().email().optional(), tenantId: z.number().optional(), role: z.enum(["admin"]).optional() })).mutation(async ({ ctx, input }) => {
+  updateAdmin: protectedProcedure.input(z.object({ id: z.number(), name: z.string().optional(), email: optionalEmailSchema, tenantId: z.number().optional(), role: z.enum(["admin"]).optional() })).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     const target = await assertUserInScopeOrThrow(db, ctx.user, input.id, ["admin"]);
     if (target.tenantId) await assertTenantBelongsToReseller(db, reseller.id, target.tenantId as number);
@@ -162,12 +182,21 @@ export const resellerRouter = router({
     if (input.name !== undefined) patch.name = input.name;
     if (input.email !== undefined) patch.email = input.email.trim().toLowerCase();
     if (input.tenantId !== undefined) patch.tenantId = input.tenantId;
-    await db.update(users).set(patch).where(and(eq(users.id, input.id), eq(users.role, "admin")));
+    const tenantChanged = input.tenantId !== undefined && Number(input.tenantId) !== Number(target.tenantId);
+    await db.transaction(async (tx) => {
+      await tx.update(users).set(patch).where(and(eq(users.id, input.id), eq(users.role, "admin")));
+      if (tenantChanged) {
+        await revokeAllUserSessionsInTransaction(tx, input.id);
+      }
+    });
     return { success: true };
   }),
 
   resetAdminPassword: protectedProcedure.input(z.object({ id: z.number(), password: z.string().min(4).max(128) })).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
+    if (!isValidPassword(input.password)) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Senha inválida. Use apenas letras, números e ; . _ -" });
+    }
     const passwordHash = hashPassword(input.password);
     await db.transaction(async tx => {
       const target = await assertUserInScopeOrThrow(tx, ctx.user, input.id, ["admin"]);
@@ -190,9 +219,12 @@ export const resellerRouter = router({
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     const target = await assertUserInScopeOrThrow(db, ctx.user, input, ["admin"]);
     if (target.tenantId) await assertTenantBelongsToReseller(db, reseller.id, target.tenantId as number);
-    await db.update(users).set({ role: "user", tenantId: null, updatedAt: new Date() }).where(and(eq(users.id, input), eq(users.role, "admin")));
-    await db.delete(trustedDevices).where(eq(trustedDevices.userId, input));
-    await db.delete(adminSecurity).where(eq(adminSecurity.userId, input));
+    await db.transaction(async (tx) => {
+      await revokeAllUserSessionsInTransaction(tx, input);
+      await tx.update(users).set({ role: "user", tenantId: null, updatedAt: new Date() }).where(and(eq(users.id, input), eq(users.role, "admin")));
+      await tx.delete(trustedDevices).where(eq(trustedDevices.userId, input));
+      await tx.delete(adminSecurity).where(eq(adminSecurity.userId, input));
+    });
     return { success: true };
   }),
 });

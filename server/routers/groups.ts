@@ -107,7 +107,7 @@ export const groupsRouter = router({
     .input(
       z.object({
         name: z.string().min(1).max(255),
-        description: z.string().optional(),
+        description: z.string().nullable().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -119,7 +119,7 @@ export const groupsRouter = router({
         .values({
           tenantId,
           name: input.name,
-          description: input.description ?? null,
+          description: input.description?.trim() || null,
           createdByAdminId: ctx.user.id,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -134,7 +134,7 @@ export const groupsRouter = router({
       z.object({
         id: z.number(),
         name: z.string().min(1).max(255).optional(),
-        description: z.string().optional(),
+        description: z.string().nullable().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -152,7 +152,7 @@ export const groupsRouter = router({
 
       const patch: any = { updatedAt: new Date() };
       if (input.name !== undefined) patch.name = input.name;
-      if (input.description !== undefined) patch.description = input.description;
+      if (input.description !== undefined) patch.description = input.description?.trim() || null;
 
       const updated = await db
         .update(groups)

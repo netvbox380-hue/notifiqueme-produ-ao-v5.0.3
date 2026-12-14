@@ -22,6 +22,7 @@ import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { jsonbArrayExpr, jsonbParam } from "../_core/jsonb";
 import { enqueueJob, processJobs } from "../_core/queue";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
+import { optionalMediaUrlSchema } from "../_core/mediaUrl";
 import { confirmAuthorizedUploadBatch, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 import { resolveRecipientIds } from "../_core/recipientScope";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
@@ -227,23 +228,36 @@ export function notificationSearchClause(term: string) {
   return sql`(
     ${notifications.title} ILIKE ${pattern} ESCAPE '\\'
     OR ${notifications.content} ILIKE ${pattern} ESCAPE '\\'
-    OR EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements_text(${jsonbArrayExpr(notifications.targetIds)}) AS target_recipients(target_recipient_id)
-      JOIN users AS target_recipient ON target_recipient.id = target_recipient_id::int
-      WHERE target_recipient_id ~ '^[0-9]+$'
-        AND (
-          target_recipient.name ILIKE ${pattern} ESCAPE '\\'
-          OR target_recipient.email ILIKE ${pattern} ESCAPE '\\'
-          OR target_recipient."openId" ILIKE ${pattern} ESCAPE '\\'
-        )
+    OR (
+      ${notifications.targetType} = 'users'
+      AND EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(${jsonbArrayExpr(notifications.targetIds)}) AS target_recipients(target_recipient_id)
+        JOIN users AS target_recipient ON target_recipient.id = target_recipient_id::int
+        WHERE target_recipient_id ~ '^[0-9]+$'
+          AND target_recipient."tenantId" = ${notifications.tenantId}
+          AND (
+            target_recipient."createdByAdminId" = ${notifications.createdBy}
+            OR target_recipient.role = 'admin'
+          )
+          AND (
+            target_recipient.name ILIKE ${pattern} ESCAPE '\\'
+            OR target_recipient.email ILIKE ${pattern} ESCAPE '\\'
+            OR target_recipient."openId" ILIKE ${pattern} ESCAPE '\\'
+          )
+      )
     )
-    OR EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements_text(${jsonbArrayExpr(notifications.targetIds)}) AS target_groups(target_group_id)
-      JOIN groups AS target_group ON target_group.id = target_group_id::int
-      WHERE target_group_id ~ '^[0-9]+$'
-        AND target_group.name ILIKE ${pattern} ESCAPE '\\'
+    OR (
+      ${notifications.targetType} = 'groups'
+      AND EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(${jsonbArrayExpr(notifications.targetIds)}) AS target_groups(target_group_id)
+        JOIN groups AS target_group ON target_group.id = target_group_id::int
+        WHERE target_group_id ~ '^[0-9]+$'
+          AND target_group."tenantId" = ${notifications.tenantId}
+          AND target_group."createdByAdminId" = ${notifications.createdBy}
+          AND target_group.name ILIKE ${pattern} ESCAPE '\\'
+      )
     )
   )`;
 }
@@ -467,6 +481,7 @@ export const notificationsRouter = router({
       }
 
       const tenantId = Number(effectiveTenantId);
+      await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
 
       const now = new Date();
       const cutoff =
@@ -511,19 +526,24 @@ export const notificationsRouter = router({
           break;
         }
 
-        // apaga deliveries primeiro
-        const delDeliveries = await db
-          .delete(deliveries)
-          .where(and(eq(deliveries.tenantId, tenantId), inArray(deliveries.notificationId, ids)));
+        const deletedDeliveriesCount = await db.transaction(async (tx) => {
+          const delDeliveries = await tx
+            .delete(deliveries)
+            .where(and(eq(deliveries.tenantId, tenantId), inArray(deliveries.notificationId, ids)))
+            .returning({ id: deliveries.id });
 
-        // drizzle/postgres não retorna count consistente aqui; faz count via ids
-        totalDeletedDeliveries += 0;
+          await tx
+            .delete(notifications)
+            .where(and(
+              eq(notifications.tenantId, tenantId),
+              eq(notifications.createdBy, Number(ctx.user.id)),
+              inArray(notifications.id, ids),
+            ));
 
-        // apaga notifications
-        await db
-          .delete(notifications)
-          .where(and(eq(notifications.tenantId, tenantId), inArray(notifications.id, ids)));
+          return delDeliveries.length;
+        });
 
+        totalDeletedDeliveries += deletedDeliveriesCount;
         totalDeletedNotifications += ids.length;
       }
 
@@ -788,7 +808,7 @@ export const notificationsRouter = router({
         targetType: z.enum(["all", "users", "groups"]),
         targetIds: z.array(z.number()).default([]),
         audience: z.enum(["users", "admins"]).optional(),
-        imageUrl: z.string().optional(),
+        imageUrl: optionalMediaUrlSchema,
         attachmentFileKeys: z.array(z.string()).optional().default([]),
         feedbackSegment: z.string().min(1).max(80).optional(),
       })
@@ -1002,7 +1022,7 @@ export const notificationsRouter = router({
         // silently lose the push attempt.
         await enqueueJob({
           type: "dispatch_notification",
-          payload: { notificationId: createdId, userIds },
+          payload: { notificationId: createdId, userIds, audience },
           runAt: now,
           dedupeKey: `notification:${createdId}:dispatch`,
           executor: tx,

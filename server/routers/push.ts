@@ -6,6 +6,40 @@ import { getDb } from "../db";
 import { pushSubscriptions } from "../../drizzle/schema";
 import { and, eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
+import { assertRateLimit } from "../_core/rateLimit";
+
+function assertSafePushEndpoint(rawEndpoint: string): string {
+  const trimmed = rawEndpoint.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Endpoint de push inválido" });
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Endpoint de push deve usar HTTPS válido" });
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isPrivateOrLocal =
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^0\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === "::1" ||
+    /^fe80:/i.test(host) ||
+    /^f[cd][0-9a-f]{2}:/i.test(host);
+  if (isPrivateOrLocal) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Endpoint de push não permitido" });
+  }
+  return parsed.toString();
+}
 
 function ensureVapid() {
   const pub = ENV.vapidPublicKey;
@@ -137,13 +171,14 @@ export const pushRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await requireDb(); // ✅ FIX
       const userId = ctx.user.id;
+      const endpoint = assertSafePushEndpoint(input.endpoint);
 
       console.info("[PUSH SUBSCRIBE] iniciando", {
         userId,
         tenantId: ctx.user.tenantId ?? null,
-        endpoint: input.endpoint.length > 44
-          ? `${input.endpoint.slice(0, 28)}…${input.endpoint.slice(-12)}`
-          : input.endpoint,
+        endpoint: endpoint.length > 44
+          ? `${endpoint.slice(0, 28)}…${endpoint.slice(-12)}`
+          : endpoint,
       });
 
       await db
@@ -151,7 +186,7 @@ export const pushRouter = router({
         .values({
           userId,
           tenantId: ctx.user.tenantId ?? null,
-          endpoint: input.endpoint,
+          endpoint,
           p256dh: input.keys.p256dh,
           auth: input.keys.auth,
           userAgent: input.userAgent,
@@ -196,6 +231,13 @@ export const pushRouter = router({
    * Teste de push
    */
   test: protectedProcedure.mutation(async ({ ctx }) => {
+    await assertRateLimit({
+      req: ctx.req,
+      key: "push.test",
+      scope: String(ctx.user.id),
+      limit: 10,
+      windowMs: 60_000,
+    });
     if (!ensureVapid()) {
       return { success: false, error: "VAPID não configurado" };
     }
@@ -242,7 +284,11 @@ export const pushRouter = router({
       sent,
       total: subs.length,
       expiredRemoved: failures.filter((result) => "expired" in result && result.expired).length,
-      errors: failures.map((result) => ("error" in result ? result.error : "Falha desconhecida")),
+      errors: failures.map((result) =>
+        "expired" in result && result.expired
+          ? "Inscrição expirada removida"
+          : "Falha ao entregar notificação de teste"
+      ),
     };
   }),
 });

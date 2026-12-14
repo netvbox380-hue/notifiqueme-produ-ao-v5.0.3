@@ -1,6 +1,7 @@
+import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { notifyOwner } from "./notification";
-import { adminProcedure, publicProcedure, router } from "./trpc";
+import { ownerProcedure, publicProcedure, router } from "./trpc";
 import { getDb } from "../db";
 import {
   schedules,
@@ -56,7 +57,9 @@ function assertCronSecretOrThrow(ctx: any) {
   }
 
   const got = String(ctx.req.headers["x-cron-secret"] ?? "").trim();
-  if (!got || got !== expected) {
+  const gotBuf = Buffer.from(got, "utf8");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  if (!got || gotBuf.length !== expectedBuf.length || !timingSafeEqual(gotBuf, expectedBuf)) {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "CRON secret inválido" });
   }
 }
@@ -262,7 +265,7 @@ async function executeSchedules(limit: number) {
               priority: s.priority,
               createdBy: s.createdBy,
               targetType: s.targetType,
-              targetIds: jsonbParam(s.targetIds),
+              targetIds: jsonbParam(s.targetType === "all" ? [] : (Array.isArray(s.targetIds) ? s.targetIds : [])),
               imageUrl: s.imageUrl,
               feedbackSegment: s.feedbackSegment || "generic",
               feedbackOptions: jsonbParam(Array.isArray(s.feedbackOptions) ? s.feedbackOptions : []),
@@ -427,7 +430,7 @@ export const systemRouter = router({
     return { ok: true };
   }),
 
-  notifyOwner: adminProcedure
+  notifyOwner: ownerProcedure
     .input(
       z.object({
         title: z.string(),

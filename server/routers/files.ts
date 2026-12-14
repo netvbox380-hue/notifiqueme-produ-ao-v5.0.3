@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { adminOnlyProcedure, protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
-import { deliveries, files, notifications } from "../../drizzle/schema";
+import { deliveries, files, notifications, tenants } from "../../drizzle/schema";
 import { storageDelete, storageGet } from "../storage";
 import { and, eq, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { assertTenantInScopeOrThrow } from "../_core/ownership";
+import { assertTenantInScopeOrThrow, getResellerIdForUser } from "../_core/ownership";
 import { lockMetadataRegistration } from "../_core/uploadLifecycle";
 
 function requireDbOrThrow(db: any) {
@@ -23,6 +23,43 @@ function requireTenantId(ctx: any): number {
   return tid;
 }
 
+async function hasDeliveredAccessToFile(db: any, userId: number, tenantId: number, file: any): Promise<boolean> {
+  if (file.relatedNotificationId) {
+    const direct = await db
+      .select({ id: deliveries.id })
+      .from(deliveries)
+      .where(
+        and(
+          eq(deliveries.notificationId, file.relatedNotificationId),
+          eq(deliveries.userId, userId),
+          eq(deliveries.tenantId, tenantId),
+        ),
+      )
+      .limit(1);
+    if (direct.length) return true;
+  }
+
+  // Scheduled notifications may reference a reusable uploaded fileKey in notifications.imageUrl.
+  if (typeof file.fileKey === "string" && file.fileKey.startsWith("uploads/")) {
+    const viaImageUrl = await db
+      .select({ id: deliveries.id })
+      .from(deliveries)
+      .innerJoin(notifications, eq(notifications.id, deliveries.notificationId))
+      .where(
+        and(
+          eq(deliveries.userId, userId),
+          eq(deliveries.tenantId, tenantId),
+          eq(notifications.tenantId, tenantId),
+          eq(notifications.imageUrl, file.fileKey),
+        ),
+      )
+      .limit(1);
+    if (viaImageUrl.length) return true;
+  }
+
+  return false;
+}
+
 async function assertUserCanAccessFileOrThrow(db: any, ctx: any, file: any) {
   const tid = requireTenantId(ctx);
   if (Number(file.tenantId) !== Number(tid)) {
@@ -31,22 +68,7 @@ async function assertUserCanAccessFileOrThrow(db: any, ctx: any, file: any) {
 
   if (Number(file.uploadedBy) === Number(ctx.user.id)) return;
 
-  if (!file.relatedNotificationId) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "Você não tem permissão para acessar este arquivo" });
-  }
-
-  const hasAccess = await db
-    .select({ id: deliveries.id })
-    .from(deliveries)
-    .where(
-      and(
-        eq(deliveries.notificationId, file.relatedNotificationId),
-        eq(deliveries.userId, ctx.user.id)
-      )
-    )
-    .limit(1);
-
-  if (!hasAccess.length) {
+  if (!(await hasDeliveredAccessToFile(db, Number(ctx.user.id), tid, file))) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Você não tem permissão para acessar este arquivo" });
   }
 }
@@ -90,6 +112,19 @@ export const filesRouter = router({
       }
 
       await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
+
+      const expectedPrefix = `uploads/${tenantId}/${ctx.user.id}/`;
+      if (
+        !input.fileKey.startsWith(expectedPrefix) ||
+        input.fileKey.includes("..") ||
+        input.fileKey.includes("\\") ||
+        input.fileKey.includes("\0")
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Chave de arquivo fora do seu escopo autorizado",
+        });
+      }
 
       if (input.relatedNotificationId) {
         const [ownedNotification] = await db
@@ -170,19 +205,22 @@ export const filesRouter = router({
       let total = 0;
 
       if (role === "reseller" && !input.tenantId) {
-        const all = await db
-          .select()
+        const resellerId = await getResellerIdForUser(db, Number(ctx.user.id));
+        const rows = await db
+          .select({ file: files })
           .from(files)
-          .orderBy(sql`${files.id} DESC`);
-        const kept: any[] = [];
-        for (const row of all) {
-          try {
-            await assertTenantInScopeOrThrow(db, ctx.user, Number((row as any).tenantId));
-            kept.push(row as any);
-          } catch {}
-        }
-        total = kept.length;
-        data = kept.slice(input.offset, input.offset + input.limit);
+          .innerJoin(tenants, eq(tenants.id, files.tenantId))
+          .where(eq(tenants.resellerId as any, resellerId))
+          .orderBy(sql`${files.id} DESC`)
+          .limit(input.limit)
+          .offset(input.offset);
+        const totalRows = await db
+          .select({ count: sql<number>`count(*)` })
+          .from(files)
+          .innerJoin(tenants, eq(tenants.id, files.tenantId))
+          .where(eq(tenants.resellerId as any, resellerId));
+        data = rows.map((r: any) => r.file);
+        total = Number(totalRows?.[0]?.count ?? 0);
       } else {
         data = await db
           .select()
@@ -220,13 +258,15 @@ export const filesRouter = router({
       const role = ctx.user.role;
 
       if (role === "user") {
+        const tid = requireTenantId(ctx);
         const canSeeNotification = await db
           .select({ id: deliveries.id })
           .from(deliveries)
           .where(
             and(
               eq(deliveries.notificationId, input.notificationId),
-              eq(deliveries.userId, ctx.user.id)
+              eq(deliveries.userId, ctx.user.id),
+              eq(deliveries.tenantId, tid),
             )
           )
           .limit(1);
@@ -236,6 +276,7 @@ export const filesRouter = router({
         }
       }
 
+      let adminIsRecipient = false;
       if (role === "admin") {
         const tid = requireTenantId(ctx);
         const [ownedNotification] = await db
@@ -247,7 +288,23 @@ export const filesRouter = router({
             eq(notifications.createdBy, Number(ctx.user.id)),
           ))
           .limit(1);
-        if (!ownedNotification) throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
+        if (!ownedNotification) {
+          const [deliveredToAdmin] = await db
+            .select({ id: deliveries.id })
+            .from(deliveries)
+            .where(and(
+              eq(deliveries.notificationId, input.notificationId),
+              eq(deliveries.userId, ctx.user.id),
+              eq(deliveries.tenantId, tid),
+            ))
+            .limit(1);
+          if (!deliveredToAdmin) throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
+          adminIsRecipient = true;
+        }
+      }
+
+      if (!["owner", "reseller", "admin", "user"].includes(role)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
       }
 
       const whereClause =
@@ -255,7 +312,7 @@ export const filesRouter = router({
           ? eq(files.relatedNotificationId, input.notificationId)
           : role === "reseller"
           ? undefined
-          : role === "admin"
+          : role === "admin" && !adminIsRecipient
           ? and(
               eq(files.tenantId, requireTenantId(ctx)),
               eq(files.uploadedBy, ctx.user.id),
@@ -268,17 +325,17 @@ export const filesRouter = router({
 
       let resellerRows: any[] | null = null;
       if (role === "reseller") {
-        const allRows = await db
-          .select()
+        const resellerId = await getResellerIdForUser(db, Number(ctx.user.id));
+        const rowsJoined = await db
+          .select({ file: files })
           .from(files)
-          .where(eq(files.relatedNotificationId, input.notificationId))
+          .innerJoin(tenants, eq(tenants.id, files.tenantId))
+          .where(and(
+            eq(files.relatedNotificationId, input.notificationId),
+            eq(tenants.resellerId as any, resellerId),
+          ))
           .orderBy(sql`${files.id} ASC`);
-        const kept: any[] = [];
-        for (const row of allRows) {
-          await assertTenantInScopeOrThrow(db, ctx.user, Number((row as any).tenantId));
-          kept.push(row as any);
-        }
-        resellerRows = kept;
+        resellerRows = rowsJoined.map((r: any) => r.file);
       }
 
       const rowsRaw = resellerRows ?? await db
@@ -326,11 +383,19 @@ getDownloadUrl: protectedProcedure
         await assertTenantInScopeOrThrow(db, ctx.user, Number(file.tenantId));
       } else if (ctx.user.role === "admin") {
         const tid = requireTenantId(ctx);
-        if (file.tenantId !== tid || Number(file.uploadedBy) !== Number(ctx.user.id)) {
+        if (Number(file.tenantId) !== tid) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
         }
-      } else {
+        if (
+          Number(file.uploadedBy) !== Number(ctx.user.id) &&
+          !(await hasDeliveredAccessToFile(db, Number(ctx.user.id), tid, file))
+        ) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
+        }
+      } else if (ctx.user.role === "user") {
         await assertUserCanAccessFileOrThrow(db, ctx, file);
+      } else {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
       }
 
       const url = `/api/media?fileKey=${encodeURIComponent(file.fileKey)}`;
@@ -399,12 +464,21 @@ getDownloadUrl: protectedProcedure
 
       if (ctx.user.role === "admin") {
         const tid = requireTenantId(ctx);
-        if (file.tenantId !== tid || Number(file.uploadedBy) !== Number(ctx.user.id)) throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
+        if (
+          Number(file.tenantId) !== tid ||
+          (Number(file.uploadedBy) !== Number(ctx.user.id) &&
+            !(await hasDeliveredAccessToFile(db, Number(ctx.user.id), tid, file)))
+        ) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
+        }
         return { success: true, data: file };
       }
 
-      await assertUserCanAccessFileOrThrow(db, ctx, file);
+      if (ctx.user.role === "user") {
+        await assertUserCanAccessFileOrThrow(db, ctx, file);
+        return { success: true, data: file };
+      }
 
-      return { success: true, data: file };
+      throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
     }),
 });

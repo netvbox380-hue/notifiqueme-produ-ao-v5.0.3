@@ -4,7 +4,7 @@ import cookieParser from "cookie-parser";
 import { Readable } from "stream";
 
 import { getDb } from "../db";
-import { files, deliveries, tenants } from "../../drizzle/schema";
+import { files, deliveries, notifications, tenants } from "../../drizzle/schema";
 import { and, eq } from "drizzle-orm";
 import { storageGet, LOCAL_UPLOADS_DIR } from "../storage";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
@@ -157,48 +157,64 @@ export async function createApp() {
 
       if (!row) return res.status(404).json({ error: "Arquivo não encontrado" });
 
-      const role = ctx.user.role;
+      const currentUser = ctx.user;
+      const role = currentUser.role;
 
-      // owner: ok
-      if (role === "reseller") {
-        await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));
-      }
-
-      if (role === "admin") {
-        if (!ctx.user.tenantId || Number(row.tenantId) !== Number(ctx.user.tenantId) || Number(row.uploadedBy) !== Number(ctx.user.id)) {
-          return res.status(403).json({ error: "Sem acesso" });
-        }
-      }
-
-      if (role === "user") {
-        if (!ctx.user.tenantId || Number(row.tenantId) !== Number(ctx.user.tenantId)) {
-          return res.status(403).json({ error: "Sem acesso" });
-        }
-
-        const canDirect = Number(row.uploadedBy) === Number(ctx.user.id);
-
-        if (!canDirect) {
-          if (!row.relatedNotificationId) {
-            return res
-              .status(403)
-              .json({ error: "Sem acesso (arquivo sem notificação vinculada)" });
-          }
-
-          const hasAccess = await db
+      const hasDeliveredAccess = async (tid: number) => {
+        if (row.relatedNotificationId) {
+          const direct = await db
             .select({ id: deliveries.id })
             .from(deliveries)
             .where(
               and(
                 eq(deliveries.notificationId, row.relatedNotificationId),
-                eq(deliveries.userId, ctx.user.id)
-              )
+                eq(deliveries.userId, currentUser.id),
+                eq(deliveries.tenantId, tid),
+              ),
             )
             .limit(1);
-
-          if (!hasAccess.length) {
-            return res.status(403).json({ error: "Sem acesso" });
-          }
+          if (direct.length) return true;
         }
+        const viaImageUrl = await db
+          .select({ id: deliveries.id })
+          .from(deliveries)
+          .innerJoin(notifications, eq(notifications.id, deliveries.notificationId))
+          .where(
+            and(
+              eq(deliveries.userId, currentUser.id),
+              eq(deliveries.tenantId, tid),
+              eq(notifications.tenantId, tid),
+              eq(notifications.imageUrl, row.fileKey),
+            ),
+          )
+          .limit(1);
+        return viaImageUrl.length > 0;
+      };
+
+      if (role === "owner") {
+        // owner tem acesso administrativo global
+      } else if (role === "reseller") {
+        await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));
+      } else if (role === "admin") {
+        const tid = Number(ctx.user.tenantId || 0);
+        if (!tid || Number(row.tenantId) !== tid) {
+          return res.status(403).json({ error: "Sem acesso" });
+        }
+        const isOwnUpload = Number(row.uploadedBy) === Number(ctx.user.id);
+        if (!isOwnUpload && !(await hasDeliveredAccess(tid))) {
+          return res.status(403).json({ error: "Sem acesso" });
+        }
+      } else if (role === "user") {
+        const tid = Number(ctx.user.tenantId || 0);
+        if (!tid || Number(row.tenantId) !== tid) {
+          return res.status(403).json({ error: "Sem acesso" });
+        }
+        const canDirect = Number(row.uploadedBy) === Number(ctx.user.id);
+        if (!canDirect && !(await hasDeliveredAccess(tid))) {
+          return res.status(403).json({ error: "Sem acesso" });
+        }
+      } else {
+        return res.status(403).json({ error: "Sem acesso" });
       }
 
       if (!(await confirmLegacyPendingUpload(db, row))) {
@@ -211,6 +227,7 @@ export async function createApp() {
       res.setHeader("X-Content-Type-Options", "nosniff");
       // Local delivery stays inside the authorized request, including Range/HEAD.
       if (got.url.startsWith("/uploads/")) {
+        if (row.mimeType) res.setHeader("Content-Type", row.mimeType);
         return res.sendFile(row.fileKey.slice("uploads/".length), { root: LOCAL_UPLOADS_DIR, dotfiles: "deny", cacheControl: false }, error => {
           if (error && !res.headersSent) res.status((error as any).status === 404 ? 404 : 500).end();
           else if (error) res.destroy(error);
