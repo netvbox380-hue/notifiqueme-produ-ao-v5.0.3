@@ -73,21 +73,23 @@ internal fun NativeSchedulesContent(
                 data.successMessage?.let { Text(it, color = Pwa.Green) }
                 data.pendingAction?.let { Text("Salvando…", style = MaterialTheme.typography.bodySmall) }
                 Summary(data)
-                val activeCount = data.schedules.count { it.isActive }
-                val pausedCount = data.schedules.count { !it.isActive }
-                val failedCount = data.schedules.count { it.lastRunStatus == "failed" || it.lastRunStatus == "partial" }
-                PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
-                    listOf(
-                        "all" to "Todos (${data.schedules.size})",
-                        "active" to "Ativos ($activeCount)",
-                        "paused" to "Pausados ($pausedCount)",
-                        "failed" to "Falhas ($failedCount)",
-                    ).forEach { (id, label) ->
-                        if (statusFilter == id) PwaPrimaryButton(label, onClick = { statusFilter = id })
-                        else PwaOutlineButton(label, onClick = { statusFilter = id })
+                if (data.schedules.isNotEmpty()) {
+                    val activeCount = data.schedules.count { it.isActive }
+                    val pausedCount = data.schedules.count { !it.isActive }
+                    val failedCount = data.schedules.count { it.lastRunStatus == "failed" || it.lastRunStatus == "partial" }
+                    PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
+                        listOf(
+                            "all" to "Todos (${data.schedules.size})",
+                            "active" to "Ativos ($activeCount)",
+                            "paused" to "Pausados ($pausedCount)",
+                            "failed" to "Falhas ($failedCount)",
+                        ).forEach { (id, label) ->
+                            if (statusFilter == id) PwaPrimaryButton(label, onClick = { statusFilter = id })
+                            else PwaOutlineButton(label, onClick = { statusFilter = id })
+                        }
                     }
+                    PwaTextField(search, { search = it }, label = "Buscar título ou conteúdo", modifier = Modifier.fillMaxWidth())
                 }
-                PwaTextField(search, { search = it }, label = "Buscar título ou conteúdo", modifier = Modifier.fillMaxWidth())
                 val q = search.trim().lowercase()
                 val rows = data.schedules.filter { item ->
                     val matchesStatus = when (statusFilter) {

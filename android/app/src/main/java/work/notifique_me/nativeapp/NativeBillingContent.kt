@@ -95,9 +95,6 @@ private fun BillingLoaded(
             data.expiresAt?.let { Text("Vencimento: ${nativeScheduleDisplayDate(it)}") }
         }
     }
-    if (!data.isSuperAdmin) {
-        WhiteLabelBrandingCard(data, onUpdateBranding, onUploadLogo, onBrandingError, context, clipboard, scope)
-    }
     if (!data.isSuperAdmin) Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Planos disponíveis", style = MaterialTheme.typography.titleMedium)
@@ -135,6 +132,9 @@ private fun BillingLoaded(
                 }
             }
         }
+    }
+    if (!data.isSuperAdmin) {
+        WhiteLabelBrandingCard(data, onUpdateBranding, onUploadLogo, onBrandingError, context, clipboard, scope)
     }
     OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Text("Atualizar cobrança") }
 }
