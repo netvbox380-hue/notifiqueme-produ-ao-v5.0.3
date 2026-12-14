@@ -12,7 +12,8 @@ Escopo de evidência: testes automatizados (unitários Android/Robolectric, inst
 | Momento | SHA | Observação |
 |---|---|---|
 | Inicial | `12d5b1b` | HEAD ao iniciar a missão, `main` sincronizado com `origin` |
-| Final | `e4215f5` | `e4215f5a6ea8a6882cf225c4ada2ba151cf4c70a`, enviado para `origin/main` |
+| Código final | `e4215f5` | `e4215f5a6ea8a6882cf225c4ada2ba151cf4c70a`, enviado para `origin/main` |
+| HEAD final do repositório | `0c81c61` | `0c81c610e4f390904c004157ecc39d265e3be816`, inclui este relatório |
 
 ## 2. Checkpoint remoto
 
