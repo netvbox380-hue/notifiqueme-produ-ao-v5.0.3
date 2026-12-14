@@ -143,3 +143,33 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
+
+// Robolectric fetches its android-all runtime from Maven Central while the tests are already
+// executing, outside Gradle's repositories and proxy settings. GitHub runners block that egress,
+// so every Robolectric test in run 49175758283 died with "IOException at MavenArtifactFetcher"
+// even though the same tests pass locally. Resolve the exact jars through Gradle and run
+// Robolectric offline against the prepared directory instead of hitting the network mid-test.
+// One configuration per SDK level: a single configuration would resolve the two versions of
+// org.robolectric:android-all-instrumented as a conflict and keep only the newest, leaving the
+// SDK 34 jar (used by @Config(sdk = [34])) missing.
+fun robolectricAndroidAllConfig(name: String, version: String): Configuration {
+    val config = configurations.create(name) {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
+    dependencies.add(config.name, "org.robolectric:android-all-instrumented:$version")
+    return config
+}
+val robolectricAndroidAllSdk34 = robolectricAndroidAllConfig("robolectricAndroidAllSdk34", "14-robolectric-10818077-i7")
+val robolectricAndroidAllSdk35 = robolectricAndroidAllConfig("robolectricAndroidAllSdk35", "15-robolectric-12650502-i7")
+val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+val prepareRobolectricDeps = tasks.register<Sync>("prepareRobolectricDeps") {
+    from(robolectricAndroidAllSdk34)
+    from(robolectricAndroidAllSdk35)
+    into(robolectricDepsDir)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricDeps)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.absolutePath)
+}
