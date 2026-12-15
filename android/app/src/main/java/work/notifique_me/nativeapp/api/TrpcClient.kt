@@ -134,8 +134,8 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
             "?input=" + URLEncoder.encode(envelope.toString(), "UTF-8") else ""
         val connection = (URL("$origin/api/trpc/$procedure$query").openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 10_000
-            readTimeout = 20_000
+            connectTimeout = 15_000
+            readTimeout = 30_000
             instanceFollowRedirects = false
             useCaches = false
             setRequestProperty("Accept", "application/json")

@@ -79,13 +79,14 @@ class ManagedTrpcSessionsTest {
         assertTrue(error.isUnauthorized)
     }
 
-    @Test fun preservesPendingLogoutOnAmbiguousRefreshFailure() {
+    @Test fun preservesActiveSessionOnTransientUnavailableRefreshFailure() {
         val store = MemoryStore(original)
         val manager = NativeSessionManager(remote { throw NativeAuthException(503, "indisponível") }, store) { 120_000L }
         val provider = ManagedTrpcSessions(manager)
         assertThrows(NativeAuthException::class.java) { provider.current("old.jwt") }
-        // Falha ambígua não apaga o cofre: o registro de revogação continua pendente.
-        assertTrue(manager.hasPendingLogout())
+        // Falha transitória (503) não revoga nem apaga o cofre: a sessão permanece ativa para reconexão.
+        assertEquals(false, manager.hasPendingLogout())
+        assertEquals(original.refreshToken, manager.current()!!.refreshToken)
         assertEquals(original.refreshToken, store.value!!.refreshToken)
     }
 

@@ -37,7 +37,11 @@ internal sealed interface AuthScreenState {
         val email: String = "",
         val userId: Long = 0L,
     ) : AuthScreenState
-    data class Blocked(val message: String, val logoutPending: Boolean) : AuthScreenState
+    data class Blocked(
+        val message: String,
+        val logoutPending: Boolean,
+        val isConnectivityIssue: Boolean = false,
+    ) : AuthScreenState
 }
 
 internal data class NativeDashboardMetric(val label: String, val value: String)
@@ -60,9 +64,22 @@ internal sealed interface NativeDashboardUiState {
     data class Failed(val message: String) : NativeDashboardUiState
 }
 
-internal class AuthViewModel(application: Application) : AndroidViewModel(application) {
-    private val api = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let(::NativeAuthApi)
-    private val manager = api?.let { NativeSessionManager(it, KeystoreSessionStore(application)) }
+internal class AuthViewModel internal constructor(
+    application: Application,
+    private val api: NativeAuthRemote?,
+    sessionStore: SessionStore?,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val restoreRetryDelayMs: Long = 1_500L,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(
+        application = application,
+        api = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let(::NativeAuthApi),
+        sessionStore = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let { KeystoreSessionStore(application) },
+    )
+
+    private val manager = if (api != null && sessionStore != null) {
+        NativeSessionManager(api, sessionStore, clock)
+    } else null
     private val mutableState = MutableStateFlow<AuthScreenState>(AuthScreenState.Loading)
     val state = mutableState.asStateFlow()
     private val mutableDashboard = MutableStateFlow<NativeDashboardUiState>(NativeDashboardUiState.Hidden)
@@ -74,7 +91,24 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     private var shellGeneration = 0
     private var busy = false
     private var revalidating = false
-    init { restore() }
+
+    init {
+        viewModelScope.launch {
+            NativeSessionManager.sessionExpiredEvents.collect {
+                if (!busy && mutableState.value is AuthScreenState.SignedIn) {
+                    val hasActiveSession = withContext(Dispatchers.IO) {
+                        runCatching { manager?.current() != null || manager?.hasPendingLogout() == true }.getOrDefault(false)
+                    }
+                    if (!hasActiveSession && mutableState.value is AuthScreenState.SignedIn) {
+                        clearDashboard()
+                        clearShell()
+                        mutableState.value = AuthScreenState.Login("Sua sessão expirou. Entre novamente.")
+                    }
+                }
+            }
+        }
+        restore()
+    }
 
     fun restore() {
         if (api == null || manager == null) { mutableState.value = AuthScreenState.Unconfigured; return }
@@ -110,9 +144,12 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                     } catch (error: NativeAuthException) {
                         if (mgr.hasPendingLogout()) {
                             AuthScreenState.Blocked("Saída pendente. Conecte-se para concluir a revogação.", true)
-                        } else if (error.isUnauthorized || mgr.current() == null) {
-                            AuthScreenState.Login(error.message ?: "Sua sessão expirou. Entre novamente.")
+                        } else if (error.isUnauthorized && mgr.current() == null) {
+                            AuthScreenState.Login("Sua sessão expirou. Entre novamente.")
+                        } else if (error.isForbidden) {
+                            AuthScreenState.Blocked(error.message ?: "Acesso não autorizado", false)
                         } else {
+                            // Transient 429/502/503/504: keep active UI and persisted session intact.
                             null
                         }
                     } catch (_: java.io.IOException) {
@@ -131,19 +168,45 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    private fun restoreOnIo(api: NativeAuthApi, manager: NativeSessionManager): AuthScreenState {
+    private fun restoreOnIo(api: NativeAuthRemote, manager: NativeSessionManager): AuthScreenState {
         if (manager.hasPendingLogout()) {
             manager.logout()
             return AuthScreenState.Login()
         }
         manager.current() ?: return AuthScreenState.Login()
-        return profile(api, manager, manager.refreshIfNeeded())
+        return try {
+            profile(api, manager, manager.refreshIfNeeded())
+        } catch (error: Exception) {
+            val transient = error is java.io.IOException ||
+                (error is NativeAuthException && error.httpStatus in setOf(502, 503, 504))
+            if (!transient || manager.hasPendingLogout() || manager.current() == null) throw error
+            if (restoreRetryDelayMs > 0L) {
+                try {
+                    Thread.sleep(restoreRetryDelayMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw error
+                }
+            }
+            profile(api, manager, manager.refreshIfNeeded())
+        }
     }
 
-    private fun profile(api: NativeAuthApi, manager: NativeSessionManager, session: NativeSession): AuthScreenState {
-        val response = try { api.me(session) } catch (error: NativeAuthException) {
+    private fun profile(api: NativeAuthRemote, manager: NativeSessionManager, session: NativeSession): AuthScreenState {
+        var activeSession = session
+        val response = try {
+            api.me(activeSession)
+        } catch (error: NativeAuthException) {
             if (!error.isUnauthorized) throw error
-            api.me(manager.refreshIfNeeded(session.accessToken))
+            activeSession = manager.refreshIfNeeded(activeSession.accessToken)
+            try {
+                api.me(activeSession)
+            } catch (secondError: NativeAuthException) {
+                if (secondError.isUnauthorized) {
+                    manager.clearInvalidatedSession(activeSession.accessToken)
+                }
+                throw secondError
+            }
         }
         val user = response.getJSONObject("user")
         val role = user.getString("role")
@@ -152,8 +215,8 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         return AuthScreenState.SignedIn(
             name = user.stringOrNull("name") ?: user.stringOrNull("openId") ?: "Usuário",
             role = role,
-            installationRevoked = session.installationRevoked,
-            installationRegistered = session.installationId != null && !session.installationRevoked,
+            installationRevoked = activeSession.installationRevoked,
+            installationRegistered = activeSession.installationId != null && !activeSession.installationRevoked,
             email = user.stringOrNull("email").orEmpty(),
             userId = user.optLong("id", 0L),
         )
@@ -421,13 +484,15 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         perform {
             // Immediately sever local push/notification delivery & background workers
             // BEFORE network logout so offline logout or account switch never leaks alerts.
-            NativeFcmTokenSyncScheduler.cancel(app)
-            NativeInboxSyncScheduler.cancelAll(app)
-            NativeInboxNotificationDispatcher.clearOnLogout(app)
-            SharedPreferencesNativeInboxProgressStore.clearAll(app)
+            runCatching { NativeFcmTokenSyncScheduler.cancel(app) }
+            runCatching { NativeInboxSyncScheduler.cancelAll(app) }
+            runCatching { NativeInboxNotificationDispatcher.clearOnLogout(app) }
+            runCatching { SharedPreferencesNativeInboxProgressStore.clearAll(app) }
             if (NativeMessagingAvailability.hasDefaultApp(app)) {
-                FirebaseMessaging.getInstance().isAutoInitEnabled = false
-                runCatching { Tasks.await(FirebaseMessaging.getInstance().deleteToken()) }
+                runCatching {
+                    FirebaseMessaging.getInstance().isAutoInitEnabled = false
+                    Tasks.await(FirebaseMessaging.getInstance().deleteToken())
+                }
             }
             mgr.logout()
             AuthScreenState.Login()
@@ -437,6 +502,9 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     private fun perform(previous: AuthScreenState.Challenge? = null, action: () -> AuthScreenState) {
         if (busy) return
         busy = true
+        val hadSessionBeforeAction = mutableState.value is AuthScreenState.SignedIn ||
+            mutableState.value is AuthScreenState.Loading ||
+            mutableState.value is AuthScreenState.Blocked
         mutableState.value = AuthScreenState.Loading
         viewModelScope.launch {
             try {
@@ -445,14 +513,20 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                     catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                     catch (error: Exception) {
                         val message = when (error) {
-                            is NativeAuthException -> error.message ?: "Falha na autenticação"
+                            is NativeAuthException -> if (error.isUnauthorized && hadSessionBeforeAction && previous == null) {
+                                "Sua sessão expirou. Entre novamente."
+                            } else {
+                                error.message ?: "Falha na autenticação"
+                            }
                             is java.io.IOException -> "Sem conexão. Verifique a internet e tente novamente."
                             else -> "Não foi possível concluir a operação com segurança."
                         }
+                        val connectivityIssue = error is java.io.IOException ||
+                            (error is NativeAuthException && error.isTransient)
                         try {
                             when {
                                 manager?.hasPendingLogout() == true -> AuthScreenState.Blocked("Saída pendente. Conecte-se para concluir a revogação.", true)
-                                manager?.current() != null -> AuthScreenState.Blocked(message, false)
+                                manager?.current() != null -> AuthScreenState.Blocked(message, false, isConnectivityIssue = connectivityIssue)
                                 previous != null -> AuthScreenState.Challenge(previous.challenge, message)
                                 else -> AuthScreenState.Login(message)
                             }

@@ -340,6 +340,7 @@ private fun NotifiqueMeApp(
             marketingModel.clear()
             billingModel.clear()
             referralsModel.clear()
+            stickersModel.clear()
             model.clearShell()
             model.logout()
         },

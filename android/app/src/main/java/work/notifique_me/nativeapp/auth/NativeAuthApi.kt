@@ -18,6 +18,7 @@ internal class NativeAuthException(val httpStatus: Int, message: String) : Excep
     val isForbidden get() = httpStatus == 403
     val isRateLimited get() = httpStatus == 429
     val isUnavailable get() = httpStatus == 503
+    val isTransient get() = httpStatus == 408 || httpStatus == 425 || httpStatus == 429 || httpStatus in 500..599
 }
 internal data class NativeInstallationRegistration(val installationId: String, val transportEnabled: Boolean)
 
@@ -33,7 +34,15 @@ internal interface SessionRemote {
     fun logout(session: NativeSession)
 }
 
-internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote {
+internal interface NativeAuthRemote : SessionRemote {
+    fun login(loginId: String, password: String): NativeLoginResult
+    fun authorizeDevice(challengeToken: String, authorizationKey: String, deviceName: String): NativeSession
+    fun me(session: NativeSession): JSONObject
+    fun registerInstallation(session: NativeSession): NativeInstallationRegistration
+    fun revokeInstallation(session: NativeSession)
+}
+
+internal class NativeAuthApi(baseUrl: String) : NativeAuthRemote, NativeInboxRemote {
     private companion object {
         const val MAX_AUTH_RESPONSE_BYTES = 64 * 1024
         // 50 rows x 100,000 UTF-16 chars, including worst-case JSON escaping.
@@ -47,7 +56,7 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
         origin = parsed.toString().removeSuffix("/")
     }
 
-    fun login(loginId: String, password: String): NativeLoginResult {
+    override fun login(loginId: String, password: String): NativeLoginResult {
         require(loginId.length in 1..254 && password.length in 1..1024)
         val json = request("POST", "/api/native/auth/login",
             JSONObject().put("loginId", loginId).put("password", password))
@@ -60,7 +69,7 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
         return NativeLoginResult.Authenticated(json.toSession())
     }
 
-    fun authorizeDevice(challengeToken: String, authorizationKey: String, deviceName: String): NativeSession {
+    override fun authorizeDevice(challengeToken: String, authorizationKey: String, deviceName: String): NativeSession {
         val json = request("POST", "/api/native/auth/authorize-device", JSONObject()
             .put("challengeToken", challengeToken).put("authorizationKey", authorizationKey)
             .put("deviceName", deviceName.take(160)))
@@ -70,10 +79,10 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
     override fun refresh(session: NativeSession): NativeSession = request("POST", "/api/native/auth/refresh",
         JSONObject().put("refreshToken", session.refreshToken), session.deviceToken).toSession(session.deviceToken, session.installationId, session.installationRevoked)
 
-    fun me(session: NativeSession): JSONObject =
+    override fun me(session: NativeSession): JSONObject =
         request("GET", "/api/native/auth/me", null, session.deviceToken, session.accessToken)
 
-    fun registerInstallation(session: NativeSession): NativeInstallationRegistration {
+    override fun registerInstallation(session: NativeSession): NativeInstallationRegistration {
         val json = request("POST", "/api/native/auth/installation/register", JSONObject(), session.deviceToken, session.accessToken)
         require(json.getBoolean("success"))
         val installationId = json.getString("installationId").also {
@@ -111,7 +120,7 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
         require(result.getBoolean("success"))
     }
 
-    fun revokeInstallation(session: NativeSession) {
+    override fun revokeInstallation(session: NativeSession) {
         val json = request("POST", "/api/native/auth/installation/revoke", JSONObject(), session.deviceToken, session.accessToken)
         require(json.getBoolean("success"))
     }
@@ -135,8 +144,8 @@ internal class NativeAuthApi(baseUrl: String) : SessionRemote, NativeInboxRemote
         require(path.startsWith("/api/native/auth/") && !path.contains(".."))
         val connection = (URL(origin + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 10_000
-            readTimeout = 15_000
+            connectTimeout = 15_000
+            readTimeout = 30_000
             instanceFollowRedirects = false
             useCaches = false
             setRequestProperty("Accept", "application/json")

@@ -105,33 +105,98 @@ class NativeSessionManagerTest {
         assertThrows(NativeAuthException::class.java) { manager.refreshIfNeeded() }
         assertNull(store.value)
     }
-    @Test fun ambiguousRefreshCannotReplayAfterProcessRestart() {
-        for (failure in listOf(IOException("lost response"), NativeAuthException(503, "unavailable"),
-            NativeAuthException(502, "invalid response"))) {
+    @Test fun transientRefreshFailuresPreserveSessionAcrossRestartAndRecover() {
+        for (failure in listOf(
+            IOException("offline"),
+            NativeAuthException(503, "unavailable"),
+            NativeAuthException(502, "invalid response"),
+            NativeAuthException(504, "timeout"),
+        )) {
             val store = MemoryStore(original)
+            var shouldFail = true
             var refreshCalls = 0
-            var logoutToken: String? = null
             val api = object : SessionRemote {
                 override fun refresh(session: NativeSession): NativeSession {
                     refreshCalls++
-                    assertTrue(store.value!!.logoutPending)
-                    throw failure
+                    // Session must remain active (never converted into a logout tombstone) during refresh.
+                    assertFalse(store.value!!.logoutPending)
+                    if (shouldFail) throw failure
+                    return rotated
                 }
-                override fun logout(session: NativeSession) { logoutToken = session.refreshToken }
+                override fun logout(session: NativeSession) { error("Transient refresh error must not revoke session") }
             }
             val manager = NativeSessionManager(api, store) { 1000L }
             assertThrows(Exception::class.java) { manager.refreshIfNeeded() }
+            // Simulate process restart with persisted bytes.
             store.value = SessionCodec.decode(SessionCodec.encode(store.value!!))
-            val restored = NativeSessionManager(api, store)
-            assertTrue(restored.hasPendingLogout())
-            assertNull(restored.current())
-            assertThrows(NativeAuthException::class.java) { restored.refreshIfNeeded() }
-            assertThrows(IllegalStateException::class.java) { restored.save(rotated) }
-            assertEquals(1, refreshCalls)
-            restored.logout()
-            assertEquals(original.refreshToken, logoutToken)
-            assertNull(store.value)
+            val restored = NativeSessionManager(api, store) { 1000L }
+            assertFalse(restored.hasPendingLogout())
+            assertEquals(original.refreshToken, restored.current()!!.refreshToken)
+
+            // Once connectivity returns, the preserved refresh token rotates cleanly.
+            shouldFail = false
+            val refreshed = restored.refreshIfNeeded()
+            assertEquals(rotated.accessToken, refreshed.accessToken)
+            assertEquals(rotated.refreshToken, restored.current()!!.refreshToken)
+            assertEquals(2, refreshCalls)
         }
+    }
+
+    @Test fun serverReplayOrExpiration401AfterLostResponseClearsSessionCleanly() {
+        val store = MemoryStore(original)
+        var calls = 0
+        val api = object : SessionRemote {
+            override fun refresh(session: NativeSession): NativeSession {
+                calls++
+                // Attempt 1: network dropped right after server committed rotation.
+                if (calls == 1) throw IOException("lost response after commit")
+                // Attempt 2: server sees consumed refresh token, revokes session and responds 401.
+                throw NativeAuthException(401, "Renovação não autorizada")
+            }
+            override fun logout(session: NativeSession) {}
+        }
+        val manager = NativeSessionManager(api, store) { 1000L }
+        assertThrows(IOException::class.java) { manager.refreshIfNeeded() }
+        assertFalse(manager.hasPendingLogout())
+        assertEquals(original.refreshToken, manager.current()!!.refreshToken)
+
+        val err = assertThrows(NativeAuthException::class.java) { manager.refreshIfNeeded() }
+        assertTrue(err.isUnauthorized)
+        assertNull(store.value)
+        assertNull(manager.current())
+        assertFalse(manager.hasPendingLogout())
+        // Clean vault allows a fresh login without stale-session collision.
+        manager.save(rotated)
+        assertEquals(rotated.refreshToken, manager.current()!!.refreshToken)
+    }
+
+    @Test fun logoutRecoversFromUnrecoverableLocalVaultError() {
+        var cleared = false
+        val brokenStore = object : SessionStore {
+            override fun read(): NativeSession = throw IllegalStateException("Session key unavailable")
+            override fun write(session: NativeSession) { error("should not write") }
+            override fun clear() { cleared = true }
+        }
+        val api = object : SessionRemote {
+            override fun refresh(session: NativeSession) = error("unused")
+            override fun logout(session: NativeSession) = error("cannot call remote logout without token")
+        }
+        val manager = NativeSessionManager(api, brokenStore)
+        manager.logout()
+        assertTrue(cleared)
+    }
+
+    @Test fun clearInvalidatedSessionClearsMatchingActiveTokenOnly() {
+        val store = MemoryStore(original)
+        val api = object : SessionRemote {
+            override fun refresh(session: NativeSession) = rotated
+            override fun logout(session: NativeSession) {}
+        }
+        val manager = NativeSessionManager(api, store)
+        assertFalse(manager.clearInvalidatedSession("different.jwt"))
+        assertNotNull(store.value)
+        assertTrue(manager.clearInvalidatedSession(original.accessToken))
+        assertNull(store.value)
     }
 
     @Test fun failureSavingRotatedCredentialPreservesOldRevocationRecord() {

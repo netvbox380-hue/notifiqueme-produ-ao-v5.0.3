@@ -74,4 +74,55 @@ class KeystoreSessionStoreTest {
         assertTrue(file.exists())
         assertFalse(backup.exists())
     }
+
+    @Test fun persistsTokenRotationAndSurvivesTransientRefreshFailureInKeystore() {
+        val installationId = "123e4567-e89b-12d3-a456-426614174000"
+        val initial = NativeSession(
+            accessToken = "header.initial.sig",
+            refreshToken = "A".repeat(43),
+            deviceToken = "B".repeat(42) + "A",
+            accessExpiresAtMs = 1_000L,
+            installationId = installationId,
+        )
+        val rotated = NativeSession(
+            accessToken = "header.rotated.sig",
+            refreshToken = "C".repeat(42) + "A",
+            deviceToken = "B".repeat(42) + "A",
+            accessExpiresAtMs = 900_000L,
+            installationId = installationId,
+        )
+        store.write(initial)
+
+        var failTransient = true
+        val remote = object : SessionRemote {
+            override fun refresh(session: NativeSession): NativeSession {
+                if (failTransient) throw java.io.IOException("network offline")
+                return rotated
+            }
+            override fun logout(session: NativeSession) {}
+        }
+
+        // First instance hits offline IOException during refresh: session MUST remain active in Keystore!
+        val firstManager = NativeSessionManager(remote, KeystoreSessionStore(context)) { 2_000L }
+        assertThrows(java.io.IOException::class.java) { firstManager.refreshIfNeeded() }
+        assertFalse(KeystoreSessionStore(context).read()!!.logoutPending)
+        assertEquals(initial.refreshToken, KeystoreSessionStore(context).read()!!.refreshToken)
+
+        // Fresh manager instance (simulating cold launch) reconnects and rotates atomically in Keystore!
+        failTransient = false
+        val restartedManager = NativeSessionManager(remote, KeystoreSessionStore(context)) { 2_000L }
+        val active = restartedManager.refreshIfNeeded()
+        assertEquals(rotated.accessToken, active.accessToken)
+        assertEquals(rotated.refreshToken, active.refreshToken)
+        assertEquals(installationId, active.installationId)
+
+        // Third fresh store instance verifies rotated credentials survived on disk encrypted.
+        val reopened = KeystoreSessionStore(context).read()!!
+        assertEquals(rotated.accessToken, reopened.accessToken)
+        assertEquals(rotated.refreshToken, reopened.refreshToken)
+        assertEquals(rotated.deviceToken, reopened.deviceToken)
+        assertEquals(installationId, reopened.installationId)
+        assertFalse(reopened.logoutPending)
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains(rotated.refreshToken))
+    }
 }

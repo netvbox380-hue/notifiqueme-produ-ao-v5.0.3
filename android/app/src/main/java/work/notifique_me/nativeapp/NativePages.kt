@@ -221,9 +221,24 @@ internal fun NativeSignedOutContent(
                 is AuthScreenState.Login -> LoginCard(state.error, onLogin)
                 is AuthScreenState.Challenge -> ChallengeCard(state, onAuthorize, onCancel)
                 is AuthScreenState.Blocked -> LoginSurface {
-                    PwaText("Acesso bloqueado", style = Pwa.H2)
+                    PwaText(
+                        if (state.isConnectivityIssue) "Conexão indisponível" else "Acesso bloqueado",
+                        style = Pwa.H2,
+                    )
                     Spacer(Modifier.height(8.dp))
-                    PwaText(state.message, style = Pwa.BodySm, color = Pwa.Primary)
+                    PwaText(
+                        state.message,
+                        style = Pwa.BodySm,
+                        color = if (state.isConnectivityIssue) Pwa.MutedForeground else Pwa.Primary,
+                    )
+                    if (state.isConnectivityIssue) {
+                        Spacer(Modifier.height(6.dp))
+                        PwaText(
+                            "Sua sessão permanece salva com segurança e será restaurada automaticamente assim que a conexão voltar.",
+                            style = Pwa.BodyXs,
+                            color = Pwa.MutedForeground,
+                        )
+                    }
                     Spacer(Modifier.height(16.dp))
                     PwaPrimaryButton(
                         text = "Tentar novamente",
