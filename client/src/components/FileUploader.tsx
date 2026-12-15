@@ -5,13 +5,25 @@ import { Progress } from "./ui/progress";
 import { useFileUpload } from "../hooks/useFileUpload";
 import { cn } from "../lib/utils";
 
+export interface UploadedFileMeta {
+  filename: string;
+  mimeType: string;
+  fileSize: number;
+  localPreviewUrl?: string;
+}
+
 interface FileUploaderProps {
   /**
-   * ✅ Agora retorna também fileKey:
+   * ✅ Agora retorna também fileKey e metadados locais para miniatura imediata e preservação do original:
    * - publicUrl: preview imediato (pode expirar se for signed)
    * - fileKey: chave permanente (uploads/...) para salvar no DB
    */
-  onUploadComplete?: (fileId: number, publicUrl: string, fileKey?: string) => void;
+  onUploadComplete?: (
+    fileId: number,
+    publicUrl: string,
+    fileKey?: string,
+    meta?: UploadedFileMeta
+  ) => void;
 
   relatedNotificationId?: number;
   tenantId?: number;
@@ -47,7 +59,9 @@ export function FileUploader({
   const uploadFiles = async (files: File[]) => {
     const results = await uploadMultipleFiles(files, relatedNotificationId, tenantId);
 
-    for (const result of results) {
+    for (let idx = 0; idx < results.length; idx++) {
+      const result = results[idx];
+      const sourceFile = files[idx];
       // ✅ result esperado:
       // { success, fileId, publicUrl, fileKey? }
       if (result.success && result.fileId && result.publicUrl) {
@@ -59,7 +73,18 @@ export function FileUploader({
             ? (result as any).fileKey
             : undefined;
 
-        onUploadComplete?.(fileIdNum, publicUrl, fileKey);
+        const meta: UploadedFileMeta | undefined = sourceFile
+          ? {
+              filename: sourceFile.name,
+              mimeType: sourceFile.type,
+              fileSize: sourceFile.size,
+              localPreviewUrl: sourceFile.type.startsWith("image/")
+                ? URL.createObjectURL(sourceFile)
+                : undefined,
+            }
+          : undefined;
+
+        onUploadComplete?.(fileIdNum, publicUrl, fileKey, meta);
       }
     }
 

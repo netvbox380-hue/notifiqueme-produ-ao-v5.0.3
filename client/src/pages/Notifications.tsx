@@ -25,8 +25,11 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
 import { FileUploader } from "@/components/FileUploader";
+import { ImageStudioModal, type ImageStudioInitialSource, type PreparedStickerAttachment } from "@/components/studio/ImageStudioModal";
+import type { StudioMode } from "@/components/studio/studioTypes";
+import { useFileUpload } from "@/hooks/useFileUpload";
 import { trpc } from "@/lib/trpc";
-import { BookOpen, ChevronLeft, Search, Send, Trash2, X } from "lucide-react";
+import { BookOpen, ChevronLeft, Pencil, RotateCcw, Search, Send, Sparkles, Sticker, Trash2, X } from "lucide-react";
 import { useLocation } from "wouter";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -249,8 +252,158 @@ export default function Notifications() {
     toast.success("Modelo aplicado. Você pode editar antes de enviar.");
   };
 
-  type AttachmentItem = { fileId: number; fileKey?: string; url: string };
+  type AttachmentItem = {
+    fileId: number;
+    fileKey?: string;
+    url: string;
+    localPreviewUrl?: string;
+    filename?: string;
+    mimeType?: string;
+    fileSize?: number;
+    isEdited?: boolean;
+    isSticker?: boolean;
+    originalAttachment?: {
+      fileId: number;
+      fileKey?: string;
+      url: string;
+      localPreviewUrl?: string;
+      filename?: string;
+      mimeType?: string;
+      fileSize?: number;
+    };
+  };
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioMode, setStudioMode] = useState<StudioMode>("photo");
+  const [studioSource, setStudioSource] = useState<ImageStudioInitialSource | null>(null);
+  const [lightboxAttachment, setLightboxAttachment] = useState<AttachmentItem | null>(null);
+  const { uploadFile: uploadStudioFile } = useFileUpload();
+
+  const isAttachmentImage = (item: AttachmentItem) => {
+    if (item.mimeType) return item.mimeType.startsWith("image/");
+    const key = String(item.fileKey || item.url || "").toLowerCase();
+    return /\.(png|jpe?g|webp|gif)(\?|$)/.test(key) || Boolean(item.isSticker);
+  };
+
+  const openStudioForNew = (mode: StudioMode) => {
+    setStudioSource(null);
+    setStudioMode(mode);
+    setStudioOpen(true);
+  };
+
+  const openStudioForAttachment = (item: AttachmentItem, index: number) => {
+    const editUrl = item.localPreviewUrl || item.url || (item.fileKey ? `/api/media?fileKey=${encodeURIComponent(item.fileKey)}` : "");
+    const originalUrl =
+      item.originalAttachment?.localPreviewUrl ||
+      item.originalAttachment?.url ||
+      (item.originalAttachment?.fileKey ? `/api/media?fileKey=${encodeURIComponent(item.originalAttachment.fileKey)}` : editUrl);
+    setStudioSource({
+      url: editUrl,
+      filename: item.filename,
+      mimeType: item.mimeType,
+      attachmentIndex: index,
+      originalUrl,
+    });
+    setStudioMode(item.isSticker ? "sticker" : "photo");
+    setStudioOpen(true);
+  };
+
+  const handleAttachStudioExport = async (
+    file: File,
+    opts: { replaceIndex?: number; isSticker?: boolean; isEdited?: boolean; originalUrl?: string }
+  ) => {
+    const uploaded = await uploadStudioFile(
+      file,
+      undefined,
+      isOwner ? (tenantIdNum ?? undefined) : undefined
+    );
+    if (!uploaded.success || !uploaded.fileId || !uploaded.publicUrl) {
+      throw new Error(uploaded.error || "Falha ao enviar imagem processada");
+    }
+    const localPreviewUrl = URL.createObjectURL(file);
+    setAttachments((prev) => {
+      if (opts.replaceIndex != null && prev[opts.replaceIndex]) {
+        const previous = prev[opts.replaceIndex];
+        const preservedOriginal = previous.originalAttachment ?? {
+          fileId: previous.fileId,
+          fileKey: previous.fileKey,
+          url: previous.url,
+          localPreviewUrl: previous.localPreviewUrl,
+          filename: previous.filename,
+          mimeType: previous.mimeType,
+          fileSize: previous.fileSize,
+        };
+        return prev.map((item, idx) =>
+          idx === opts.replaceIndex
+            ? {
+                fileId: uploaded.fileId!,
+                fileKey: uploaded.fileKey,
+                url: uploaded.publicUrl!,
+                localPreviewUrl,
+                filename: file.name,
+                mimeType: file.type,
+                fileSize: file.size,
+                isEdited: true,
+                isSticker: opts.isSticker,
+                originalAttachment: preservedOriginal,
+              }
+            : item
+        );
+      }
+      if (prev.length >= 20) {
+        toast.error("Máximo de 20 arquivos por mensagem.");
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          fileId: uploaded.fileId!,
+          fileKey: uploaded.fileKey,
+          url: uploaded.publicUrl!,
+          localPreviewUrl,
+          filename: file.name,
+          mimeType: file.type,
+          fileSize: file.size,
+          isEdited: opts.isEdited,
+          isSticker: opts.isSticker,
+        },
+      ];
+    });
+  };
+
+  const handleAttachPreparedSticker = (prepared: PreparedStickerAttachment) => {
+    setAttachments((prev) => {
+      if (prev.length >= 20) {
+        toast.error("Máximo de 20 arquivos por mensagem.");
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          fileId: prepared.fileId,
+          fileKey: prepared.fileKey,
+          url: prepared.url,
+          filename: prepared.filename,
+          mimeType: prepared.mimeType,
+          fileSize: prepared.fileSize,
+          isSticker: true,
+        },
+      ];
+    });
+  };
+
+  const handleRestoreAttachmentOriginal = (index: number) => {
+    setAttachments((prev) =>
+      prev.map((item, idx) => {
+        if (idx !== index || !item.originalAttachment) return item;
+        return {
+          ...item.originalAttachment,
+          isEdited: false,
+        };
+      })
+    );
+    toast.success("Anexo restaurado para a imagem original");
+  };
 
   // ✅ targets: admin (tenant) OU owner (seleciona tenant)
   const usersQueryOwner = trpc.superadmin.listAdmins.useQuery(undefined, {
@@ -1051,27 +1204,91 @@ export default function Notifications() {
 
                       {attachments.length ? (
                         <div className="ml-auto w-[92%] max-w-xl rounded-2xl rounded-br-md border bg-card p-3 shadow-sm" onClick={(e) => e.stopPropagation()}>
-                          <div className="mb-2 text-xs text-muted-foreground">Anexos ({attachments.length}/20)</div>
-                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                            {attachments.map((a, i) => (
-                              <div key={a.fileKey || a.url || i} className="relative rounded-xl border p-2">
-                                <MediaViewer url={String(a.fileKey || a.url)} title={title || "Anexo"} />
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  className="mt-1 w-full"
-                                  onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
-                                >
-                                  Remover
-                                </Button>
-                              </div>
-                            ))}
+                          <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
+                            <span>Anexos ({attachments.length}/20)</span>
+                            <span>Toque na miniatura para ampliar ou editar</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                            {attachments.map((a, i) => {
+                              const isImg = isAttachmentImage(a);
+                              const thumbSrc = a.localPreviewUrl || (a.fileKey ? `/api/media?fileKey=${encodeURIComponent(a.fileKey)}` : a.url);
+                              return (
+                                <div key={`${a.fileKey || a.url || i}-${a.fileId}`} className="relative flex flex-col rounded-xl border bg-background/60 p-2">
+                                  {isImg ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setLightboxAttachment(a)}
+                                      className="relative flex h-28 w-full items-center justify-center overflow-hidden rounded-lg border"
+                                      style={{
+                                        backgroundImage:
+                                          "linear-gradient(45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.2) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.2) 75%)",
+                                        backgroundSize: "12px 12px",
+                                        backgroundPosition: "0 0, 0 6px, 6px -6px, -6px 0px",
+                                      }}
+                                      title="Visualizar foto em tela cheia"
+                                    >
+                                      <img
+                                        src={thumbSrc}
+                                        alt={a.filename || title || "Anexo"}
+                                        className="h-full w-full object-contain"
+                                      />
+                                      {a.isEdited || a.isSticker ? (
+                                        <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                          {a.isSticker ? "Figurinha" : "Editada"}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  ) : (
+                                    <MediaViewer url={String(a.fileKey || a.url)} title={a.filename || title || "Anexo"} />
+                                  )}
+                                  {a.filename ? (
+                                    <div className="mt-1 truncate text-[11px] font-medium" title={a.filename}>
+                                      {a.filename}
+                                    </div>
+                                  ) : null}
+                                  <div className="mt-1.5 flex flex-wrap gap-1">
+                                    {isImg ? (
+                                      <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        className="h-7 flex-1 px-2 text-[11px]"
+                                        onClick={() => openStudioForAttachment(a, i)}
+                                      >
+                                        <Pencil className="mr-1 h-3 w-3" />
+                                        Editar
+                                      </Button>
+                                    ) : null}
+                                    {a.originalAttachment ? (
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-7 px-2 text-[11px]"
+                                        title="Restaurar imagem original"
+                                        onClick={() => handleRestoreAttachmentOriginal(i)}
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                      </Button>
+                                    ) : null}
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-7 flex-1 px-2 text-[11px] text-destructive"
+                                      onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
+                                    >
+                                      Remover
+                                    </Button>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       ) : (
                         <div className="flex flex-1 items-center justify-center py-8 text-center text-sm text-muted-foreground">
-                          Escreva sua mensagem abaixo. O envio, destinatários e anexos continuam usando a mesma lógica do sistema.
+                          Escreva sua mensagem abaixo, anexe mídias ou abra o Estúdio Visual para editar fotos, criar figurinhas e compor imagens.
                         </div>
                       )}
                     </div>
@@ -1080,23 +1297,56 @@ export default function Notifications() {
                   {/* Barra inferior no estilo mensageiro; lógica original preservada */}
                   <DialogFooterSticky className="m-0 shrink-0 border-t bg-background p-3 sm:p-4">
                     <div className="mx-auto flex w-full max-w-2xl items-end gap-2">
-                      <div className="shrink-0">
+                      <div className="flex shrink-0 items-center gap-1">
                         <FileUploader
                           tenantId={isOwner ? (tenantIdNum ?? undefined) : undefined}
                           maxFiles={20}
                           autoUpload
                           compact
-                          onUploadComplete={(fileId, publicUrl, fileKey) => {
+                          onUploadComplete={(fileId, publicUrl, fileKey, meta) => {
                             setAttachments((prev) => {
                               if (prev.length >= 20) {
                                 toast.error("Máximo de 20 arquivos por mensagem.");
                                 return prev;
                               }
-                              return [...prev, { fileId, url: publicUrl, fileKey }];
+                              return [
+                                ...prev,
+                                {
+                                  fileId,
+                                  url: publicUrl,
+                                  fileKey,
+                                  localPreviewUrl: meta?.localPreviewUrl,
+                                  filename: meta?.filename,
+                                  mimeType: meta?.mimeType,
+                                  fileSize: meta?.fileSize,
+                                },
+                              ];
                             });
                             toast("Anexo enviado");
                           }}
                         />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="h-11 w-11 rounded-full"
+                          title="Abrir Estúdio de Edição e Composição"
+                          aria-label="Abrir Estúdio de Edição e Composição"
+                          onClick={() => openStudioForNew("photo")}
+                        >
+                          <Sparkles className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="h-11 w-11 rounded-full"
+                          title="Figurinhas pessoais e criador de figurinhas"
+                          aria-label="Figurinhas pessoais e criador de figurinhas"
+                          onClick={() => openStudioForNew("sticker")}
+                        >
+                          <Sticker className="h-4 w-4" />
+                        </Button>
                       </div>
 
                       <div className="min-w-0 flex-1 rounded-2xl border bg-card px-3 py-1.5">
@@ -1496,6 +1746,59 @@ export default function Notifications() {
           </div>
         </div>
       </div>
+
+      <ImageStudioModal
+        open={studioOpen}
+        onOpenChange={setStudioOpen}
+        tenantId={isOwner ? (tenantIdNum ?? undefined) : undefined}
+        initialSource={studioSource}
+        initialMode={studioMode}
+        onAttachExported={handleAttachStudioExport}
+        onAttachPreparedSticker={handleAttachPreparedSticker}
+      />
+
+      {lightboxAttachment ? (
+        <div
+          className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-black/95 p-4 text-white"
+          onClick={() => setLightboxAttachment(null)}
+        >
+          <div className="mb-3 flex w-full max-w-4xl items-center justify-between" onClick={(e) => e.stopPropagation()}>
+            <div className="truncate text-sm font-medium">
+              {lightboxAttachment.filename || title || "Pré-visualização do anexo"}
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setLightboxAttachment(null)}
+              aria-label="Fechar pré-visualização"
+            >
+              <X className="h-5 w-5" />
+            </Button>
+          </div>
+          <div
+            className="flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-xl border border-white/20"
+            style={{
+              backgroundImage:
+                "linear-gradient(45deg, rgba(148,163,184,0.22) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.22) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.22) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.22) 75%)",
+              backgroundSize: "16px 16px",
+              backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0px",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={
+                lightboxAttachment.localPreviewUrl ||
+                (lightboxAttachment.fileKey
+                  ? `/api/media?fileKey=${encodeURIComponent(lightboxAttachment.fileKey)}`
+                  : lightboxAttachment.url)
+              }
+              alt={lightboxAttachment.filename || "Anexo"}
+              className="max-h-[80dvh] max-w-[90vw] object-contain"
+            />
+          </div>
+        </div>
+      ) : null}
     </DashboardLayout>
   );
 }
