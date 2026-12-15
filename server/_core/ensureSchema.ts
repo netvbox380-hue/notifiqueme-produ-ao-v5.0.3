@@ -458,4 +458,27 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_referral_subscription_events_invite ON referral_subscription_events("referralInviteId", "createdAt");`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_referral_subscription_events_scope ON referral_subscription_events("tenantId", "adminId", "createdAt");`);
 
+  // Coleção pessoal de figurinhas (sincronizada entre PWA e Android, isolada por usuário e tenant).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "personal_stickers" (
+      "id" SERIAL PRIMARY KEY,
+      "tenantId" integer NOT NULL REFERENCES "tenants"("id") ON DELETE CASCADE,
+      "userId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "fileId" integer NOT NULL REFERENCES "files"("id") ON DELETE CASCADE,
+      "name" varchar(120) NOT NULL,
+      "category" varchar(60) NOT NULL DEFAULT 'geral',
+      "fileKey" varchar(500) NOT NULL,
+      "mimeType" varchar(64) NOT NULL DEFAULT 'image/png',
+      "width" integer NOT NULL DEFAULT 512,
+      "height" integer NOT NULL DEFAULT 512,
+      "fileSize" integer NOT NULL DEFAULT 0,
+      "hasTransparency" boolean NOT NULL DEFAULT true,
+      "sourcePlatform" varchar(24) NOT NULL DEFAULT 'pwa',
+      "createdAt" timestamp NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp NOT NULL DEFAULT NOW()
+    );
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_personal_stickers_owner ON personal_stickers("tenantId", "userId", "createdAt");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_personal_stickers_file ON personal_stickers("fileId");`);
+
 }

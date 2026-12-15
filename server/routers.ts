@@ -16,6 +16,7 @@ import { securityRouter } from "./routers/security";
 import { billingRouter } from "./routers/billing";
 import { marketingRouter } from "./routers/marketing";
 import { referralsRouter } from "./routers/referrals";
+import { stickersRouter } from "./routers/stickers";
 
 // ✅ NOVO
 import { schedulesRouter } from "./routers/schedules";
@@ -43,6 +44,7 @@ export const appRouter = router({
   billing: billingRouter,
   marketing: marketingRouter,
   referrals: referralsRouter,
+  stickers: stickersRouter,
 });
 
 export type AppRouter = typeof appRouter;

@@ -268,6 +268,38 @@ export async function storageHead(
 }
 
 /* ============================
+   READ BYTES (internal server-side reuse e.g. sticker -> message attachment)
+============================ */
+export async function storageReadBytes(relKey: string): Promise<Buffer> {
+  const key = normalizeKey(relKey);
+  const mode = getStorageMode();
+
+  if (mode === "local") {
+    const abs = localAbsolutePathForKey(key);
+    return fs.promises.readFile(abs);
+  }
+
+  const s3 = makeS3Client();
+  try {
+    const res = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
+    if (!res.Body) {
+      throw new Error("Objeto vazio no armazenamento");
+    }
+    const body: any = res.Body;
+    if (typeof body.transformToByteArray === "function") {
+      return Buffer.from(await body.transformToByteArray());
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of body as AsyncIterable<Uint8Array | Buffer | string>) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    try { s3.destroy(); } catch {}
+  }
+}
+
+/* ============================
    DELETE
 ============================ */
 export async function storageDelete(relKey: string): Promise<void> {

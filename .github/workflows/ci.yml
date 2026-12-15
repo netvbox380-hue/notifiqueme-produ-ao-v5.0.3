@@ -178,6 +178,15 @@ jobs:
           SESSION_SECRET: ci-only-session-secret-not-for-production
           JWT_SECRET: ci-only-jwt-secret-not-for-production
           COOKIE_SECRET: ci-only-cookie-secret-not-for-production
+      - name: Personal stickers sync, cross-platform parity and isolation tests
+        run: npm exec -- vitest run server/routers/stickers.postgres.test.ts
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
+          NOTIFIQUEME_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/notifiqueme_ci?sslmode=disable
+          SESSION_SECRET: ci-only-session-secret-not-for-production
+          JWT_SECRET: ci-only-jwt-secret-not-for-production
+          COOKIE_SECRET: ci-only-cookie-secret-not-for-production
       - name: PostgreSQL outage and recovery tests
         run: npm exec -- vitest run server/_core/dbRecovery.postgres.test.ts
         env:
@@ -211,6 +220,10 @@ jobs:
             END IF;
             IF to_regclass('public.idx_rate_limits_resetAt') IS NULL THEN
               RAISE EXCEPTION 'rate_limits reset index missing';
+            END IF;
+            IF to_regclass('public.personal_stickers') IS NULL OR
+               to_regclass('public.idx_personal_stickers_owner') IS NULL THEN
+              RAISE EXCEPTION 'personal_stickers table or index missing';
             END IF;
           END $$;
           SQL

@@ -651,6 +651,37 @@ export const fileUploadLifecycle = pgTable("file_upload_lifecycle", {
 }));
 
 /**
+ * Coleção pessoal de figurinhas (sincronizada entre PWA e Android, isolada por usuário e tenant)
+ */
+export const personalStickers = pgTable(
+  "personal_stickers",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: integer("tenantId").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+    fileId: integer("fileId").notNull().references(() => files.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 120 }).notNull(),
+    category: varchar("category", { length: 60 }).notNull().default("geral"),
+    fileKey: varchar("fileKey", { length: 500 }).notNull(),
+    mimeType: varchar("mimeType", { length: 64 }).notNull().default("image/png"),
+    width: integer("width").notNull().default(512),
+    height: integer("height").notNull().default(512),
+    fileSize: integer("fileSize").notNull().default(0),
+    hasTransparency: boolean("hasTransparency").notNull().default(true),
+    sourcePlatform: varchar("sourcePlatform", { length: 24 }).notNull().default("pwa"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().notNull(),
+  },
+  (t) => ({
+    idxPersonalStickersOwner: index("idx_personal_stickers_owner").on(t.tenantId, t.userId, t.createdAt),
+    idxPersonalStickersFile: index("idx_personal_stickers_file").on(t.fileId),
+  })
+);
+
+export type PersonalSticker = typeof personalStickers.$inferSelect;
+export type InsertPersonalSticker = typeof personalStickers.$inferInsert;
+
+/**
  * Logs (isolados por tenant e opcionalmente por admin)
  */
 export const logs = pgTable(

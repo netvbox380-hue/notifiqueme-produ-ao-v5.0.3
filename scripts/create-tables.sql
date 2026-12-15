@@ -488,3 +488,24 @@ CREATE TABLE IF NOT EXISTS native_fcm_tokens (
 
 -- Legacy credentials are not silently assigned to a tenant.
 ALTER TABLE native_fcm_tokens ADD COLUMN IF NOT EXISTS tenant_id integer;
+
+-- Coleção pessoal de figurinhas (sincronizada entre PWA e Android, isolada por usuário e tenant).
+CREATE TABLE IF NOT EXISTS "personal_stickers" (
+  "id" SERIAL PRIMARY KEY,
+  "tenantId" integer NOT NULL REFERENCES "tenants"("id") ON DELETE CASCADE,
+  "userId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "fileId" integer NOT NULL REFERENCES "files"("id") ON DELETE CASCADE,
+  "name" varchar(120) NOT NULL,
+  "category" varchar(60) NOT NULL DEFAULT 'geral',
+  "fileKey" varchar(500) NOT NULL,
+  "mimeType" varchar(64) NOT NULL DEFAULT 'image/png',
+  "width" integer NOT NULL DEFAULT 512,
+  "height" integer NOT NULL DEFAULT 512,
+  "fileSize" integer NOT NULL DEFAULT 0,
+  "hasTransparency" boolean NOT NULL DEFAULT true,
+  "sourcePlatform" varchar(24) NOT NULL DEFAULT 'pwa',
+  "createdAt" timestamp NOT NULL DEFAULT NOW(),
+  "updatedAt" timestamp NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_personal_stickers_owner ON personal_stickers("tenantId", "userId", "createdAt");
+CREATE INDEX IF NOT EXISTS idx_personal_stickers_file ON personal_stickers("fileId");

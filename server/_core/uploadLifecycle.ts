@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNull, lte, sql, notExists } from "drizzle-orm"
 import { TRPCError } from "@trpc/server";
 import { storageHead, getStorageMode } from "../storage";
 import { alias } from "drizzle-orm/pg-core";
-import { files, fileUploadLifecycle, notifications, schedules, tenants } from "../../drizzle/schema";
+import { files, fileUploadLifecycle, notifications, personalStickers, schedules, tenants } from "../../drizzle/schema";
 
 /**
  * Tracked uploads must be confirmed before being attached to a notification
@@ -82,6 +82,9 @@ function abandonedUploadQuery(db: any, limit: number, fileId?: number) {
       )),
       notExists(db.select({ id: tenants.id }).from(tenants).where(
         sql`(${mayReferenceUpload(tenants.brandLogoFileKey)} OR ${mayReferenceUpload(tenants.brandLogoUrl)})`,
+      )),
+      notExists(db.select({ id: personalStickers.id }).from(personalStickers).where(
+        sql`(${eq(personalStickers.fileId, files.id)} OR ${mayReferenceUpload(personalStickers.fileKey)})`,
       )),
     ))
     .orderBy(asc(fileUploadLifecycle.expiresAt), asc(files.id))
