@@ -3,20 +3,29 @@
 package work.notifique_me.nativeapp
 
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -28,6 +37,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,11 +50,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,6 +72,12 @@ import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
+import work.notifique_me.nativeapp.auth.NativePersonalSticker
+import work.notifique_me.nativeapp.auth.NativeStickersUiState
+import work.notifique_me.nativeapp.studio.CheckerboardBox
+import work.notifique_me.nativeapp.studio.NativeImageStudioDialog
+import work.notifique_me.nativeapp.studio.NativeStudioInitialInput
+import work.notifique_me.nativeapp.studio.StudioMode
 import java.io.ByteArrayOutputStream
 
 private const val MAX_ATTACHMENT_READ_BYTES = 40 * 1024 * 1024
@@ -277,6 +301,15 @@ internal fun NativeComposerPage(
     isOwner: Boolean = false,
     prefillUserId: Long? = null,
     onPrefillConsumed: () -> Unit = {},
+    stickersState: NativeStickersUiState = NativeStickersUiState(),
+    onRefreshStickers: () -> Unit = {},
+    onLoadStickerBytes: (String) -> Unit = {},
+    onCreateSticker: (String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
+    onRenameSticker: (Long, String) -> Unit = { _, _ -> },
+    onDeleteSticker: (Long) -> Unit = {},
+    onPrepareStickerAttachment: (NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
+    onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
+    onRestoreOriginalAttachment: (Long) -> Unit = {},
 ) {
     when (state) {
         NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
@@ -295,6 +328,15 @@ internal fun NativeComposerPage(
                     isOwner = isOwner,
                     prefillUserId = prefillUserId,
                     onPrefillConsumed = onPrefillConsumed,
+                    stickersState = stickersState,
+                    onRefreshStickers = onRefreshStickers,
+                    onLoadStickerBytes = onLoadStickerBytes,
+                    onCreateSticker = onCreateSticker,
+                    onRenameSticker = onRenameSticker,
+                    onDeleteSticker = onDeleteSticker,
+                    onPrepareStickerAttachment = onPrepareStickerAttachment,
+                    onAttachStudioExport = onAttachStudioExport,
+                    onRestoreOriginalAttachment = onRestoreOriginalAttachment,
                 )
             }
         }
@@ -399,6 +441,15 @@ private fun SendPanel(
     isOwner: Boolean,
     prefillUserId: Long? = null,
     onPrefillConsumed: () -> Unit = {},
+    stickersState: NativeStickersUiState = NativeStickersUiState(),
+    onRefreshStickers: () -> Unit = {},
+    onLoadStickerBytes: (String) -> Unit = {},
+    onCreateSticker: (String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
+    onRenameSticker: (Long, String) -> Unit = { _, _ -> },
+    onDeleteSticker: (Long) -> Unit = {},
+    onPrepareStickerAttachment: (NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
+    onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
+    onRestoreOriginalAttachment: (Long) -> Unit = {},
 ) {
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
@@ -410,6 +461,8 @@ private fun SendPanel(
     var templateSearch by remember { mutableStateOf("") }
     var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var studioInput by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
+    var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -577,11 +630,25 @@ private fun SendPanel(
         }
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
-            PwaOutlineButton(
-                "Adicionar arquivos",
-                onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) },
-                enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
-            )
+            PwaFlowRow {
+                PwaOutlineButton(
+                    "Adicionar arquivos",
+                    onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) },
+                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
+                )
+                PwaOutlineButton(
+                    "Estúdio visual",
+                    onClick = { studioInput = NativeStudioInitialInput(initialMode = StudioMode.Photo) },
+                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
+                    modifier = Modifier.testTag("composer-open-studio"),
+                )
+                PwaOutlineButton(
+                    "Figurinhas",
+                    onClick = { studioInput = NativeStudioInitialInput(initialMode = StudioMode.Sticker) },
+                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
+                    modifier = Modifier.testTag("composer-open-stickers"),
+                )
+            }
         }
         if (data.uploadPending) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -590,13 +657,70 @@ private fun SendPanel(
             }
         }
         data.attachments.forEach { attachment ->
+            val isImage = attachment.mimeType.startsWith("image/")
+            val thumbBytes = attachment.previewBytes ?: attachment.originalBytes
+            val thumbBitmap = remember(attachment.fileId, thumbBytes) {
+                thumbBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            }
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(attachment.filename, style = MaterialTheme.typography.bodyMedium)
-                        Text("${attachment.mimeType} • ${formatFileSize(attachment.fileSize)}", style = MaterialTheme.typography.labelSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isImage) {
+                        CheckerboardBox(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
+                                .clickable(enabled = thumbBitmap != null) { previewAttachment = attachment }
+                                .testTag("composer-attachment-thumb-${attachment.fileId}"),
+                        ) {
+                            if (thumbBitmap != null) {
+                                Image(
+                                    bitmap = thumbBitmap.asImageBitmap(),
+                                    contentDescription = attachment.filename,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Text("IMG", style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground)
+                            }
+                        }
                     }
-                    TextButton(onClick = { onRemoveAttachment(attachment.fileId) }) { Text("Remover") }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(attachment.filename, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            buildString {
+                                append(attachment.mimeType)
+                                append(" • ")
+                                append(formatFileSize(attachment.fileSize))
+                                if (attachment.isSticker) append(" • Figurinha")
+                                else if (attachment.isEdited) append(" • Editada")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        PwaFlowRow(horizontalGap = 6.dp, verticalGap = 4.dp) {
+                            if (isImage && thumbBytes != null) {
+                                PwaOutlineButton("Visualizar", onClick = { previewAttachment = attachment })
+                                PwaOutlineButton("Editar", onClick = {
+                                    studioInput = NativeStudioInitialInput(
+                                        initialBytes = attachment.previewBytes ?: attachment.originalBytes,
+                                        originalBytes = attachment.originalBytes ?: attachment.previewBytes,
+                                        filename = attachment.filename,
+                                        mimeType = attachment.mimeType,
+                                        editingAttachmentFileId = attachment.fileId,
+                                        initialMode = if (attachment.isSticker) StudioMode.Sticker else StudioMode.Photo,
+                                    )
+                                })
+                            }
+                            if (attachment.isEdited && attachment.originalFileId != null) {
+                                PwaOutlineButton("Restaurar", onClick = { onRestoreOriginalAttachment(attachment.fileId) })
+                            }
+                            PwaTextButton("Remover", onClick = { onRemoveAttachment(attachment.fileId) })
+                        }
+                    }
                 }
             }
         }
@@ -606,6 +730,69 @@ private fun SendPanel(
             enabled = !sending && !data.uploadPending && title.trim().isNotEmpty() && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (sending) "Enviando…" else "Enviar mensagem") }
+    }
+
+    // Integrated Native Image, Sticker & Composition Studio
+    val activeStudio = studioInput
+    if (activeStudio != null) {
+        NativeImageStudioDialog(
+            input = activeStudio,
+            stickersState = stickersState,
+            onRefreshStickers = onRefreshStickers,
+            onLoadStickerBytes = onLoadStickerBytes,
+            onCreateSticker = onCreateSticker,
+            onRenameSticker = onRenameSticker,
+            onDeleteSticker = onDeleteSticker,
+            onPrepareStickerAttachment = onPrepareStickerAttachment,
+            onAttachExported = onAttachStudioExport,
+            onDismiss = { studioInput = null },
+        )
+    }
+
+    // Fullscreen Composer Photo Preview Dialog
+    val viewing = previewAttachment
+    if (viewing != null) {
+        val fullBytes = viewing.originalBytes?.takeIf { !viewing.isEdited } ?: viewing.previewBytes ?: viewing.originalBytes
+        val fullBmp = remember(viewing.fileId, fullBytes) {
+            fullBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+        }
+        Dialog(onDismissRequest = { previewAttachment = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(modifier = Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
+                Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(viewing.filename, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${viewing.mimeType} • ${formatFileSize(viewing.fileSize)}", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+                        }
+                        PwaOutlineButton("Editar", onClick = {
+                            val target = viewing
+                            previewAttachment = null
+                            studioInput = NativeStudioInitialInput(
+                                initialBytes = target.previewBytes ?: target.originalBytes,
+                                originalBytes = target.originalBytes ?: target.previewBytes,
+                                filename = target.filename,
+                                mimeType = target.mimeType,
+                                editingAttachmentFileId = target.fileId,
+                                initialMode = if (target.isSticker) StudioMode.Sticker else StudioMode.Photo,
+                            )
+                        })
+                        PwaTextButton("Fechar", onClick = { previewAttachment = null })
+                    }
+                    CheckerboardBox(modifier = Modifier.weight(1f).fillMaxWidth().border(1.dp, Pwa.Border)) {
+                        if (fullBmp != null) {
+                            Image(
+                                bitmap = fullBmp.asImageBitmap(),
+                                contentDescription = viewing.filename,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().testTag("composer-photo-fullscreen"),
+                            )
+                        } else {
+                            Text("Pré-visualização indisponível.", color = Color.LightGray)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (confirm) {

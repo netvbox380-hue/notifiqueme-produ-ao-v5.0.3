@@ -82,6 +82,9 @@ import work.notifique_me.nativeapp.auth.NativeBillingUiState
 import work.notifique_me.nativeapp.auth.NativeBillingViewModel
 import work.notifique_me.nativeapp.auth.NativeOwnerTenantsState
 import work.notifique_me.nativeapp.auth.NativeOwnerTenantsViewModel
+import work.notifique_me.nativeapp.auth.NativePersonalSticker
+import work.notifique_me.nativeapp.auth.NativeStickersUiState
+import work.notifique_me.nativeapp.auth.NativeStickersViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 
 private fun resolveLogoMime(context: Context, uri: Uri): String? {
@@ -120,6 +123,7 @@ private fun NotifiqueMeApp(
     billingModel: NativeBillingViewModel = viewModel(),
     referralsModel: work.notifique_me.nativeapp.auth.NativeReferralsViewModel = viewModel(),
     ownerTenantsModel: NativeOwnerTenantsViewModel = viewModel(),
+    stickersModel: NativeStickersViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val shellInfo by model.shellState.collectAsStateWithLifecycle()
@@ -135,6 +139,7 @@ private fun NotifiqueMeApp(
     val billingState by billingModel.state.collectAsStateWithLifecycle()
     val referralsState by referralsModel.state.collectAsStateWithLifecycle()
     val ownerTenantsState by ownerTenantsModel.state.collectAsStateWithLifecycle()
+    val stickersState by stickersModel.state.collectAsStateWithLifecycle()
     val ownerTenants = (ownerTenantsState as? NativeOwnerTenantsState.Loaded)?.tenants.orEmpty()
     var ownerTenantId by rememberSaveable { mutableStateOf<Long?>(null) }
     var composePrefillUserId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -218,9 +223,18 @@ private fun NotifiqueMeApp(
         // The composer is reachable from Conversas for admin and owner; the owner variant sends
         // to the selected tenant's admins, so it needs the tenant id before loading destinations.
         when {
-            signedInRole == "admin" -> adminModel.refresh()
-            signedInRole == "owner" && ownerTenantId != null -> adminModel.refresh(ownerTenantId)
-            else -> adminModel.clear()
+            signedInRole == "admin" -> {
+                adminModel.refresh()
+                stickersModel.refresh()
+            }
+            signedInRole == "owner" && ownerTenantId != null -> {
+                adminModel.refresh(ownerTenantId)
+                stickersModel.refresh(ownerTenantId)
+            }
+            else -> {
+                adminModel.clear()
+                stickersModel.clear()
+            }
         }
     }
     LaunchedEffect(signedInIdentity, ownerTenantId) {
@@ -380,8 +394,38 @@ private fun NotifiqueMeApp(
         onAdminClearMembers = adminModel::clearSelection,
         onAdminSendNotification = adminModel::sendNotification,
         onAdminUploadAttachment = adminModel::uploadAttachment,
+        onAdminUploadStudioAttachment = adminModel::uploadStudioAttachment,
+        onAdminRestoreOriginalAttachment = adminModel::restoreOriginalAttachment,
         onAdminRemoveAttachment = adminModel::removeAttachment,
         onAdminUploadError = adminModel::reportUploadError,
+        stickersState = stickersState,
+        onStickersRefresh = {
+            if (signedInRole == "owner") stickersModel.refresh(ownerTenantId)
+            else stickersModel.refresh()
+        },
+        onStickersLoadBytes = stickersModel::ensureStickerBytes,
+        onStickersCreate = { name, category, mimeType, bytes, hasTransparency, onDone ->
+            stickersModel.createSticker(
+                name = name,
+                category = category,
+                mimeType = mimeType,
+                bytes = bytes,
+                hasTransparency = hasTransparency,
+                tenantId = if (signedInRole == "owner") ownerTenantId else null,
+                onComplete = onDone,
+            )
+        },
+        onStickersRename = { id, newName -> stickersModel.renameSticker(id, newName) },
+        onStickersDelete = stickersModel::deleteSticker,
+        onStickersPrepareAttachment = { sticker, onReady ->
+            stickersModel.prepareAttachment(
+                sticker = sticker,
+                tenantId = if (signedInRole == "owner") ownerTenantId else null,
+            ) { result ->
+                result.onSuccess { attachment -> adminModel.attachPreparedSticker(attachment) }
+                onReady(result)
+            }
+        },
         schedulesState = schedulesState,
         onSchedulesRefresh = {
             when (signedInRole) {
@@ -513,8 +557,17 @@ internal fun AuthContent(
     onAdminClearMembers: () -> Unit = {},
     onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
+    onAdminUploadStudioAttachment: (String, String, ByteArray, Long?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onAdminRestoreOriginalAttachment: (Long) -> Unit = {},
     onAdminRemoveAttachment: (Long) -> Unit = {},
     onAdminUploadError: (String) -> Unit = {},
+    stickersState: NativeStickersUiState = NativeStickersUiState(),
+    onStickersRefresh: () -> Unit = {},
+    onStickersLoadBytes: (String) -> Unit = {},
+    onStickersCreate: (String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
+    onStickersRename: (Long, String) -> Unit = { _, _ -> },
+    onStickersDelete: (Long) -> Unit = {},
+    onStickersPrepareAttachment: (NativePersonalSticker, (Result<work.notifique_me.nativeapp.auth.NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
     onSchedulesRefresh: () -> Unit = {},
     onSchedulesCreate: (String, String, String, String, Set<Long>, String, String, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSchedulesUpdate: (Long, String, String, String, String, Set<Long>, String, String, String?, Boolean?) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
@@ -655,6 +708,7 @@ internal fun AuthContent(
                             ownerTenants = ownerTenants,
                             selectedTenantId = selectedTenantId,
                             onSelectTenant = onSelectTenant,
+                            stickersState = stickersState,
                             actions = NativeAppActions(
                                 onMessagesRefresh = onMessagesRefresh,
                                 onMessagesPreviousPage = onMessagesPreviousPage,
@@ -693,8 +747,16 @@ internal fun AuthContent(
                                 onAdminClearMembers = onAdminClearMembers,
                                 onAdminSendNotification = onAdminSendNotification,
                                 onAdminUploadAttachment = onAdminUploadAttachment,
+                                onAdminUploadStudioAttachment = onAdminUploadStudioAttachment,
+                                onAdminRestoreOriginalAttachment = onAdminRestoreOriginalAttachment,
                                 onAdminRemoveAttachment = onAdminRemoveAttachment,
                                 onAdminUploadError = onAdminUploadError,
+                                onStickersRefresh = onStickersRefresh,
+                                onStickersLoadBytes = onStickersLoadBytes,
+                                onStickersCreate = onStickersCreate,
+                                onStickersRename = onStickersRename,
+                                onStickersDelete = onStickersDelete,
+                                onStickersPrepareAttachment = onStickersPrepareAttachment,
                                 onSchedulesRefresh = onSchedulesRefresh,
                                 onSchedulesCreate = onSchedulesCreate,
                                 onSchedulesUpdate = onSchedulesUpdate,

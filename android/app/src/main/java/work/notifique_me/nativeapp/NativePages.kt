@@ -69,6 +69,8 @@ import work.notifique_me.nativeapp.auth.NativeReferral
 import work.notifique_me.nativeapp.auth.NativeReferralsUiState
 import work.notifique_me.nativeapp.auth.NativeSchedulesUiState
 import work.notifique_me.nativeapp.auth.NativeSecurityUiState
+import work.notifique_me.nativeapp.auth.NativePersonalSticker
+import work.notifique_me.nativeapp.auth.NativeStickersUiState
 import work.notifique_me.nativeapp.auth.nativeScheduleDisplayDate
 import java.util.Locale
 
@@ -110,8 +112,16 @@ internal data class NativeAppActions(
     val onAdminClearMembers: () -> Unit = {},
     val onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>, String) -> Unit = { _, _, _, _, _, _, _ -> },
     val onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
+    val onAdminUploadStudioAttachment: (String, String, ByteArray, Long?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    val onAdminRestoreOriginalAttachment: (Long) -> Unit = { _ -> },
     val onAdminRemoveAttachment: (Long) -> Unit = { _ -> },
     val onAdminUploadError: (String) -> Unit = { _ -> },
+    val onStickersRefresh: () -> Unit = {},
+    val onStickersLoadBytes: (String) -> Unit = { _ -> },
+    val onStickersCreate: (String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
+    val onStickersRename: (Long, String) -> Unit = { _, _ -> },
+    val onStickersDelete: (Long) -> Unit = { _ -> },
+    val onStickersPrepareAttachment: (NativePersonalSticker, (Result<work.notifique_me.nativeapp.auth.NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
     val onSchedulesRefresh: () -> Unit = {},
     val onSchedulesCreate: (String, String, String, String, Set<Long>, String, String, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
     val onSchedulesUpdate: (Long, String, String, String, String, Set<Long>, String, String, String?, Boolean?) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
@@ -366,6 +376,7 @@ internal fun NativeSignedInContent(
     ownerTenants: List<NativeOwnerTenant> = emptyList(),
     selectedTenantId: Long? = null,
     onSelectTenant: (Long) -> Unit = {},
+    stickersState: NativeStickersUiState = NativeStickersUiState(),
     actions: NativeAppActions,
 ) {
     when (page) {
@@ -461,6 +472,15 @@ internal fun NativeSignedInContent(
                 isOwner = user.role == "owner",
                 prefillUserId = actions.prefillUserId,
                 onPrefillConsumed = actions.onPrefillConsumed,
+                stickersState = stickersState,
+                onRefreshStickers = actions.onStickersRefresh,
+                onLoadStickerBytes = actions.onStickersLoadBytes,
+                onCreateSticker = actions.onStickersCreate,
+                onRenameSticker = actions.onStickersRename,
+                onDeleteSticker = actions.onStickersDelete,
+                onPrepareStickerAttachment = actions.onStickersPrepareAttachment,
+                onAttachStudioExport = actions.onAdminUploadStudioAttachment,
+                onRestoreOriginalAttachment = actions.onAdminRestoreOriginalAttachment,
             )
         }
         NativePage.Conversations -> PwaPage(window, spacing = 16.dp) {

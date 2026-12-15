@@ -58,6 +58,15 @@ internal data class NativeAdminAttachment(
     val filename: String,
     val mimeType: String,
     val fileSize: Long,
+    val previewBytes: ByteArray? = null,
+    val originalBytes: ByteArray? = null,
+    val originalFilename: String? = null,
+    val originalMimeType: String? = null,
+    val originalFileId: Long? = null,
+    val originalFileKey: String? = null,
+    val originalFileSize: Long? = null,
+    val isEdited: Boolean = false,
+    val isSticker: Boolean = false,
 )
 
 internal data class NativeAdminUiData(
@@ -104,7 +113,14 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     /** Set when the composer runs for the OWNER profile (target tenant selected in Conversas). */
     private var ownerTenantId: Long? = null
     var onNotificationSent: (() -> Unit)? = null
-    private data class PendingUpload(val filename: String, val mimeType: String, val bytes: ByteArray)
+    private data class PendingUpload(
+        val filename: String,
+        val mimeType: String,
+        val bytes: ByteArray,
+        val replaceFileId: Long? = null,
+        val isSticker: Boolean = false,
+        val isEdited: Boolean = false,
+    )
     private val pendingUploads = ArrayDeque<PendingUpload>()
 
     fun clear() {
@@ -189,6 +205,71 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         mutableState.value = NativeAdminUiState.Loaded(current.copy(attachments = current.attachments.filterNot { it.fileId == fileId }))
     }
 
+    fun attachPreparedSticker(attachment: NativeAdminAttachment) {
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
+        if (current.attachments.size >= 20) {
+            setError("Limite máximo de 20 anexos por mensagem.")
+            return
+        }
+        mutableState.value = NativeAdminUiState.Loaded(
+            current.copy(attachments = current.attachments + attachment, error = null),
+        )
+    }
+
+    fun restoreOriginalAttachment(fileId: Long) {
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
+        val restored = current.attachments.map { item ->
+            if (item.fileId == fileId && item.originalFileId != null && item.originalFileKey != null) {
+                val origBytes = item.originalBytes
+                val thumb = origBytes?.let { work.notifique_me.nativeapp.studio.NativeImageStudioEngine.makeThumbnailBytes(it, 360) } ?: origBytes
+                item.copy(
+                    fileId = item.originalFileId,
+                    fileKey = item.originalFileKey,
+                    filename = item.originalFilename ?: item.filename,
+                    mimeType = item.originalMimeType ?: item.mimeType,
+                    fileSize = item.originalFileSize ?: item.fileSize,
+                    previewBytes = thumb,
+                    isEdited = false,
+                    originalFileId = null,
+                    originalFileKey = null,
+                    originalFileSize = null,
+                )
+            } else {
+                item
+            }
+        }
+        mutableState.value = NativeAdminUiState.Loaded(current.copy(attachments = restored))
+    }
+
+    fun uploadStudioAttachment(
+        filename: String,
+        mimeType: String,
+        bytes: ByteArray,
+        replaceFileId: Long? = null,
+        isSticker: Boolean = false,
+    ) {
+        val mgr = manager ?: run { bytes.fill(0); setError("Servidor não configurado."); return }
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { bytes.fill(0); return }
+        if (replaceFileId == null && current.attachments.size + pendingUploads.size >= 20) {
+            bytes.fill(0)
+            setError("Limite máximo de 20 anexos por mensagem.")
+            return
+        }
+        val pending = PendingUpload(
+            filename = filename,
+            mimeType = mimeType,
+            bytes = bytes,
+            replaceFileId = replaceFileId,
+            isSticker = isSticker,
+            isEdited = replaceFileId != null,
+        )
+        if (current.uploadPending) {
+            pendingUploads.addLast(pending)
+            return
+        }
+        beginUpload(mgr, pending)
+    }
+
     fun uploadAttachment(filename: String, mimeType: String, bytes: ByteArray) {
         val mgr = manager ?: run { bytes.fill(0); setError("Servidor não configurado."); return }
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { bytes.fill(0); return }
@@ -211,12 +292,49 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         viewModelScope.launch {
             try {
                 val uploaded = withContext(Dispatchers.IO) {
+                    val isImg = pending.mimeType.startsWith("image/")
+                    val previewCopy = if (isImg) {
+                        work.notifique_me.nativeapp.studio.NativeImageStudioEngine.makeThumbnailBytes(pending.bytes, 420)
+                            ?: pending.bytes.takeIf { it.size <= 2 * 1024 * 1024 }?.copyOf()
+                    } else null
+                    val retainedSource = if (isImg) {
+                        if (pending.bytes.size <= 6 * 1024 * 1024) pending.bytes.copyOf() else previewCopy?.copyOf()
+                    } else null
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
-                    uploadWithPutOrFallback(client, pending.filename, pending.mimeType, pending.bytes, ownerTenantId)
+                    val raw = uploadWithPutOrFallback(client, pending.filename, pending.mimeType, pending.bytes, ownerTenantId)
+                    raw.copy(
+                        previewBytes = previewCopy,
+                        originalBytes = retainedSource,
+                        originalFilename = pending.filename,
+                        originalMimeType = pending.mimeType,
+                        isEdited = pending.isEdited,
+                        isSticker = pending.isSticker,
+                    )
                 }
                 if (requestGeneration == generation) {
                     val state = mutableState.value as? NativeAdminUiState.Loaded
-                    if (state != null) mutableState.value = NativeAdminUiState.Loaded(state.data.copy(attachments = state.data.attachments + uploaded, uploadPending = false))
+                    if (state != null) {
+                        val nextAttachments = if (pending.replaceFileId != null && state.data.attachments.any { it.fileId == pending.replaceFileId }) {
+                            state.data.attachments.map { existing ->
+                                if (existing.fileId == pending.replaceFileId) {
+                                    uploaded.copy(
+                                        originalBytes = existing.originalBytes ?: existing.previewBytes ?: uploaded.originalBytes,
+                                        originalFilename = existing.originalFilename ?: existing.filename,
+                                        originalMimeType = existing.originalMimeType ?: existing.mimeType,
+                                        originalFileId = existing.originalFileId ?: existing.fileId,
+                                        originalFileKey = existing.originalFileKey ?: existing.fileKey,
+                                        originalFileSize = existing.originalFileSize ?: existing.fileSize,
+                                        isEdited = true,
+                                    )
+                                } else existing
+                            }
+                        } else {
+                            state.data.attachments + uploaded
+                        }
+                        mutableState.value = NativeAdminUiState.Loaded(
+                            state.data.copy(attachments = nextAttachments, uploadPending = false),
+                        )
+                    }
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
