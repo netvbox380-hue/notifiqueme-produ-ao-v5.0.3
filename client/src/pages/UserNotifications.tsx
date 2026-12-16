@@ -826,11 +826,11 @@ export default function UserNotifications() {
                               }}
                             />
                           ) : (
-                            <div className="h-10 w-10 rounded-full border bg-background shrink-0 flex items-center justify-center text-sm font-bold">
-                              {String(brandName || "A")
-                                .slice(0, 1)
-                                .toUpperCase()}
-                            </div>
+                            <img
+                              src="/icon-192.png"
+                              alt={brandName || "Notifique-me"}
+                              className="h-10 w-10 rounded-full border object-cover bg-[#0b1220] shrink-0"
+                            />
                           )}
 
                           <div className="min-w-0">

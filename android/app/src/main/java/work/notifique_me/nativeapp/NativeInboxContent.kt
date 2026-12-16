@@ -92,6 +92,7 @@ internal fun NativeInboxContent(
     var filter by remember { mutableStateOf("unread") }
     var menuExpanded by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
+    var externalZoomImage by remember { mutableStateOf<Pair<String, String>?>(null) }
     val listState = rememberLazyListState()
 
     // Mirror the PWA's stable unread snapshot: reading a message changes its
@@ -320,6 +321,13 @@ internal fun NativeInboxContent(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(44.dp),
                             )
+                        } else {
+                            androidx.compose.foundation.Image(
+                                painter = androidx.compose.ui.res.painterResource(R.drawable.pwa_logo),
+                                contentDescription = branding?.brandName ?: "Notifique-me",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp),
+                            )
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(branding?.brandName ?: "Notifique-me", style = MaterialTheme.typography.titleMedium)
@@ -355,6 +363,7 @@ internal fun NativeInboxContent(
                             dispatchMarkRead,
                             onSetFeedback,
                             onLoadImagePreview,
+                            { url, title -> externalZoomImage = url to title },
                             onLoadAttachments,
                             onPlayMedia,
                             state.previewDeliveryId == inboxItem.deliveryId && state.isLoadingImage,
@@ -400,44 +409,37 @@ internal fun NativeInboxContent(
     loaded?.takeIf { it.previewDeliveryId != null }?.let { previewState ->
         val previewId = previewState.previewDeliveryId!!
         val previewItem = previewState.items.firstOrNull { it.deliveryId == previewId }
-        AlertDialog(
-            onDismissRequest = onCloseImagePreview,
-            title = { Text(previewState.previewTitle ?: previewItem?.title ?: "Imagem") },
-            text = {
-                when {
-                    previewState.isLoadingImage -> CircularProgressIndicator(modifier = Modifier.testTag("inbox-image-loading"))
-                    previewState.previewImageBytes != null -> AsyncImage(
-                        model = previewState.previewImageBytes,
-                        contentDescription = previewItem?.title ?: "Imagem do aviso",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("inbox-image-preview"),
-                    )
-                    previewState.imagePreviewError != null -> Text(previewState.imagePreviewError, color = MaterialTheme.colorScheme.error)
-                    else -> Text("Imagem indisponível.")
-                }
-            },
-            confirmButton = { TextButton(onClick = onCloseImagePreview) { Text("Fechar") } },
+        NativeFullscreenImageDialog(
+            title = previewState.previewTitle ?: previewItem?.title ?: "Imagem",
+            imageModel = previewState.previewImageBytes,
+            isLoading = previewState.isLoadingImage,
+            error = previewState.imagePreviewError,
+            onRetry = { onLoadImagePreview(previewId) },
+            onDismiss = onCloseImagePreview,
+            imageTestTag = "inbox-image-preview",
+            loadingTestTag = "inbox-image-loading",
+        )
+    }
+
+    externalZoomImage?.let { (url, title) ->
+        NativeFullscreenImageDialog(
+            title = title,
+            imageModel = url,
+            onDismiss = { externalZoomImage = null },
+            imageTestTag = "inbox-image-preview",
         )
     }
 
     loaded?.takeIf { it.playbackDeliveryId != null }?.let { playbackState ->
-        AlertDialog(
-            onDismissRequest = onCloseMedia,
-            title = { Text(playbackState.playbackTitle ?: if (playbackState.playbackIsAudio) "Áudio" else "Vídeo") },
-            text = {
-                when {
-                    playbackState.playbackError != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(playbackState.playbackError, color = MaterialTheme.colorScheme.error)
-                        OutlinedButton(onClick = onRetryMedia) { Text("Tentar novamente") }
-                    }
-                    playbackState.playback != null -> NativeMediaPlayer(
-                        playbackState.playback,
-                        playbackState.playbackIsAudio,
-                    )
-                    else -> CircularProgressIndicator(modifier = Modifier.testTag("inbox-media-loading"))
-                }
-            },
-            confirmButton = { TextButton(onClick = onCloseMedia) { Text("Fechar") } },
+        NativeFullscreenMediaDialog(
+            title = playbackState.playbackTitle ?: if (playbackState.playbackIsAudio) "Áudio" else "Vídeo",
+            playback = playbackState.playback,
+            isAudio = playbackState.playbackIsAudio,
+            isLoading = playbackState.playback == null && playbackState.playbackError == null,
+            error = playbackState.playbackError,
+            onRetry = onRetryMedia,
+            onDismiss = onCloseMedia,
+            loadingTestTag = "inbox-media-loading",
         )
     }
 
@@ -471,10 +473,20 @@ internal fun NativeInboxContent(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(attachment.filename, style = MaterialTheme.typography.bodyMedium)
+                                    val attachmentFileKey = NativeMediaClient.fileKeyFromImageUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN)
                                     val isVideoAttachment = NativeMediaClient.isLikelyVideoUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN)
                                     val isAudioAttachment = NativeMediaClient.isLikelyAudioUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) && !isVideoAttachment
                                     when {
-                                        isVideoAttachment || isAudioAttachment ->
+                                        isVideoAttachment || isAudioAttachment -> {
+                                            if (isVideoAttachment && attachmentFileKey != null) {
+                                                NativeInlineProtectedVideoPreview(
+                                                    fileKey = attachmentFileKey,
+                                                    contentDescription = attachment.filename,
+                                                    onClick = {
+                                                        attachment.mediaUrl?.let { onPlayMedia(deliveryId, it, attachment.filename) }
+                                                    },
+                                                )
+                                            }
                                             OutlinedButton(
                                                 onClick = {
                                                     attachment.mediaUrl?.let { onPlayMedia(deliveryId, it, attachment.filename) }
@@ -483,19 +495,36 @@ internal fun NativeInboxContent(
                                             ) {
                                                 Text(if (isAudioAttachment) "Ouvir áudio" else "Reproduzir vídeo")
                                             }
-                                        NativeMediaClient.fileKeyFromImageUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) != null -> OutlinedButton(
-                                            onClick = {
-                                                attachment.mediaUrl?.let {
-                                                    onLoadAttachmentPreview(deliveryId, it, attachment.filename)
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("inbox-attachment-preview-${attachment.id}"),
-                                        ) { Text("Ver imagem") }
+                                        }
+                                        attachmentFileKey != null -> {
+                                            NativeInlineProtectedImagePreview(
+                                                fileKey = attachmentFileKey,
+                                                contentDescription = attachment.filename,
+                                                onClick = {
+                                                    attachment.mediaUrl?.let {
+                                                        onLoadAttachmentPreview(deliveryId, it, attachment.filename)
+                                                    }
+                                                },
+                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    attachment.mediaUrl?.let {
+                                                        onLoadAttachmentPreview(deliveryId, it, attachment.filename)
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("inbox-attachment-preview-${attachment.id}"),
+                                            ) { Text("Ver imagem") }
+                                        }
                                         NativeMediaClient.isExternalHttpsImageUrl(attachment.mediaUrl, BuildConfig.API_ORIGIN) -> AsyncImage(
                                             model = attachment.mediaUrl,
                                             contentDescription = attachment.filename,
                                             contentScale = ContentScale.Fit,
-                                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 320.dp)
+                                                .clickable {
+                                                    attachment.mediaUrl?.let { externalZoomImage = it to attachment.filename }
+                                                },
                                         )
                                         else -> Text(
                                             "A pré-visualização deste formato ainda não está disponível no Android.",
@@ -538,6 +567,7 @@ private fun InboxItemCard(
     onMarkRead: (Long) -> Unit,
     onSetFeedback: (Long, String) -> Unit,
     onLoadImagePreview: (Long) -> Unit,
+    onOpenExternalImage: (String, String) -> Unit,
     onLoadAttachments: (Long) -> Unit,
     onPlayMedia: (Long, String, String) -> Unit,
     imageIsLoading: Boolean,
@@ -562,25 +592,47 @@ private fun InboxItemCard(
             val isVideoItem = NativeMediaClient.isLikelyVideoUrl(item.imageUrl, BuildConfig.API_ORIGIN)
             val isAudioItem = NativeMediaClient.isLikelyAudioUrl(item.imageUrl, BuildConfig.API_ORIGIN) && !isVideoItem
             when {
-                isVideoItem || isAudioItem -> OutlinedButton(
+                isVideoItem || isAudioItem -> {
+                    if (isVideoItem && uploadKey != null) {
+                        NativeInlineProtectedVideoPreview(
+                            fileKey = uploadKey,
+                            contentDescription = item.title,
+                            onClick = { item.imageUrl?.let { onPlayMedia(item.deliveryId, it, item.title) } },
+                            modifier = Modifier.testTag("inbox-video-thumb-${item.deliveryId}"),
+                        )
+                    }
+                    OutlinedButton(
                         onClick = { item.imageUrl?.let { onPlayMedia(item.deliveryId, it, item.title) } },
                         modifier = Modifier.testTag("inbox-media-open-${item.deliveryId}"),
                     ) {
                         Text(if (isAudioItem) "Ouvir áudio" else "Reproduzir vídeo")
                     }
-                uploadKey != null -> OutlinedButton(
-                    onClick = { onLoadImagePreview(item.deliveryId) },
-                    enabled = !imageIsLoading,
-                    modifier = Modifier.testTag("inbox-image-load-${item.deliveryId}"),
-                ) {
-                    if (imageIsLoading) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text("Ver imagem")
+                }
+                uploadKey != null -> {
+                    NativeInlineProtectedImagePreview(
+                        fileKey = uploadKey,
+                        contentDescription = item.title,
+                        onClick = { onLoadImagePreview(item.deliveryId) },
+                        modifier = Modifier.testTag("inbox-image-thumb-${item.deliveryId}"),
+                    )
+                    OutlinedButton(
+                        onClick = { onLoadImagePreview(item.deliveryId) },
+                        enabled = !imageIsLoading,
+                        modifier = Modifier.testTag("inbox-image-load-${item.deliveryId}"),
+                    ) {
+                        if (imageIsLoading) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text("Ver imagem")
+                    }
                 }
                 NativeMediaClient.isExternalHttpsImageUrl(item.imageUrl, BuildConfig.API_ORIGIN) -> AsyncImage(
                     model = item.imageUrl,
                     contentDescription = item.title,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .clickable { item.imageUrl?.let { onOpenExternalImage(it, item.title) } }
+                        .testTag("inbox-external-image-${item.deliveryId}"),
                 )
             }
             if (item.imageUrl != null || item.attachmentCount > 0) {

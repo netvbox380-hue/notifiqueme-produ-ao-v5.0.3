@@ -67,6 +67,8 @@ internal data class NativeAdminAttachment(
     val originalFileSize: Long? = null,
     val isEdited: Boolean = false,
     val isSticker: Boolean = false,
+    val durationMs: Long? = null,
+    val localVideoUri: String? = null,
 )
 
 internal data class NativeAdminUiData(
@@ -120,6 +122,9 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         val replaceFileId: Long? = null,
         val isSticker: Boolean = false,
         val isEdited: Boolean = false,
+        val videoThumbnailBytes: ByteArray? = null,
+        val durationMs: Long? = null,
+        val localVideoUri: String? = null,
     )
     private val pendingUploads = ArrayDeque<PendingUpload>()
 
@@ -271,6 +276,17 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     }
 
     fun uploadAttachment(filename: String, mimeType: String, bytes: ByteArray) {
+        uploadAttachmentWithMeta(filename, mimeType, bytes, null, null, null)
+    }
+
+    fun uploadAttachmentWithMeta(
+        filename: String,
+        mimeType: String,
+        bytes: ByteArray,
+        videoThumbnailBytes: ByteArray? = null,
+        durationMs: Long? = null,
+        localVideoUri: String? = null,
+    ) {
         val mgr = manager ?: run { bytes.fill(0); setError("Servidor não configurado."); return }
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { bytes.fill(0); return }
         if (current.attachments.size + pendingUploads.size >= 20) {
@@ -278,11 +294,19 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             setError("Limite máximo de 20 anexos por mensagem.")
             return
         }
+        val pending = PendingUpload(
+            filename = filename,
+            mimeType = mimeType,
+            bytes = bytes,
+            videoThumbnailBytes = videoThumbnailBytes,
+            durationMs = durationMs,
+            localVideoUri = localVideoUri,
+        )
         if (current.uploadPending) {
-            pendingUploads.addLast(PendingUpload(filename, mimeType, bytes))
+            pendingUploads.addLast(pending)
             return
         }
-        beginUpload(mgr, PendingUpload(filename, mimeType, bytes))
+        beginUpload(mgr, pending)
     }
 
     private fun beginUpload(mgr: NativeSessionManager, pending: PendingUpload) {
@@ -293,10 +317,29 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             try {
                 val uploaded = withContext(Dispatchers.IO) {
                     val isImg = pending.mimeType.startsWith("image/")
-                    val previewCopy = if (isImg) {
-                        work.notifique_me.nativeapp.studio.NativeImageStudioEngine.makeThumbnailBytes(pending.bytes, 420)
-                            ?: pending.bytes.takeIf { it.size <= 2 * 1024 * 1024 }?.copyOf()
-                    } else null
+                    val isVid = pending.mimeType.startsWith("video/")
+                    var videoDurationMs = pending.durationMs
+                    val previewCopy = when {
+                        isImg -> {
+                            work.notifique_me.nativeapp.studio.NativeImageStudioEngine.makeThumbnailBytes(pending.bytes, 420)
+                                ?: pending.bytes.takeIf { it.size <= 2 * 1024 * 1024 }?.copyOf()
+                        }
+                        isVid -> {
+                            pending.videoThumbnailBytes?.copyOf() ?: run {
+                                val extracted = work.notifique_me.nativeapp.NativeVideoThumbnails.extractFromBytes(
+                                    getApplication(),
+                                    pending.bytes,
+                                    pending.mimeType,
+                                    512,
+                                )
+                                if (videoDurationMs == null) videoDurationMs = extracted?.durationMs
+                                val jpeg = extracted?.jpegBytes
+                                extracted?.bitmap?.recycle()
+                                jpeg
+                            }
+                        }
+                        else -> null
+                    }
                     val retainedSource = if (isImg) {
                         if (pending.bytes.size <= 6 * 1024 * 1024) pending.bytes.copyOf() else previewCopy?.copyOf()
                     } else null
@@ -309,6 +352,8 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                         originalMimeType = pending.mimeType,
                         isEdited = pending.isEdited,
                         isSticker = pending.isSticker,
+                        durationMs = videoDurationMs,
+                        localVideoUri = pending.localVideoUri,
                     )
                 }
                 if (requestGeneration == generation) {

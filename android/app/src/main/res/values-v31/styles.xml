@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.NotifiqueMe" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#0B1220</item>
+        <item name="android:windowSplashScreenBackground">#0B1220</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

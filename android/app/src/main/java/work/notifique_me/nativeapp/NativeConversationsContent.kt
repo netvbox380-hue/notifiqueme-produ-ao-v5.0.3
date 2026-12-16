@@ -251,32 +251,25 @@ internal fun NativeConversationsContent(
 
     val previewState = (state as? NativeMessagesUiState.Loaded)?.takeIf { it.attachmentPreviewTitle != null }
     previewState?.let { preview ->
-        AlertDialog(
-            onDismissRequest = onCloseAttachmentPreview,
-            title = { Text(preview.attachmentPreviewTitle ?: "Anexo") },
-            text = {
-                when {
-                    preview.attachmentPreviewLoading -> CircularProgressIndicator(
-                        modifier = Modifier.testTag("admin-history-attachment-loading"),
-                    )
-                    preview.attachmentPreviewBytes != null -> NativeImagePreview(
-                        preview.attachmentPreviewBytes,
-                        preview.attachmentPreviewTitle ?: "Imagem",
-                    )
-                    preview.attachmentPlayback != null -> NativeMediaPlayer(
-                        preview.attachmentPlayback,
-                        preview.attachmentPlaybackIsAudio,
-                    )
-                    preview.attachmentPreviewError != null -> Text(
-                        preview.attachmentPreviewError,
-                        color = Pwa.Primary,
-                        modifier = Modifier.testTag("admin-history-attachment-error"),
-                    )
-                    else -> Text("Anexo indisponível.")
-                }
-            },
-            confirmButton = { TextButton(onClick = onCloseAttachmentPreview) { Text("Fechar") } },
-        )
+        if (preview.attachmentPlayback != null) {
+            NativeFullscreenMediaDialog(
+                title = preview.attachmentPlaybackTitle ?: preview.attachmentPreviewTitle ?: "Mídia",
+                playback = preview.attachmentPlayback,
+                isAudio = preview.attachmentPlaybackIsAudio,
+                onDismiss = onCloseAttachmentPreview,
+            )
+        } else {
+            NativeFullscreenImageDialog(
+                title = preview.attachmentPreviewTitle ?: "Anexo",
+                imageModel = preview.attachmentPreviewBytes,
+                isLoading = preview.attachmentPreviewLoading,
+                error = preview.attachmentPreviewError,
+                onDismiss = onCloseAttachmentPreview,
+                imageTestTag = "native-image-preview",
+                loadingTestTag = "admin-history-attachment-loading",
+                errorTestTag = "admin-history-attachment-error",
+            )
+        }
     }
 }
 
@@ -598,11 +591,27 @@ private fun DeliveryMap(
 
 @Composable
 private fun AttachmentRow(attachment: NativeInboxAttachment, onOpen: (NativeInboxAttachment) -> Unit) {
+    val fileKey = work.notifique_me.nativeapp.api.NativeMediaClient.fileKeyFromImageUrl(attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN)
     val isVideo = work.notifique_me.nativeapp.api.NativeMediaClient.isLikelyVideoUrl(attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN)
     val isAudio = work.notifique_me.nativeapp.api.NativeMediaClient.isLikelyAudioUrl(attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN) && !isVideo
-    val isImage = work.notifique_me.nativeapp.api.NativeMediaClient.fileKeyFromImageUrl(attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN) != null && !isVideo && !isAudio
+    val isImage = fileKey != null && !isVideo && !isAudio
     PwaSurface(background = Pwa.Card, padding = 10.dp) {
         PwaText(attachment.filename, style = Pwa.BodySm)
+        if (isImage && fileKey != null) {
+            Spacer(Modifier.height(6.dp))
+            NativeInlineProtectedImagePreview(
+                fileKey = fileKey,
+                contentDescription = attachment.filename,
+                onClick = { onOpen(attachment) },
+            )
+        } else if (isVideo && fileKey != null) {
+            Spacer(Modifier.height(6.dp))
+            NativeInlineProtectedVideoPreview(
+                fileKey = fileKey,
+                contentDescription = attachment.filename,
+                onClick = { onOpen(attachment) },
+            )
+        }
         if (isImage || isVideo || isAudio) {
             Spacer(Modifier.height(6.dp))
             PwaOutlineButton(

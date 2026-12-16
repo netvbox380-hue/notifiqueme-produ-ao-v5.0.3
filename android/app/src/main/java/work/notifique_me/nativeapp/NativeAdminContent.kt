@@ -25,8 +25,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -34,6 +37,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -101,6 +105,15 @@ private fun formatFileSize(bytes: Long): String = when {
     bytes >= 1024 -> "${bytes / 1024} KB"
     else -> "$bytes bytes"
 }
+
+private data class PickedAttachmentData(
+    val name: String,
+    val mime: String,
+    val bytes: ByteArray,
+    val videoThumbBytes: ByteArray?,
+    val videoDurationMs: Long?,
+    val localVideoUri: String?,
+)
 
 private fun readUriBounded(context: android.content.Context, uri: android.net.Uri, maxBytes: Int): ByteArray {
     val stream = context.contentResolver.openInputStream(uri) ?: error("Não foi possível abrir o arquivo selecionado.")
@@ -310,6 +323,7 @@ internal fun NativeComposerPage(
     onPrepareStickerAttachment: (NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
     onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
+    onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
 ) {
     when (state) {
         NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
@@ -337,6 +351,7 @@ internal fun NativeComposerPage(
                     onPrepareStickerAttachment = onPrepareStickerAttachment,
                     onAttachStudioExport = onAttachStudioExport,
                     onRestoreOriginalAttachment = onRestoreOriginalAttachment,
+                    onUploadWithMeta = onUploadWithMeta,
                 )
             }
         }
@@ -450,6 +465,7 @@ private fun SendPanel(
     onPrepareStickerAttachment: (NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
     onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
+    onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
 ) {
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
@@ -463,6 +479,7 @@ private fun SendPanel(
     var confirm by remember { mutableStateOf(false) }
     var studioInput by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
     var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
+    var previewVideoAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -498,10 +515,30 @@ private fun SendPanel(
                         }?.takeIf { it.isNotBlank() } ?: "anexo"
                         val bytes = readUriBounded(context, uri, MAX_ATTACHMENT_READ_BYTES)
                         if (bytes.isEmpty()) error("O arquivo \"$name\" está vazio.")
-                        Triple(name, mime, bytes)
+                        var videoThumbBytes: ByteArray? = null
+                        var videoDurationMs: Long? = null
+                        var localVideoUri: String? = null
+                        if (mime.startsWith("video/")) {
+                            localVideoUri = uri.toString()
+                            val extracted = NativeVideoThumbnails.extractFromLocalUri(context, uri, 512)
+                                ?: NativeVideoThumbnails.extractFromBytes(context, bytes, mime, 512)
+                            videoThumbBytes = extracted?.jpegBytes
+                            videoDurationMs = extracted?.durationMs
+                            extracted?.bitmap?.recycle()
+                        }
+                        PickedAttachmentData(name, mime, bytes, videoThumbBytes, videoDurationMs, localVideoUri)
                     }
                 }
-                result.onSuccess { (name, mime, bytes) -> onUpload(name, mime, bytes) }
+                result.onSuccess { picked ->
+                    onUploadWithMeta(
+                        picked.name,
+                        picked.mime,
+                        picked.bytes,
+                        picked.videoThumbBytes,
+                        picked.videoDurationMs,
+                        picked.localVideoUri,
+                    )
+                }
                     .onFailure { err -> onUploadError(err.message ?: "Falha ao ler anexo selecionado.") }
             }
         }
@@ -658,9 +695,13 @@ private fun SendPanel(
         }
         data.attachments.forEach { attachment ->
             val isImage = attachment.mimeType.startsWith("image/")
+            val isVideo = attachment.mimeType.startsWith("video/")
             val thumbBytes = attachment.previewBytes ?: attachment.originalBytes
             val thumbBitmap = remember(attachment.fileId, thumbBytes) {
                 thumbBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            }
+            val durationLabel = remember(attachment.durationMs) {
+                NativeVideoThumbnails.formatDuration(attachment.durationMs)
             }
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Row(
@@ -688,6 +729,51 @@ private fun SendPanel(
                                 Text("IMG", style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground)
                             }
                         }
+                    } else if (isVideo) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 76.dp, height = 58.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black)
+                                .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
+                                .clickable(enabled = attachment.localVideoUri != null) { previewVideoAttachment = attachment }
+                                .testTag("composer-video-thumb-${attachment.fileId}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (thumbBitmap != null) {
+                                Image(
+                                    bitmap = thumbBitmap.asImageBitmap(),
+                                    contentDescription = attachment.filename,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .background(Color.Black.copy(alpha = 0.65f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Outlined.PlayArrow,
+                                    contentDescription = "Pré-visualizar vídeo",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            durationLabel?.let { dur ->
+                                Text(
+                                    text = dur,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(2.dp)
+                                        .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 3.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(attachment.filename, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -696,6 +782,7 @@ private fun SendPanel(
                                 append(attachment.mimeType)
                                 append(" • ")
                                 append(formatFileSize(attachment.fileSize))
+                                durationLabel?.let { append(" • $it") }
                                 if (attachment.isSticker) append(" • Figurinha")
                                 else if (attachment.isEdited) append(" • Editada")
                             },
@@ -714,6 +801,9 @@ private fun SendPanel(
                                         initialMode = if (attachment.isSticker) StudioMode.Sticker else StudioMode.Photo,
                                     )
                                 })
+                            }
+                            if (isVideo && attachment.localVideoUri != null) {
+                                PwaOutlineButton("Reproduzir", onClick = { previewVideoAttachment = attachment })
                             }
                             if (attachment.isEdited && attachment.originalFileId != null) {
                                 PwaOutlineButton("Restaurar", onClick = { onRestoreOriginalAttachment(attachment.fileId) })
@@ -749,50 +839,45 @@ private fun SendPanel(
         )
     }
 
-    // Fullscreen Composer Photo Preview Dialog
+    // Fullscreen Zoomable Composer Photo Preview Dialog
     val viewing = previewAttachment
     if (viewing != null) {
         val fullBytes = viewing.originalBytes?.takeIf { !viewing.isEdited } ?: viewing.previewBytes ?: viewing.originalBytes
-        val fullBmp = remember(viewing.fileId, fullBytes) {
-            fullBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
-        }
-        Dialog(onDismissRequest = { previewAttachment = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(modifier = Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
-                Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(viewing.filename, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${viewing.mimeType} • ${formatFileSize(viewing.fileSize)}", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                        }
-                        PwaOutlineButton("Editar", onClick = {
-                            val target = viewing
-                            previewAttachment = null
-                            studioInput = NativeStudioInitialInput(
-                                initialBytes = target.previewBytes ?: target.originalBytes,
-                                originalBytes = target.originalBytes ?: target.previewBytes,
-                                filename = target.filename,
-                                mimeType = target.mimeType,
-                                editingAttachmentFileId = target.fileId,
-                                initialMode = if (target.isSticker) StudioMode.Sticker else StudioMode.Photo,
-                            )
-                        })
-                        PwaTextButton("Fechar", onClick = { previewAttachment = null })
-                    }
-                    CheckerboardBox(modifier = Modifier.weight(1f).fillMaxWidth().border(1.dp, Pwa.Border)) {
-                        if (fullBmp != null) {
-                            Image(
-                                bitmap = fullBmp.asImageBitmap(),
-                                contentDescription = viewing.filename,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().testTag("composer-photo-fullscreen"),
-                            )
-                        } else {
-                            Text("Pré-visualização indisponível.", color = Color.LightGray)
-                        }
-                    }
-                }
-            }
-        }
+        NativeFullscreenImageDialog(
+            title = viewing.filename,
+            subtitle = "${viewing.mimeType} • ${formatFileSize(viewing.fileSize)}",
+            imageModel = fullBytes,
+            onDismiss = { previewAttachment = null },
+            imageTestTag = "composer-photo-fullscreen",
+            extraActions = {
+                PwaOutlineButton("Editar", onClick = {
+                    val target = viewing
+                    previewAttachment = null
+                    studioInput = NativeStudioInitialInput(
+                        initialBytes = target.previewBytes ?: target.originalBytes,
+                        originalBytes = target.originalBytes ?: target.previewBytes,
+                        filename = target.filename,
+                        mimeType = target.mimeType,
+                        editingAttachmentFileId = target.fileId,
+                        initialMode = if (target.isSticker) StudioMode.Sticker else StudioMode.Photo,
+                    )
+                })
+            },
+        )
+    }
+
+    // Fullscreen Composer Video Preview Dialog (before sending)
+    val viewingVideo = previewVideoAttachment
+    if (viewingVideo?.localVideoUri != null) {
+        NativeFullscreenMediaDialog(
+            title = viewingVideo.filename,
+            playback = work.notifique_me.nativeapp.api.NativeMediaPlayback(
+                url = viewingVideo.localVideoUri,
+                headers = emptyMap(),
+            ),
+            isAudio = false,
+            onDismiss = { previewVideoAttachment = null },
+        )
     }
 
     if (confirm) {

@@ -4,12 +4,15 @@ import { Button } from "./ui/button";
 import { Progress } from "./ui/progress";
 import { useFileUpload } from "../hooks/useFileUpload";
 import { cn } from "../lib/utils";
+import { extractVideoPreview } from "../lib/videoThumbnail";
 
 export interface UploadedFileMeta {
   filename: string;
   mimeType: string;
   fileSize: number;
   localPreviewUrl?: string;
+  videoThumbnailUrl?: string;
+  durationSeconds?: number;
 }
 
 interface FileUploaderProps {
@@ -73,14 +76,26 @@ export function FileUploader({
             ? (result as any).fileKey
             : undefined;
 
+        let localPreviewUrl: string | undefined;
+        let videoThumbnailUrl: string | undefined;
+        let durationSeconds: number | undefined;
+        if (sourceFile?.type.startsWith("image/")) {
+          localPreviewUrl = URL.createObjectURL(sourceFile);
+        } else if (sourceFile?.type.startsWith("video/")) {
+          const extracted = await extractVideoPreview(sourceFile, 480);
+          localPreviewUrl = extracted.localVideoUrl;
+          videoThumbnailUrl = extracted.thumbnailDataUrl;
+          durationSeconds = extracted.durationSeconds;
+        }
+
         const meta: UploadedFileMeta | undefined = sourceFile
           ? {
               filename: sourceFile.name,
               mimeType: sourceFile.type,
               fileSize: sourceFile.size,
-              localPreviewUrl: sourceFile.type.startsWith("image/")
-                ? URL.createObjectURL(sourceFile)
-                : undefined,
+              localPreviewUrl,
+              videoThumbnailUrl,
+              durationSeconds,
             }
           : undefined;
 

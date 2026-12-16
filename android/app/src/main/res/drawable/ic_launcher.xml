@@ -1,4 +1,22 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#0B1220" android:pathData="M0,0h48v48h-48z"/>
-    <path android:fillColor="#7DD3FC" android:pathData="M24,8C17,8 13,13 13,21L13,28L9,33L39,33L35,28L35,21C35,13 31,8 24,8M20,36L28,36C28,41 20,41 20,36"/>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Official Notifique-me "N" brand emblem vector (replaces legacy bell placeholder). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#0B1220"
+        android:pathData="M0,0h48v48h-48z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.2"
+        android:pathData="M14,6 L34,6 Q42,6 42,14 L42,34 Q42,42 34,42 L14,42 Q6,42 6,34 L6,14 Q6,6 14,6 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M18.8,14.8 H22.1 L26.0,22.3 V14.8 H29.2 V26.7 H26.0 L22.0,19.1 V26.7 H18.8 Z" />
+    <path
+        android:fillColor="#19C358"
+        android:pathData="M32.2,29.6 A2.5,2.5 0 1,0 32.2,34.6 A2.5,2.5 0 1,0 32.2,29.6 Z" />
 </vector>

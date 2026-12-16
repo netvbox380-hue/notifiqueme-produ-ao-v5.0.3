@@ -341,6 +341,7 @@ private fun NotifiqueMeApp(
             billingModel.clear()
             referralsModel.clear()
             stickersModel.clear()
+            NativeAuthenticatedMediaCache.clear()
             model.clearShell()
             model.logout()
         },
@@ -395,6 +396,7 @@ private fun NotifiqueMeApp(
         onAdminClearMembers = adminModel::clearSelection,
         onAdminSendNotification = adminModel::sendNotification,
         onAdminUploadAttachment = adminModel::uploadAttachment,
+        onAdminUploadAttachmentWithMeta = adminModel::uploadAttachmentWithMeta,
         onAdminUploadStudioAttachment = adminModel::uploadStudioAttachment,
         onAdminRestoreOriginalAttachment = adminModel::restoreOriginalAttachment,
         onAdminRemoveAttachment = adminModel::removeAttachment,
@@ -558,6 +560,7 @@ internal fun AuthContent(
     onAdminClearMembers: () -> Unit = {},
     onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
+    onAdminUploadAttachmentWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onAdminUploadAttachment(name, mime, bytes) },
     onAdminUploadStudioAttachment: (String, String, ByteArray, Long?, Boolean) -> Unit = { _, _, _, _, _ -> },
     onAdminRestoreOriginalAttachment: (Long) -> Unit = {},
     onAdminRemoveAttachment: (Long) -> Unit = {},
@@ -748,6 +751,7 @@ internal fun AuthContent(
                                 onAdminClearMembers = onAdminClearMembers,
                                 onAdminSendNotification = onAdminSendNotification,
                                 onAdminUploadAttachment = onAdminUploadAttachment,
+                                onAdminUploadAttachmentWithMeta = onAdminUploadAttachmentWithMeta,
                                 onAdminUploadStudioAttachment = onAdminUploadStudioAttachment,
                                 onAdminRestoreOriginalAttachment = onAdminRestoreOriginalAttachment,
                                 onAdminRemoveAttachment = onAdminRemoveAttachment,
@@ -1546,15 +1550,29 @@ internal fun NativeMessagesContent(
                                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(attachment.filename)
                                             attachment.mediaUrl?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                                            val fileKey = work.notifique_me.nativeapp.api.NativeMediaClient.fileKeyFromImageUrl(
+                                                attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN,
+                                            )
                                             val isVideo = work.notifique_me.nativeapp.api.NativeMediaClient.isLikelyVideoUrl(
                                                 attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN,
                                             )
                                             val isAudio = work.notifique_me.nativeapp.api.NativeMediaClient.isLikelyAudioUrl(
                                                 attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN,
                                             ) && !isVideo
-                                            val isImage = work.notifique_me.nativeapp.api.NativeMediaClient.fileKeyFromImageUrl(
-                                                attachment.mediaUrl, work.notifique_me.nativeapp.BuildConfig.API_ORIGIN,
-                                            ) != null && !isVideo && !isAudio
+                                            val isImage = fileKey != null && !isVideo && !isAudio
+                                            if (isImage && fileKey != null) {
+                                                NativeInlineProtectedImagePreview(
+                                                    fileKey = fileKey,
+                                                    contentDescription = attachment.filename,
+                                                    onClick = { onOpenAttachment(attachment) },
+                                                )
+                                            } else if (isVideo && fileKey != null) {
+                                                NativeInlineProtectedVideoPreview(
+                                                    fileKey = fileKey,
+                                                    contentDescription = attachment.filename,
+                                                    onClick = { onOpenAttachment(attachment) },
+                                                )
+                                            }
                                             if (isImage || isVideo || isAudio) {
                                                 OutlinedButton(
                                                     onClick = { onOpenAttachment(attachment) },
@@ -1669,32 +1687,25 @@ internal fun NativeMessagesContent(
 
     val loaded = state as? NativeMessagesUiState.Loaded
     loaded?.takeIf { it.attachmentPreviewTitle != null }?.let { previewState ->
-        AlertDialog(
-            onDismissRequest = onCloseAttachmentPreview,
-            title = { Text(previewState.attachmentPreviewTitle ?: "Anexo") },
-            text = {
-                when {
-                    previewState.attachmentPreviewLoading -> CircularProgressIndicator(
-                        modifier = Modifier.testTag("admin-history-attachment-loading"),
-                    )
-                    previewState.attachmentPreviewBytes != null -> NativeImagePreview(
-                        previewState.attachmentPreviewBytes,
-                        previewState.attachmentPreviewTitle ?: "Imagem",
-                    )
-                    previewState.attachmentPlayback != null -> NativeMediaPlayer(
-                        previewState.attachmentPlayback,
-                        previewState.attachmentPlaybackIsAudio,
-                    )
-                    previewState.attachmentPreviewError != null -> Text(
-                        previewState.attachmentPreviewError,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("admin-history-attachment-error"),
-                    )
-                    else -> Text("Anexo indisponível.")
-                }
-            },
-            confirmButton = { TextButton(onClick = onCloseAttachmentPreview) { Text("Fechar") } },
-        )
+        if (previewState.attachmentPlayback != null) {
+            NativeFullscreenMediaDialog(
+                title = previewState.attachmentPlaybackTitle ?: previewState.attachmentPreviewTitle ?: "Mídia",
+                playback = previewState.attachmentPlayback,
+                isAudio = previewState.attachmentPlaybackIsAudio,
+                onDismiss = onCloseAttachmentPreview,
+            )
+        } else {
+            NativeFullscreenImageDialog(
+                title = previewState.attachmentPreviewTitle ?: "Anexo",
+                imageModel = previewState.attachmentPreviewBytes,
+                isLoading = previewState.attachmentPreviewLoading,
+                error = previewState.attachmentPreviewError,
+                onDismiss = onCloseAttachmentPreview,
+                imageTestTag = "native-image-preview",
+                loadingTestTag = "admin-history-attachment-loading",
+                errorTestTag = "admin-history-attachment-error",
+            )
+        }
     }
 }
 

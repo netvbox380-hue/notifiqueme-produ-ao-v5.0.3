@@ -112,6 +112,7 @@ internal data class NativeAppActions(
     val onAdminClearMembers: () -> Unit = {},
     val onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>, String) -> Unit = { _, _, _, _, _, _, _ -> },
     val onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
+    val onAdminUploadAttachmentWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onAdminUploadAttachment(name, mime, bytes) },
     val onAdminUploadStudioAttachment: (String, String, ByteArray, Long?, Boolean) -> Unit = { _, _, _, _, _ -> },
     val onAdminRestoreOriginalAttachment: (Long) -> Unit = { _ -> },
     val onAdminRemoveAttachment: (Long) -> Unit = { _ -> },
@@ -496,6 +497,7 @@ internal fun NativeSignedInContent(
                 onPrepareStickerAttachment = actions.onStickersPrepareAttachment,
                 onAttachStudioExport = actions.onAdminUploadStudioAttachment,
                 onRestoreOriginalAttachment = actions.onAdminRestoreOriginalAttachment,
+                onUploadWithMeta = actions.onAdminUploadAttachmentWithMeta,
             )
         }
         NativePage.Conversations -> PwaPage(window, spacing = 16.dp) {

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13+ monochrome themed launcher icon with official Notifique-me "N" mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M43.5,35 H51.5 L61.2,52.8 V35 H69 V64.5 H61.2 L51.3,46.4 V64.5 H43.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M71.5,67 A4.8,4.8 0 1,0 71.5,76.6 A4.8,4.8 0 1,0 71.5,67 Z" />
+</vector>

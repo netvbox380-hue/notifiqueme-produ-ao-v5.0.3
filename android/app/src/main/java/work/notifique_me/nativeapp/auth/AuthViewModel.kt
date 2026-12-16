@@ -102,6 +102,7 @@ internal class AuthViewModel internal constructor(
                     if (!hasActiveSession && mutableState.value is AuthScreenState.SignedIn) {
                         clearDashboard()
                         clearShell()
+                        work.notifique_me.nativeapp.NativeAuthenticatedMediaCache.clear()
                         mutableState.value = AuthScreenState.Login("Sua sessão expirou. Entre novamente.")
                     }
                 }
@@ -488,6 +489,7 @@ internal class AuthViewModel internal constructor(
             runCatching { NativeInboxSyncScheduler.cancelAll(app) }
             runCatching { NativeInboxNotificationDispatcher.clearOnLogout(app) }
             runCatching { SharedPreferencesNativeInboxProgressStore.clearAll(app) }
+            runCatching { work.notifique_me.nativeapp.NativeAuthenticatedMediaCache.clear() }
             if (NativeMessagingAvailability.hasDefaultApp(app)) {
                 runCatching {
                     FirebaseMessaging.getInstance().isAutoInitEnabled = false

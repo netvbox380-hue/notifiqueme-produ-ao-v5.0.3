@@ -14,7 +14,8 @@ import {
 import { ConfirmDanger } from "@/components/ui/confirm-danger";
 import { MessageComposerContent, MESSAGE_COMPOSER_BODY_CLASS, MESSAGE_COMPOSER_HEADER_CLASS } from "@/components/MessageComposerLayout";
 import { Input } from "@/components/ui/input";
-import MediaViewer from "@/components/MediaViewer";
+import MediaViewer, { ZoomableImageLightbox } from "@/components/MediaViewer";
+import { formatMediaDuration } from "@/lib/videoThumbnail";
 import {
   Select,
   SelectContent,
@@ -257,6 +258,8 @@ export default function Notifications() {
     fileKey?: string;
     url: string;
     localPreviewUrl?: string;
+    videoThumbnailUrl?: string;
+    durationSeconds?: number;
     filename?: string;
     mimeType?: string;
     fileSize?: number;
@@ -283,6 +286,12 @@ export default function Notifications() {
     if (item.mimeType) return item.mimeType.startsWith("image/");
     const key = String(item.fileKey || item.url || "").toLowerCase();
     return /\.(png|jpe?g|webp|gif)(\?|$)/.test(key) || Boolean(item.isSticker);
+  };
+
+  const isAttachmentVideo = (item: AttachmentItem) => {
+    if (item.mimeType) return item.mimeType.startsWith("video/");
+    const key = String(item.fileKey || item.url || "").toLowerCase();
+    return /\.(mp4|webm|ogg|mov|m4v)(\?|$)/.test(key);
   };
 
   const openStudioForNew = (mode: StudioMode) => {
@@ -1211,7 +1220,9 @@ export default function Notifications() {
                           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                             {attachments.map((a, i) => {
                               const isImg = isAttachmentImage(a);
+                              const isVid = isAttachmentVideo(a);
                               const thumbSrc = a.localPreviewUrl || (a.fileKey ? `/api/media?fileKey=${encodeURIComponent(a.fileKey)}` : a.url);
+                              const vidDuration = formatMediaDuration(a.durationSeconds);
                               return (
                                 <div key={`${a.fileKey || a.url || i}-${a.fileId}`} className="relative flex flex-col rounded-xl border bg-background/60 p-2">
                                   {isImg ? (
@@ -1235,6 +1246,37 @@ export default function Notifications() {
                                       {a.isEdited || a.isSticker ? (
                                         <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                                           {a.isSticker ? "Figurinha" : "Editada"}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  ) : isVid ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setLightboxAttachment(a)}
+                                      className="relative flex h-28 w-full items-center justify-center overflow-hidden rounded-lg border bg-black"
+                                      title="Reproduzir prévia do vídeo"
+                                    >
+                                      {a.videoThumbnailUrl ? (
+                                        <img
+                                          src={a.videoThumbnailUrl}
+                                          alt={a.filename || "Vídeo"}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        <video
+                                          src={thumbSrc.startsWith("blob:") ? thumbSrc : `${thumbSrc}#t=0.1`}
+                                          muted
+                                          playsInline
+                                          preload="metadata"
+                                          className="h-full w-full object-cover"
+                                        />
+                                      )}
+                                      <span className="absolute flex h-9 w-9 items-center justify-center rounded-full bg-black/65 ring-1 ring-white/50 text-white">
+                                        ▶
+                                      </span>
+                                      {vidDuration ? (
+                                        <span className="absolute bottom-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                                          {vidDuration}
                                         </span>
                                       ) : null}
                                     </button>
@@ -1316,6 +1358,8 @@ export default function Notifications() {
                                   url: publicUrl,
                                   fileKey,
                                   localPreviewUrl: meta?.localPreviewUrl,
+                                  videoThumbnailUrl: meta?.videoThumbnailUrl,
+                                  durationSeconds: meta?.durationSeconds,
                                   filename: meta?.filename,
                                   mimeType: meta?.mimeType,
                                   fileSize: meta?.fileSize,
@@ -1758,46 +1802,59 @@ export default function Notifications() {
       />
 
       {lightboxAttachment ? (
-        <div
-          className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-black/95 p-4 text-white"
-          onClick={() => setLightboxAttachment(null)}
-        >
-          <div className="mb-3 flex w-full max-w-4xl items-center justify-between" onClick={(e) => e.stopPropagation()}>
-            <div className="truncate text-sm font-medium">
-              {lightboxAttachment.filename || title || "Pré-visualização do anexo"}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setLightboxAttachment(null)}
-              aria-label="Fechar pré-visualização"
-            >
-              <X className="h-5 w-5" />
-            </Button>
-          </div>
+        isAttachmentVideo(lightboxAttachment) ? (
           <div
-            className="flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-xl border border-white/20"
-            style={{
-              backgroundImage:
-                "linear-gradient(45deg, rgba(148,163,184,0.22) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.22) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.22) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.22) 75%)",
-              backgroundSize: "16px 16px",
-              backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0px",
-            }}
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-black/95 p-4 text-white"
+            onClick={() => setLightboxAttachment(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={lightboxAttachment.filename || "Prévia do vídeo"}
           >
-            <img
-              src={
-                lightboxAttachment.localPreviewUrl ||
-                (lightboxAttachment.fileKey
-                  ? `/api/media?fileKey=${encodeURIComponent(lightboxAttachment.fileKey)}`
-                  : lightboxAttachment.url)
-              }
-              alt={lightboxAttachment.filename || "Anexo"}
-              className="max-h-[80dvh] max-w-[90vw] object-contain"
-            />
+            <div className="mb-3 flex w-full max-w-4xl items-center justify-between" onClick={(e) => e.stopPropagation()}>
+              <div className="truncate text-sm font-medium">
+                {lightboxAttachment.filename || title || "Prévia do vídeo"}
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => setLightboxAttachment(null)}
+                aria-label="Fechar pré-visualização"
+              >
+                <X className="h-5 w-5" />
+              </Button>
+            </div>
+            <div
+              className="flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-xl border border-white/20 bg-black"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <video
+                src={
+                  lightboxAttachment.localPreviewUrl ||
+                  (lightboxAttachment.fileKey
+                    ? `/api/media?fileKey=${encodeURIComponent(lightboxAttachment.fileKey)}`
+                    : lightboxAttachment.url)
+                }
+                poster={lightboxAttachment.videoThumbnailUrl}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-[80dvh] max-w-[90vw] object-contain"
+              />
+            </div>
           </div>
-        </div>
+        ) : (
+          <ZoomableImageLightbox
+            src={
+              lightboxAttachment.localPreviewUrl ||
+              (lightboxAttachment.fileKey
+                ? `/api/media?fileKey=${encodeURIComponent(lightboxAttachment.fileKey)}`
+                : lightboxAttachment.url)
+            }
+            title={lightboxAttachment.filename || title || "Pré-visualização do anexo"}
+            onClose={() => setLightboxAttachment(null)}
+          />
+        )
       ) : null}
     </DashboardLayout>
   );
