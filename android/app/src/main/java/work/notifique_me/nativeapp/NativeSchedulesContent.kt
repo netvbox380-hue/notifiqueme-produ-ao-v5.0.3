@@ -182,10 +182,11 @@ private fun scheduleTargetLabel(value: String, isOwner: Boolean): String = when 
     var date by remember(schedule?.id) { mutableStateOf(nativeScheduleLocalInput(schedule?.scheduledFor)) }
     var segment by remember(schedule?.id) { mutableStateOf(schedule?.feedbackSegment ?: "generic") }
     var targetSearch by remember(schedule?.id) { mutableStateOf("") }
+    var targetPickerOpen by remember(schedule?.id) { mutableStateOf(false) }
+    var targetMultiSelect by remember(schedule?.id) { mutableStateOf(false) }
     var templatesOpen by remember(schedule?.id) { mutableStateOf(false) }
-    val options: List<NativeScheduleTarget> = (if (targetType == "users") data.users else data.groups).filter {
-        val q = targetSearch.trim().lowercase()
-        q.isBlank() || "${it.name} ${it.detail.orEmpty()}".lowercase().contains(q)
+    val allTargetOptions = (if (targetType == "users") data.users else data.groups).map {
+        NativeRecipientOption(it.id, it.name, it.detail)
     }
     val targetChoices = if (isOwner) listOf("all", "users") else listOf("all", "users", "groups")
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (schedule == null) "Novo agendamento" else "Editar agendamento") }, text = {
@@ -215,11 +216,28 @@ private fun scheduleTargetLabel(value: String, isOwner: Boolean): String = when 
             Text("Prioridade")
             ChoiceRow(listOf("normal", "important", "urgent"), priority, ::schedulePriorityLabel) { priority = it }
             Text("Destinatários")
-            ChoiceRow(targetChoices, targetType, { scheduleTargetLabel(it, isOwner) }) { targetType = it; targetIds = emptySet(); targetSearch = "" }
+            ChoiceRow(targetChoices, targetType, { scheduleTargetLabel(it, isOwner) }) { next ->
+                targetType = next
+                targetIds = emptySet()
+                targetSearch = ""
+                targetPickerOpen = next != "all"
+                targetMultiSelect = false
+            }
             if (targetType != "all") {
-                OutlinedTextField(targetSearch, { targetSearch = it }, label = { Text("Filtrar destinatários") }, singleLine = true)
-                options.forEach { target -> Row { Checkbox(targetIds.contains(target.id), { checked -> targetIds = if (checked) targetIds + target.id else targetIds - target.id }); Text(target.name, modifier = Modifier.padding(top = 12.dp)) } }
-                if (options.isEmpty()) Text("Nenhum destino disponível no seu escopo.", style = MaterialTheme.typography.bodySmall)
+                NativeRecipientPicker(
+                    allOptions = allTargetOptions,
+                    selectedIds = targetIds,
+                    search = targetSearch,
+                    isOpen = targetPickerOpen,
+                    multiSelectMode = targetMultiSelect,
+                    singularLabel = if (targetType == "users") (if (isOwner) "Admin" else "Usuário") else "Grupo",
+                    pluralLabel = if (targetType == "users") (if (isOwner) "admins" else "usuários") else "grupos",
+                    onSearchChange = { targetSearch = it },
+                    onOpenChange = { targetPickerOpen = it },
+                    onMultiSelectModeChange = { targetMultiSelect = it },
+                    onSelectedIdsChange = { targetIds = it },
+                    testTagPrefix = "schedule-recipient-picker",
+                )
             }
             OutlinedTextField(date, { date = it }, label = { Text("Data e hora local (AAAA-MM-DDTHH:MM)") }, singleLine = true)
             Text("Recorrência")

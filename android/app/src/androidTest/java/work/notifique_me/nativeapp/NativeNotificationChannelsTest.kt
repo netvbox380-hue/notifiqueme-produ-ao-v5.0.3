@@ -10,7 +10,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeNotificationChannelsTest {
-    @Test fun createsChannelIdempotentlyWithoutPostingNotification() {
+    @Test fun createsHighImportanceChannelWithSoundVibrationAndBadgeIdempotently() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(NotificationManager::class.java)
         NativeNotificationChannels.ensure(context)
@@ -18,15 +18,20 @@ class NativeNotificationChannelsTest {
         val channel = manager.getNotificationChannel(NativeNotificationChannels.MESSAGES)
         assertNotNull(channel)
         assertEquals("Mensagens e avisos", channel.name.toString())
-        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
-        // Channel lockscreen override is owned by the OS, not the application.
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        assertTrue(channel.canShowBadge())
+        assertTrue(channel.shouldVibrate())
+        assertNotNull(channel.sound)
+        assertNull(manager.getNotificationChannel(NativeNotificationChannels.LEGACY_MESSAGES_V1))
         assertEquals(1, manager.notificationChannels.count { it.id == NativeNotificationChannels.MESSAGES })
     }
+
     @Test fun actualAlertIsPrivateAndPublicVersionContainsOnlyGenericText() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val alert = NativeNotificationChannels.buildMessageAlert(context)
         assertEquals(NativeNotificationChannels.MESSAGES, alert.channelId)
         assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
+        assertEquals(Notification.CATEGORY_MESSAGE, alert.category)
         assertEquals("Notifique-me", alert.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals("Você tem um novo aviso.", alert.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         val redacted = alert.publicVersion
@@ -36,5 +41,24 @@ class NativeNotificationChannelsTest {
         assertEquals("Abra o aplicativo para consultar seus avisos.", redacted.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertNull(alert.contentIntent)
         assertNull(redacted.contentIntent)
+    }
+
+    @Test fun messageAlertWithDeliveryBuildsDeepLinkAndPreservesRedactedLockscreen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val alert = NativeNotificationChannels.buildMessageAlert(
+            context = context,
+            deliveryId = 77L,
+            notificationId = 500L,
+            title = "Fatura disponível",
+            body = "Sua fatura mensal já está disponível para consulta no painel.",
+            unreadCount = 3,
+        )
+        assertEquals("Fatura disponível", alert.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals(3, alert.number)
+        assertNotNull(alert.contentIntent)
+        val redacted = alert.publicVersion
+        assertNotNull(redacted)
+        assertEquals("Notifique-me", redacted.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Abra o aplicativo para consultar seus avisos.", redacted.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
     }
 }

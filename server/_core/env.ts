@@ -155,6 +155,12 @@ const envSnapshot = {
   vapidPrivateKey: present(ENV.vapidPrivateKey),
   vapidSubject: present(ENV.vapidSubject),
 
+  // native FCM (booleans only, never secrets)
+  nativeFcmEnabled: process.env.NATIVE_FCM_ENABLED === "true" ? "yes" : "no",
+  nativeFcmProjectConfigured: present(process.env.NATIVE_FCM_PROJECT_ID || ""),
+  nativeFcmServiceAccountConfigured: present(process.env.NATIVE_FCM_SERVICE_ACCOUNT_JSON || ""),
+  nativeFcmVaultKeyConfigured: present(process.env.NATIVE_FCM_TOKEN_KEY || ""),
+
   // aws/s3 (MY_AWS)
   myAwsRegion: ENV.myAwsRegion ? ENV.myAwsRegion : "(vazio)",
   myAwsBucket: ENV.myAwsBucket ? ENV.myAwsBucket : "(vazio)",

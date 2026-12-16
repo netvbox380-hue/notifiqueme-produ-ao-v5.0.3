@@ -199,6 +199,40 @@ pgDescribe("Notifications send functional homologation on PostgreSQL", () => {
       const foreignAfter = await db.select().from(deliveries)
         .where(inArray(deliveries.userId, [recipientB.id]));
       expect(foreignAfter).toHaveLength(0);
+
+      // Verify targetType="all" reaches ALL scoped recipients of Admin A and zero of Admin B,
+      // and reports "Todos os usuários" in list().
+      const allResult = await callerA.send({
+        title: "Comunicado para todos",
+        content: "Aviso geral para todos os usuários do admin A.",
+        priority: "urgent",
+        targetType: "all",
+        targetIds: [],
+        feedbackSegment: "generic",
+      });
+      expect(allResult.success).toBe(true);
+      expect(allResult.queued).toBe(2);
+      notificationIds.push(allResult.notificationId);
+
+      const allDeliveries = await db.select().from(deliveries)
+        .where(eq(deliveries.notificationId, allResult.notificationId));
+      deliveryIds.push(...allDeliveries.map((row) => row.id));
+      expect(allDeliveries.map((row) => row.userId).sort()).toEqual(
+        [recipientA1.id, recipientA2.id].sort(),
+      );
+      expect(allDeliveries.every((row) => row.status === "delivered")).toBe(true);
+      expect(allDeliveries.map((row) => row.userId)).not.toContain(recipientB.id);
+
+      const allJobs = await db.select().from(jobQueue)
+        .where(eq(jobQueue.dedupeKey, `notification:${allResult.notificationId}:dispatch`));
+      jobIds.push(...allJobs.map((row) => row.id));
+      expect(allJobs).toHaveLength(1);
+      expect(allJobs[0].status).toBe("done");
+
+      const listed = await callerA.list({ limit: 20, offset: 0 });
+      const allEntry = (listed.data as any[]).find((item) => Number(item.id) === allResult.notificationId);
+      expect(allEntry?.recipientLabel).toBe("Todos os usuários");
+      expect(allEntry?.delivered).toBe(2);
     } finally {
       if (jobIds.length) await db.delete(jobQueue).where(inArray(jobQueue.id, jobIds));
       if (deliveryIds.length) await db.delete(deliveries).where(inArray(deliveries.id, deliveryIds));

@@ -5,8 +5,21 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import java.io.IOException
 import work.notifique_me.nativeapp.auth.NativeInboxPage
+
+/** In-process wake-up signal emitted when FCM reports inbox changes while the app is open. */
+internal object NativeInboxLiveEvents {
+    private val mutableEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val events: SharedFlow<Unit> = mutableEvents.asSharedFlow()
+
+    fun emitInboxChanged() {
+        mutableEvents.tryEmit(Unit)
+    }
+}
 
 internal interface NativeInboxNotificationLedger {
     fun hasPosted(deliveryId: Long): Boolean
@@ -29,10 +42,18 @@ internal object NativeInboxNotificationDispatcher {
     private const val PREFERENCES = "native_inbox_notification_ledger"
     private const val POSTED_IDS = "posted_delivery_ids"
     private const val MAX_RETAINED_IDS = 512
+    internal const val DELIVERY_TAG_PREFIX = "inbox-delivery-"
     private val dispatchLock = Any()
+
+    fun deliveryTag(deliveryId: Long): String = "$DELIVERY_TAG_PREFIX$deliveryId"
 
     fun dispatch(context: Context, page: NativeInboxPage) {
         val app = context.applicationContext
+        // Ensure the HIGH-importance channel exists BEFORE checking whether it is enabled.
+        // Previously, waking up on a fresh install before visiting Settings saw getNotificationChannel()==null
+        // and silently suppressed every alert.
+        NativeNotificationChannels.ensure(app)
+
         // Permission/channel denial is an intentional suppression: consume the watermark so
         // granting permission later does not produce a burst of old notifications.
         if (!canPost(app)) return
@@ -57,23 +78,79 @@ internal object NativeInboxNotificationDispatcher {
             }
             val gate = NativeInboxNotificationGate(ledger)
             val manager = app.getSystemService(NotificationManager::class.java)
+            val unreadItems = page.items.filterNot { it.isRead }.sortedBy { it.deliveryId }
+            val effectiveUnreadCount = maxOf(page.unreadCount, unreadItems.size)
             var failed = false
-            page.items.asSequence().filterNot { it.isRead }.forEach { item ->
+            var postedAny = false
+            unreadItems.forEach { item ->
                 try {
-                    gate.postIfNew(item.deliveryId) {
+                    val posted = gate.postIfNew(item.deliveryId) {
                         manager.notify(
-                            "inbox-delivery-${item.deliveryId}",
+                            deliveryTag(item.deliveryId),
                             0,
-                            NativeNotificationChannels.buildMessageAlert(app, item.deliveryId),
+                            NativeNotificationChannels.buildMessageAlert(
+                                context = app,
+                                deliveryId = item.deliveryId,
+                                notificationId = item.notificationId,
+                                title = item.title,
+                                body = item.content,
+                                unreadCount = effectiveUnreadCount,
+                            ),
                         )
                     }
+                    if (posted) postedAny = true
                 } catch (_: Exception) {
                     // Keep the page cursor unchanged if any alert could not be posted or recorded.
                     // Successfully posted items are safe to replay through the stable tag + ledger.
                     failed = true
                 }
             }
+            if (postedAny || activeDeliveryAlertCount(manager) > 1) {
+                syncSummaryBadgeLocked(app, manager, effectiveUnreadCount)
+            }
             if (failed) throw IOException("One or more inbox notifications could not be dispatched")
+        }
+    }
+
+    /** Removes a read delivery from the shade and updates or clears the launcher badge. */
+    fun cancelForDelivery(context: Context, deliveryId: Long, remainingUnreadCount: Int) {
+        if (deliveryId <= 0) return
+        val app = context.applicationContext
+        synchronized(dispatchLock) {
+            val manager = app.getSystemService(NotificationManager::class.java) ?: return
+            runCatching { manager.cancel(deliveryTag(deliveryId), 0) }
+            if (remainingUnreadCount <= 0) {
+                cancelAllInboxAlertsLocked(manager)
+            } else {
+                syncSummaryBadgeLocked(app, manager, remainingUnreadCount)
+            }
+        }
+    }
+
+    /** Reconciles tray notifications and launcher badge against latest server inbox state. */
+    fun reconcileActiveAlerts(context: Context, readDeliveryIds: Set<Long>, remainingUnreadCount: Int) {
+        val app = context.applicationContext
+        synchronized(dispatchLock) {
+            val manager = app.getSystemService(NotificationManager::class.java) ?: return
+            if (remainingUnreadCount <= 0) {
+                cancelAllInboxAlertsLocked(manager)
+                return
+            }
+            for (deliveryId in readDeliveryIds) {
+                if (deliveryId > 0) {
+                    runCatching { manager.cancel(deliveryTag(deliveryId), 0) }
+                }
+            }
+            syncSummaryBadgeLocked(app, manager, remainingUnreadCount)
+        }
+    }
+
+    /** Clears all active tray notifications (e.g. markAllAsRead / clearAll) while preserving dedup history. */
+    fun cancelAllActive(context: Context) {
+        val app = context.applicationContext
+        synchronized(dispatchLock) {
+            val manager = app.getSystemService(NotificationManager::class.java) ?: return
+            cancelAllInboxAlertsLocked(manager)
         }
     }
 
@@ -82,6 +159,40 @@ internal object NativeInboxNotificationDispatcher {
         synchronized(dispatchLock) {
             runCatching { app.getSystemService(NotificationManager::class.java)?.cancelAll() }
             runCatching { app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().clear().commit() }
+        }
+    }
+
+    private fun activeDeliveryAlertCount(manager: NotificationManager): Int = runCatching {
+        manager.activeNotifications.count { it.tag?.startsWith(DELIVERY_TAG_PREFIX) == true }
+    }.getOrDefault(0)
+
+    private fun cancelAllInboxAlertsLocked(manager: NotificationManager) {
+        runCatching {
+            manager.cancel(NativeNotificationChannels.SUMMARY_TAG, NativeNotificationChannels.SUMMARY_ID)
+            manager.activeNotifications
+                .filter { it.tag?.startsWith(DELIVERY_TAG_PREFIX) == true || it.tag == NativeNotificationChannels.SUMMARY_TAG }
+                .forEach { manager.cancel(it.tag, it.id) }
+        }
+    }
+
+    private fun syncSummaryBadgeLocked(app: Context, manager: NotificationManager, unreadCount: Int) {
+        if (unreadCount <= 0) {
+            cancelAllInboxAlertsLocked(manager)
+            return
+        }
+        val activeDeliveries = activeDeliveryAlertCount(manager)
+        if (activeDeliveries >= 2 && canPost(app)) {
+            runCatching {
+                manager.notify(
+                    NativeNotificationChannels.SUMMARY_TAG,
+                    NativeNotificationChannels.SUMMARY_ID,
+                    NativeNotificationChannels.buildSummaryNotification(app, unreadCount),
+                )
+            }
+        } else {
+            runCatching {
+                manager.cancel(NativeNotificationChannels.SUMMARY_TAG, NativeNotificationChannels.SUMMARY_ID)
+            }
         }
     }
 

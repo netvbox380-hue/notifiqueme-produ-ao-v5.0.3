@@ -7,36 +7,56 @@ type Dependencies = {
   admit: typeof admitNativeDispatch;
   prune: typeof pruneNativeDispatchCredential;
   send: NativeFcmTransport["sendHint"];
+  retryDelayMs?: number;
 };
 export type NativeDispatchSummary = {
-  accepted: number; rejected: number; unavailable: number; skipped: number; pruned: number;
+  accepted: number; rejected: number; unavailable: number; skipped: number; pruned: number; retried: number;
 };
+
+const sleep = (ms: number) => ms > 0 ? new Promise<void>(resolve => setTimeout(resolve, ms)) : Promise.resolve();
 
 /** Isolated best-effort hints. No change to deliveries, credits or Web Push accounting. */
 export async function dispatchNativeHints(scope: NativeDispatchScope, key: Buffer, deps: Dependencies): Promise<NativeDispatchSummary> {
-  const result = { accepted: 0, rejected: 0, unavailable: 0, skipped: 0, pruned: 0 };
+  const result = { accepted: 0, rejected: 0, unavailable: 0, skipped: 0, pruned: 0, retried: 0 };
   const candidates = await deps.list(scope);
   const unique = [...new Set(candidates.map(row => row.installationId))];
+  const retryDelayMs = deps.retryDelayMs ?? 150;
   // Bounded concurrency; no unbounded burst of DB or provider calls.
   let cursor = 0;
   async function worker() {
     while (cursor < unique.length) {
       const id = unique[cursor++];
       try {
-        const credential = await deps.admit(scope, id);
-        if (!credential || credential.installationId !== id || !scope.userIds.includes(credential.userId)) {
-          result.skipped++; continue;
-        }
-        const token = decryptFcmToken(credential.encryptedToken, id, key);
-        if (fcmTokenHash(token) !== credential.tokenHash) { result.rejected++; continue; }
-        const outcome = await deps.send(token, id);
-        if (outcome === "accepted") result.accepted++;
-        else if (outcome === "unregistered") {
+        let attempt = 0;
+        while (attempt < 2) {
+          const credential = await deps.admit(scope, id);
+          if (!credential || credential.installationId !== id || !scope.userIds.includes(credential.userId)) {
+            result.skipped++; break;
+          }
+          const token = decryptFcmToken(credential.encryptedToken, id, key);
+          if (fcmTokenHash(token) !== credential.tokenHash) { result.rejected++; break; }
+          const outcome = await deps.send(token, id);
+          if (outcome === "accepted") { result.accepted++; break; }
+          if (outcome === "unregistered") {
+            result.rejected++;
+            if (await deps.prune(credential)) result.pruned++;
+            break;
+          }
+          if (outcome === "disabled") { result.skipped++; break; }
+          if (outcome === "retryable") {
+            // Bounded single retry re-checking live admission (recovers expired OAuth 401 or transient 429/503).
+            if (attempt === 0) {
+              attempt++;
+              result.retried++;
+              await sleep(retryDelayMs);
+              continue;
+            }
+            result.unavailable++;
+            break;
+          }
           result.rejected++;
-          if (await deps.prune(credential)) result.pruned++;
-        } else if (outcome === "retryable") result.unavailable++;
-        else if (outcome === "disabled") result.skipped++;
-        else result.rejected++;
+          break;
+        }
       } catch { result.unavailable++; }
     }
   }
@@ -53,15 +73,32 @@ export async function dispatchNativeHintsIfEnabled(scope: NativeDispatchScope): 
   try {
     const config = readNativeFcmConfig();
     key = loadFcmVaultKey();
-    if (!config || !key) { console.warn("[Native FCM] configuration unavailable"); return; }
+    if (!config || !key) {
+      console.warn("[Native FCM] configuration unavailable", {
+        tenantId: scope.tenantId,
+        notificationId: scope.notificationId,
+        hasConfig: Boolean(config),
+        hasVaultKey: Boolean(key),
+      });
+      return;
+    }
     transport ??= new NativeFcmTransport(config);
     const sender = transport;
     const result = await dispatchNativeHints(scope, key, {
       list: listNativeDispatchCandidates, admit: admitNativeDispatch,
       prune: pruneNativeDispatchCredential, send: (token, id) => sender.sendHint(token, id),
     });
-    console.info("[Native FCM] provider outcomes", result);
-  } catch {
-    console.warn("[Native FCM] dispatch unavailable");
+    console.info("[Native FCM] provider outcomes", {
+      tenantId: scope.tenantId,
+      notificationId: scope.notificationId,
+      recipients: scope.userIds.length,
+      ...result,
+    });
+  } catch (error) {
+    console.warn("[Native FCM] dispatch unavailable", {
+      tenantId: scope.tenantId,
+      notificationId: scope.notificationId,
+      errorName: error instanceof Error ? error.name : "Error",
+    });
   } finally { key?.fill(0); }
 }

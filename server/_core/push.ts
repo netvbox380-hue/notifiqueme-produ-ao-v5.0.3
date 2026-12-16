@@ -159,82 +159,108 @@ export async function sendPushToUsers(
     usersWithSubscription: subscriptionsByUser.size,
   });
 
-  for (const userId of scopedUserIds) {
-    const userSubscriptions = subscriptionsByUser.get(userId) ?? [];
-    if (!pushConfigured || !userSubscriptions.length) {
-      result.skippedUserIds.push(userId);
-      continue;
-    }
+  // Run Web Push (bounded concurrency + per-request timeout) and Native FCM wake-up
+  // hints IN PARALLEL so slow/dead browser push relays never block or time out Android
+  // alerts or "Enviar para Todos" broadcasts.
+  const webPushTask = (async () => {
+    const concurrency = Math.min(10, scopedUserIds.length);
+    let cursor = 0;
+    async function worker() {
+      while (cursor < scopedUserIds.length) {
+        const userId = scopedUserIds[cursor++];
+        const userSubscriptions = subscriptionsByUser.get(userId) ?? [];
+        if (!pushConfigured || !userSubscriptions.length) {
+          result.skippedUserIds.push(userId);
+          continue;
+        }
 
-    const payload = JSON.stringify({
-      title: params.title,
-      body: params.content,
-      url: "/my-notifications",
-      notificationId: params.notificationId,
-      deliveryId: deliveryIdByUser.get(userId) ?? null,
-      badgeCount: unreadCountByUser.get(userId) ?? 0,
-    });
+        const deliveryId = deliveryIdByUser.get(userId) ?? null;
+        const payload = JSON.stringify({
+          title: params.title,
+          body: params.content,
+          url: deliveryId ? `/my-notifications?deliveryId=${deliveryId}` : "/my-notifications",
+          notificationId: params.notificationId,
+          deliveryId,
+          badgeCount: unreadCountByUser.get(userId) ?? 0,
+        });
 
-    const attempts = await Promise.allSettled(
-      userSubscriptions.map(async (subscription) => {
+        const attempts = await Promise.allSettled(
+          userSubscriptions.map(async (subscription) => {
+            if (
+              !subscription.endpoint ||
+              !subscription.p256dh ||
+              !subscription.auth
+            ) {
+              throw new Error(
+                "Subscription push inválida: campos obrigatórios ausentes",
+              );
+            }
+
+            try {
+              let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+              try {
+                await Promise.race([
+                  webpush.sendNotification(
+                    {
+                      endpoint: subscription.endpoint,
+                      keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+                    },
+                    payload,
+                    { urgency: "high", TTL: 86400 },
+                  ),
+                  new Promise<never>((_, reject) => {
+                    timeoutHandle = setTimeout(() => {
+                      reject(new Error("Push delivery timeout (8000ms)"));
+                    }, 8000);
+                  }),
+                ]);
+              } finally {
+                if (timeoutHandle) clearTimeout(timeoutHandle);
+              }
+            } catch (error) {
+              if (shouldPruneSubscription(error)) {
+                await db
+                  .delete(pushSubscriptions)
+                  .where(eq(pushSubscriptions.id, subscription.id))
+                  .catch(() => undefined);
+              }
+              throw error;
+            }
+          }),
+        );
+
+        if (attempts.some((attempt) => attempt.status === "fulfilled")) {
+          result.sentUserIds.push(userId);
+          continue;
+        }
+
+        const rejected = attempts.filter(
+          (attempt): attempt is PromiseRejectedResult =>
+            attempt.status === "rejected",
+        );
         if (
-          !subscription.endpoint ||
-          !subscription.p256dh ||
-          !subscription.auth
+          rejected.length &&
+          rejected.every((attempt) => shouldPruneSubscription(attempt.reason))
         ) {
-          throw new Error(
-            "Subscription push inválida: campos obrigatórios ausentes",
-          );
+          result.skippedUserIds.push(userId);
+          result.errorsByUserId[userId] =
+            "Assinatura push expirada ou inválida; entregue apenas na caixa de entrada";
+          continue;
         }
 
-        try {
-          await webpush.sendNotification(
-            {
-              endpoint: subscription.endpoint,
-              keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-            },
-            payload,
-            { urgency: "high", TTL: 86400 },
-          );
-        } catch (error) {
-          if (shouldPruneSubscription(error)) {
-            await db
-              .delete(pushSubscriptions)
-              .where(eq(pushSubscriptions.id, subscription.id))
-              .catch(() => undefined);
-          }
-          throw error;
-        }
-      }),
-    );
-
-    if (attempts.some((attempt) => attempt.status === "fulfilled")) {
-      result.sentUserIds.push(userId);
-      continue;
+        result.failedUserIds.push(userId);
+        result.errorsByUserId[userId] = getErrorMessage(rejected[0]?.reason);
+      }
     }
-
-    const rejected = attempts.filter(
-      (attempt): attempt is PromiseRejectedResult =>
-        attempt.status === "rejected",
-    );
-    if (
-      rejected.length &&
-      rejected.every((attempt) => shouldPruneSubscription(attempt.reason))
-    ) {
-      result.skippedUserIds.push(userId);
-      result.errorsByUserId[userId] =
-        "Assinatura push expirada ou inválida; entregue apenas na caixa de entrada";
-      continue;
-    }
-
-    result.failedUserIds.push(userId);
-    result.errorsByUserId[userId] = getErrorMessage(rejected[0]?.reason);
-  }
+    await Promise.all(Array.from({ length: concurrency }, worker));
+  })();
 
   // Native hints are independently gated and never modify the existing web result.
-  await dispatchNativeHintsIfEnabled({
+  const nativeFcmTask = dispatchNativeHintsIfEnabled({
     tenantId: params.tenantId, notificationId: params.notificationId, userIds: scopedUserIds,
   });
+
+  await Promise.all([webPushTask, nativeFcmTask]);
 
   console.info("[PUSH DISPATCH] concluído", {
     tenantId: params.tenantId,

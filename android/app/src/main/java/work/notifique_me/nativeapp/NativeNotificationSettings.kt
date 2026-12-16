@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -22,44 +24,109 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
-/** This channel is local infrastructure only. No remote subscription or delivery claim. */
+/**
+ * Notification channels and builders for Notifique-me native alerts.
+ *
+ * Uses a versioned HIGH-importance channel (`notifique_messages_v2`) so upgraded devices
+ * receive real heads-up alerts, default system notification sound, vibration, and launcher
+ * badge counts while automatically respecting DND, silent mode, volume, and OS preferences.
+ * Lockscreen notifications always display a generic redacted publicVersion.
+ */
 internal object NativeNotificationChannels {
-    const val MESSAGES = "notifique_messages_v1"
+    const val LEGACY_MESSAGES_V1 = "notifique_messages_v1"
+    const val MESSAGES = "notifique_messages_v2"
+    const val GROUP_MESSAGES = "work.notifique_me.GROUP_MESSAGES"
+    const val SUMMARY_TAG = "inbox-summary"
+    const val SUMMARY_ID = 9001
+    const val EXTRA_OPEN_INBOX = "open_inbox"
+    const val EXTRA_OPEN_DELIVERY_ID = "open_delivery_id"
+    const val EXTRA_OPEN_NOTIFICATION_ID = "open_notification_id"
+    private val VIBRATION_PATTERN = longArrayOf(0L, 220L, 110L, 220L)
+    private const val BRAND_NAVY = 0xFF0B1220.toInt()
+    private const val BRAND_GREEN = 0xFF19C358.toInt()
 
     fun ensure(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(
-            MESSAGES, "Mensagens e avisos", NotificationManager.IMPORTANCE_DEFAULT,
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        // Clean up the old IMPORTANCE_DEFAULT v1 channel so Android Settings only displays
+        // the active high-importance channel.
+        runCatching {
+            if (manager.getNotificationChannel(LEGACY_MESSAGES_V1) != null) {
+                manager.deleteNotificationChannel(LEGACY_MESSAGES_V1)
+            }
+        }
+        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val channel = NotificationChannel(
+            MESSAGES,
+            "Mensagens e avisos",
+            NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Avisos do Notifique-me"
-        })
+            description = "Alertas de novas mensagens e avisos do Notifique-me"
+            setShowBadge(true)
+            enableVibration(true)
+            vibrationPattern = VIBRATION_PATTERN
+            enableLights(true)
+            lightColor = BRAND_GREEN
+            setSound(soundUri, audioAttributes)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+        manager.createNotificationChannel(channel)
     }
 
-    /** Generic text only; sensitive title/content never appears on the lock screen or notification shade. */
-    fun buildMessageAlert(context: Context, deliveryId: Long? = null): Notification {
+    /**
+     * Builds an individual message alert. Lockscreen `publicVersion` is always generic redacted
+     * text; when unlocked and authenticated content is provided, displays the message title and
+     * summary, with a deep-link PendingIntent targeting the exact delivery.
+     */
+    fun buildMessageAlert(
+        context: Context,
+        deliveryId: Long? = null,
+        notificationId: Long? = null,
+        title: String? = null,
+        body: String? = null,
+        unreadCount: Int = 1,
+    ): Notification {
         ensure(context)
+        val displayTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "Notifique-me"
+        val displayBody = body?.trim()?.takeIf { it.isNotEmpty() } ?: "Você tem um novo aviso."
         val redacted = Notification.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
+            .setColor(BRAND_NAVY)
             .setContentTitle("Notifique-me")
             .setContentText("Abra o aplicativo para consultar seus avisos.")
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .build()
         val builder = Notification.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
-            .setContentTitle("Notifique-me")
-            .setContentText("Você tem um novo aviso.")
+            .setColor(BRAND_NAVY)
+            .setContentTitle(displayTitle)
+            .setContentText(displayBody)
+            .setCategory(Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(redacted)
+            .setShowWhen(true)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
+            .setNumber(unreadCount.coerceAtLeast(1))
+            .setGroup(GROUP_MESSAGES)
+        if (displayBody.length > 48) {
+            builder.setStyle(Notification.BigTextStyle().bigText(displayBody))
+        }
         if (deliveryId != null) {
             require(deliveryId > 0)
+            val requestCode = (deliveryId and 0x7FFFFFFFL).toInt().coerceAtLeast(1)
             val openApp = PendingIntent.getActivity(
                 context,
-                0,
+                requestCode,
                 Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra("open_inbox", true)
+                    putExtra(EXTRA_OPEN_INBOX, true)
+                    putExtra(EXTRA_OPEN_DELIVERY_ID, deliveryId)
+                    if (notificationId != null && notificationId > 0) {
+                        putExtra(EXTRA_OPEN_NOTIFICATION_ID, notificationId)
+                    }
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -68,38 +135,102 @@ internal object NativeNotificationChannels {
         return builder.build()
     }
 
+    /** Silent group summary keeping multiple alerts grouped and launcher badge count synchronized. */
+    fun buildSummaryNotification(context: Context, unreadCount: Int): Notification {
+        ensure(context)
+        val count = unreadCount.coerceAtLeast(1)
+        val openInbox = PendingIntent.getActivity(
+            context,
+            SUMMARY_ID,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_OPEN_INBOX, true)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val label = if (count == 1) "1 mensagem não lida" else "$count mensagens não lidas"
+        val redacted = Notification.Builder(context, MESSAGES)
+            .setSmallIcon(R.drawable.ic_notification_n)
+            .setColor(BRAND_NAVY)
+            .setContentTitle("Notifique-me")
+            .setContentText("Abra o aplicativo para consultar seus avisos.")
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .build()
+        return Notification.Builder(context, MESSAGES)
+            .setSmallIcon(R.drawable.ic_notification_n)
+            .setColor(BRAND_NAVY)
+            .setContentTitle("Notifique-me")
+            .setContentText(label)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(redacted)
+            .setNumber(count)
+            .setGroup(GROUP_MESSAGES)
+            .setGroupSummary(true)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(openInbox)
+            .build()
+    }
+
     fun channelEnabled(context: Context): Boolean {
-        val manager = context.getSystemService(NotificationManager::class.java)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         return manager.getNotificationChannel(MESSAGES)?.importance?.let {
             it != NotificationManager.IMPORTANCE_NONE
         } ?: false
     }
+
+    fun isPermissionAndChannelReady(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        ensure(context)
+        return manager.areNotificationsEnabled() && channelEnabled(context)
+    }
 }
 
 @Composable
-internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> Unit, canRegister: Boolean = true, isRegistered: Boolean = false) {
+internal fun NativeNotificationSettings(
+    onRegister: () -> Unit,
+    onRevoke: () -> Unit,
+    canRegister: Boolean = true,
+    isRegistered: Boolean = false,
+    onPermissionGranted: () -> Unit = {},
+) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity ?: return
     val owner = LocalLifecycleOwner.current
     val preferences = remember(context) { context.getSharedPreferences("notification_permission", Context.MODE_PRIVATE) }
     var status by remember { mutableStateOf(NotificationPermissionState.BLOCKED) }
     var channelEnabled by remember { mutableStateOf(false) }
+    var channelImportance by remember { mutableStateOf(NotificationManager.IMPORTANCE_HIGH) }
     var messagingAvailable by remember { mutableStateOf(false) }
 
     fun update() {
         val manager = context.getSystemService(NotificationManager::class.java)
         val granted = Build.VERSION.SDK_INT < 33 ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        status = notificationPermissionState(
+        val nextStatus = notificationPermissionState(
             Build.VERSION.SDK_INT, manager.areNotificationsEnabled(), granted,
             preferences.getBoolean("requested", false),
             Build.VERSION.SDK_INT >= 33 && activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS),
         )
+        val becameGranted = status != NotificationPermissionState.GRANTED && nextStatus == NotificationPermissionState.GRANTED
+        status = nextStatus
         channelEnabled = NativeNotificationChannels.channelEnabled(context)
+        channelImportance = manager.getNotificationChannel(NativeNotificationChannels.MESSAGES)?.importance
+            ?: NotificationManager.IMPORTANCE_NONE
         messagingAvailable = NativeMessagingAvailability.hasDefaultApp(context)
+        if (becameGranted && channelEnabled && canRegister) {
+            onPermissionGranted()
+        }
     }
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { update() }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        update()
+        if (granted && canRegister) onPermissionGranted()
+    }
     DisposableEffect(owner, context) {
         NativeNotificationChannels.ensure(context)
         update()
@@ -117,7 +248,9 @@ internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> 
         !channelEnabled && isRegistered ->
             "Canal de notificações desativado. O registro deste aparelho continua ativo."
         !channelEnabled -> "Canal de mensagens desativado."
-        isRegistered -> "Permissão local concedida. Este aparelho está registrado."
+        channelImportance < NotificationManager.IMPORTANCE_DEFAULT ->
+            "Canal configurado como silencioso no Android. Ajuste nas configurações do sistema para ouvir alertas."
+        isRegistered -> "Alertas ativos com som, vibração e badge. Este aparelho está registrado."
         else -> "Permissão local concedida. Este aparelho ainda não foi registrado."
     })
     if (!messagingAvailable) {
@@ -137,7 +270,7 @@ internal fun NativeNotificationSettings(onRegister: () -> Unit, onRevoke: () -> 
             preferences.edit().putBoolean("requested", true).apply()
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }) { Text("Permitir notificações") }
-    } else if (status == NotificationPermissionState.BLOCKED || !channelEnabled) {
+    } else if (status == NotificationPermissionState.BLOCKED || !channelEnabled || channelImportance < NotificationManager.IMPORTANCE_DEFAULT) {
         Button(onClick = {
             context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))

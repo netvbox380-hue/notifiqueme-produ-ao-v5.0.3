@@ -195,9 +195,10 @@ export async function enqueueJob(params: {
  * Claims and processes jobs.
  * - Uses a simple lock (lockedAt) to avoid concurrent workers sending duplicates.
  */
-export async function processJobs(opts?: { limit?: number }) {
+export async function processJobs(opts?: { limit?: number; dedupeKey?: string }) {
   const db = await getDb();
   const limit = opts?.limit ?? 50;
+  const targetDedupeKey = opts?.dedupeKey;
   const lockTtlMs = 5 * 60 * 1000;
   const maxAttempts = 5;
 
@@ -257,6 +258,7 @@ export async function processJobs(opts?: { limit?: number }) {
           lte(jobQueue.runAt, claimedAt),
           eligible,
           sql`${jobQueue.attempts} < ${maxAttempts}`,
+          ...(targetDedupeKey ? [eq(jobQueue.dedupeKey, targetDedupeKey)] : []),
         ),
       )
       .orderBy(asc(jobQueue.runAt), asc(jobQueue.id))

@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/contexts/AuthContext";
 import { MessageComposerContent, MESSAGE_COMPOSER_BODY_CLASS, MESSAGE_COMPOSER_HEADER_CLASS } from "@/components/MessageComposerLayout";
+import { addAllRecipientIds, removeRecipientId, toggleRecipientSelection } from "@/lib/recipientPicker";
 
 interface ScheduleData {
   id: number;
@@ -53,6 +54,7 @@ export default function SchedulePage() {
   const [timelineScheduleId, setTimelineScheduleId] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [targetPickerOpen, setTargetPickerOpen] = useState(false);
+  const [targetMultiSelect, setTargetMultiSelect] = useState(false);
   const targetPickerRef = useRef<HTMLDivElement | null>(null);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [templateSearch, setTemplateSearch] = useState("");
@@ -262,6 +264,7 @@ const groupsListOwner = trpc.superadmin.listGroupsByTenant.useQuery(
     setQUsers("");
     setQGroups("");
     setTargetPickerOpen(false);
+    setTargetMultiSelect(false);
     setTemplatePickerOpen(false);
     setTemplateSearch("");
     setFormData({
@@ -363,24 +366,20 @@ const groupsListOwner = trpc.superadmin.listGroupsByTenant.useQuery(
     }
   };
 
-  const setTargetIdChecked = (id: number, checked: boolean) => {
+  const setTargetIdChecked = (id: number, checked: boolean, fromList = false) => {
     const nid = Number(id);
-    setFormData((prev) => {
-      const current = (prev.targetIds || [])
-        .map((v: any) => Number(v))
-        .filter((n: number) => Number.isFinite(n));
-
-      const has = current.includes(nid);
-      const want = Boolean(checked);
-
-      // evita renders extras (e loops em libs controladas)
-      if (want === has) return prev;
-
-      return {
-        ...prev,
-        targetIds: want ? [...current, nid] : current.filter((tid) => tid !== nid),
-      };
-    });
+    if (fromList) {
+      const { nextIds, shouldCollapse } = toggleRecipientSelection(formData.targetIds, nid, targetMultiSelect);
+      setFormData((prev) => ({ ...prev, targetIds: nextIds }));
+      if (shouldCollapse) setTargetPickerOpen(false);
+      return;
+    }
+    setFormData((prev) => ({
+      ...prev,
+      targetIds: checked
+        ? addAllRecipientIds(prev.targetIds, [nid])
+        : removeRecipientId(prev.targetIds, nid),
+    }));
   };
 
   const toggleTargetId = (id: number) => {
@@ -581,6 +580,7 @@ return (
                           setQUsers("");
                           setQGroups("");
                           setTargetPickerOpen(v !== "all");
+                          setTargetMultiSelect(false);
                         }}
                       >
                         <SelectTrigger className="rounded-xl"><SelectValue /></SelectTrigger>
@@ -593,20 +593,45 @@ return (
 
                       {formData.targetType !== "all" && formData.targetIds.length > 0 ? (
                         <div className="mt-3 flex flex-wrap gap-2">
-                          {formData.targetIds.slice(0, 8).map((id) => {
+                          {formData.targetIds.slice(0, 12).map((id) => {
                             const label = formData.targetType === "groups" ? (groupNameById.get(Number(id)) || `Grupo #${id}`) : (userNameById.get(Number(id)) || `${isOwner ? "Admin" : "Usuário"} #${id}`);
                             return <button key={id} type="button" onClick={() => setTargetIdChecked(Number(id), false)} className="inline-flex max-w-full items-center gap-1 rounded-full border bg-muted px-2.5 py-1 text-xs"><span className="truncate">{label}</span><X className="h-3 w-3 shrink-0" /></button>;
                           })}
-                          {formData.targetIds.length > 8 ? <span className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">+{formData.targetIds.length - 8}</span> : null}
-                          {!targetPickerOpen ? <Button type="button" variant="ghost" size="sm" className="h-7 rounded-full text-xs" onClick={() => setTargetPickerOpen(true)}>Alterar</Button> : null}
+                          {formData.targetIds.length > 12 ? <span className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">+{formData.targetIds.length - 12}</span> : null}
+                        </div>
+                      ) : null}
+
+                      {formData.targetType !== "all" && !targetPickerOpen ? (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <Button type="button" variant="outline" size="sm" className="h-8 rounded-full text-xs" onClick={() => setTargetPickerOpen(true)}>
+                            {formData.targetIds.length ? `+ Adicionar ou alterar (${formData.targetIds.length} selecionado(s))` : "Selecionar destinatários"}
+                          </Button>
+                          {formData.targetIds.length > 0 ? (
+                            <Button type="button" variant="ghost" size="sm" className="h-8 rounded-full text-xs text-muted-foreground" onClick={() => setFormData((prev) => ({ ...prev, targetIds: [] }))}>Limpar</Button>
+                          ) : null}
                         </div>
                       ) : null}
 
                       {targetPickerOpen && formData.targetType === "groups" ? (
-                        <div className="mt-3 max-h-56 overflow-auto rounded-xl border bg-background p-3">
+                        <div className="mt-3 max-h-64 overflow-auto rounded-xl border bg-background p-3">
                           <div className="relative mb-2"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input placeholder="Buscar grupo..." value={qGroups} onChange={(e) => setQGroups(e.target.value)} className="rounded-xl pl-9" /></div>
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button type="button" size="sm" variant={targetMultiSelect ? "default" : "outline"} className="h-7 rounded-full text-[11px]" onClick={() => setTargetMultiSelect((v) => !v)}>
+                                {targetMultiSelect ? "Seleção múltipla: ativa" : "Seleção múltipla"}
+                              </Button>
+                              {availableGroups.length > 0 ? (
+                                <Button type="button" size="sm" variant="outline" className="h-7 rounded-full text-[11px]" onClick={() => { setFormData((prev) => ({ ...prev, targetIds: addAllRecipientIds(prev.targetIds, availableGroups.map((g: any) => Number(g.id))) })); if (!targetMultiSelect) setTargetPickerOpen(false); }}>
+                                  Selecionar todos ({availableGroups.length})
+                                </Button>
+                              ) : null}
+                            </div>
+                            <Button type="button" size="sm" variant="secondary" className="h-7 rounded-full text-[11px]" onClick={() => setTargetPickerOpen(false)}>
+                              {formData.targetIds.length > 0 ? `Concluir (${formData.targetIds.length})` : "Fechar"}
+                            </Button>
+                          </div>
                           <div className="space-y-1.5">
-                            {visibleGroups.map((group: any) => <label key={group.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-muted/50"><Checkbox checked={formData.targetIds.includes(group.id)} onCheckedChange={(v) => setTargetIdChecked(group.id, v === true)} /><span className="text-sm">{group.name}</span></label>)}
+                            {visibleGroups.map((group: any) => <label key={group.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-muted/50"><Checkbox checked={formData.targetIds.includes(group.id)} onCheckedChange={(v) => setTargetIdChecked(group.id, v === true, true)} /><span className="text-sm">{group.name}</span></label>)}
                             {!groupsList.isLoading && availableGroups.length === 0 ? <div className="py-2 text-sm text-muted-foreground">Nenhum grupo encontrado.</div> : null}
                           </div>
                           {availableGroups.length > visibleGroupsCount ? <Button type="button" variant="outline" className="mt-2 w-full" onClick={() => setVisibleGroupsCount((c) => c + 50)}>Mostrar mais grupos</Button> : null}
@@ -616,10 +641,25 @@ return (
                       {targetPickerOpen && formData.targetType === "users" ? (
                         <div className="mt-3 max-h-64 overflow-auto rounded-xl border bg-background p-3">
                           <div className="relative mb-2"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input placeholder="Buscar usuário (nome, email ou login)..." value={qUsers} onChange={(e) => setQUsers(e.target.value)} className="rounded-xl pl-9" /></div>
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button type="button" size="sm" variant={targetMultiSelect ? "default" : "outline"} className="h-7 rounded-full text-[11px]" onClick={() => setTargetMultiSelect((v) => !v)}>
+                                {targetMultiSelect ? "Seleção múltipla: ativa" : "Seleção múltipla"}
+                              </Button>
+                              {availableUsers.length > 0 ? (
+                                <Button type="button" size="sm" variant="outline" className="h-7 rounded-full text-[11px]" onClick={() => { setFormData((prev) => ({ ...prev, targetIds: addAllRecipientIds(prev.targetIds, availableUsers.map((u: any) => Number(u.id))) })); if (!targetMultiSelect) setTargetPickerOpen(false); }}>
+                                  Selecionar todos ({availableUsers.length})
+                                </Button>
+                              ) : null}
+                            </div>
+                            <Button type="button" size="sm" variant="secondary" className="h-7 rounded-full text-[11px]" onClick={() => setTargetPickerOpen(false)}>
+                              {formData.targetIds.length > 0 ? `Concluir (${formData.targetIds.length})` : "Fechar"}
+                            </Button>
+                          </div>
                           <div className="space-y-1.5">
                             {usersQuery.isLoading ? <div className="py-2 text-sm text-muted-foreground">Carregando usuários...</div> : availableUsers.length === 0 ? <div className="py-2 text-sm text-muted-foreground">Nenhum usuário encontrado.</div> : visibleUsers.map((u: any) => {
                               const checked = formData.targetIds.map(String).includes(String(u.id));
-                              return <label key={u.id} className="flex cursor-pointer items-start gap-3 rounded-lg px-1 py-1.5 hover:bg-muted/50"><Checkbox checked={checked} onCheckedChange={(v) => setTargetIdChecked(u.id, v === true)} /><span className="min-w-0 text-sm"><span className="block truncate font-medium">{u.name || u.openId}</span><span className="block truncate text-xs text-muted-foreground mono">{u.openId}{u.email ? ` • ${u.email}` : ""}</span></span></label>;
+                              return <label key={u.id} className="flex cursor-pointer items-start gap-3 rounded-lg px-1 py-1.5 hover:bg-muted/50"><Checkbox checked={checked} onCheckedChange={(v) => setTargetIdChecked(u.id, v === true, true)} /><span className="min-w-0 text-sm"><span className="block truncate font-medium">{u.name || u.openId}</span><span className="block truncate text-xs text-muted-foreground mono">{u.openId}{u.email ? ` • ${u.email}` : ""}</span></span></label>;
                             })}
                           </div>
                           {availableUsers.length > visibleUsersCount ? <Button type="button" variant="outline" className="mt-2 w-full" onClick={() => setVisibleUsersCount((c) => c + 50)}>Mostrar mais usuários</Button> : null}

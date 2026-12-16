@@ -35,7 +35,7 @@ describe("Native FCM HTTP v1 transport", () => {
       expect(url).toBe("https://fcm.googleapis.com/v1/projects/ci-project/messages:send");
       expect(options!.redirect).toBe("error");
       expect(JSON.parse(String(options!.body))).toEqual({ message: { token, data: { kind: "inbox_changed", installationId: id },
-        android: { ttl: "60s", priority: "NORMAL", collapse_key: "inbox_changed" } } });
+        android: { ttl: "86400s", priority: "HIGH", collapse_key: "inbox_changed" } } });
       return accepted();
     });
     const transport = new NativeFcmTransport(config, request);

@@ -556,15 +556,21 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         if (previous != null) mutableState.value = NativeAdminUiState.Loaded(previous.copy(pendingAction = action, error = null, successMessage = null))
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { request(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))) }
+                val result = withContext(Dispatchers.IO) { request(TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))) }
                 if (requestGeneration == generation) {
                     busy = false
                     if (action == "send-notification") {
+                        val queued = (result as? JSONObject)?.optInt("queued", 0) ?: 0
+                        val sentSummary = if (queued > 0) {
+                            "Mensagem enviada para $queued destinatário(s) e encaminhada para a fila."
+                        } else {
+                            "Mensagem enviada e encaminhada para a fila."
+                        }
                         val current = mutableState.value as? NativeAdminUiState.Loaded
                         if (current != null) mutableState.value = NativeAdminUiState.Loaded(current.data.copy(
                             pendingAction = null,
                             error = null,
-                            successMessage = "Mensagem enviada e encaminhada para a fila.",
+                            successMessage = sentSummary,
                             attachments = emptyList(),
                             uploadPending = false,
                         ))

@@ -17,6 +17,11 @@ import { Input } from "@/components/ui/input";
 import MediaViewer, { ZoomableImageLightbox } from "@/components/MediaViewer";
 import { formatMediaDuration } from "@/lib/videoThumbnail";
 import {
+  addAllRecipientIds,
+  removeRecipientId,
+  toggleRecipientSelection,
+} from "@/lib/recipientPicker";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -228,6 +233,7 @@ export default function Notifications() {
   const [content, setContent] = useState("");
   const [targetType, setTargetType] = useState<"all" | "users" | "groups">("all");
   const [targetIds, setTargetIds] = useState<number[]>([]);
+  const [targetMultiSelect, setTargetMultiSelect] = useState(false);
   const [feedbackSegment, setFeedbackSegment] = useState("generic");
   const feedbackSegmentsQuery = trpc.marketing.segmentsCatalog.useQuery();
   const templatesQuery = trpc.marketing.list.useQuery(undefined, {
@@ -510,8 +516,13 @@ export default function Notifications() {
   }, [targetType, usersQuery.data, groupsQuery.data, isOwner, tenantIdNum]);
 
   const send = trpc.notifications.send.useMutation({
-    onSuccess: async (_res: any) => {
-      toast.success("Mensagem enviada");
+    onSuccess: async (res: any) => {
+      const queuedCount = Number(res?.queued ?? 0);
+      toast.success(
+        queuedCount > 0
+          ? `Mensagem enviada para ${queuedCount} destinatário(s)`
+          : "Mensagem enviada",
+      );
       setOpen(false);
       if (pageLocation === "/messages") navigate("/conversations");
       setTitle("");
@@ -519,6 +530,7 @@ export default function Notifications() {
       setTargetType("all");
       setTargetIds([]);
       setTargetPickerOpen(false);
+      setTargetMultiSelect(false);
       setTemplatePickerOpen(false);
       setTemplateSearch("");
       setFeedbackSegment("generic");
@@ -531,7 +543,9 @@ export default function Notifications() {
   });
 
   function toggleId(id: number) {
-    setTargetIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    const { nextIds, shouldCollapse } = toggleRecipientSelection(targetIds, id, targetMultiSelect);
+    setTargetIds(nextIds);
+    if (shouldCollapse) setTargetPickerOpen(false);
   }
 
   function canSend() {
@@ -1103,6 +1117,7 @@ export default function Notifications() {
                             setTargetIds([]);
                             setTargetSearch("");
                             setTargetPickerOpen(v !== "all");
+                            setTargetMultiSelect(false);
                           }}
                         >
                           <SelectTrigger className="rounded-xl">
@@ -1127,11 +1142,11 @@ export default function Notifications() {
 
                         {targetType !== "all" && targetIds.length > 0 ? (
                           <div className="mt-3 flex flex-wrap gap-2">
-                            {selectedTargets.slice(0, 8).map((target) => (
+                            {selectedTargets.slice(0, 12).map((target) => (
                               <button
                                 key={target.id}
                                 type="button"
-                                onClick={() => setTargetIds((prev) => prev.filter((id) => id !== target.id))}
+                                onClick={() => setTargetIds((prev) => removeRecipientId(prev, target.id))}
                                 className="inline-flex max-w-full items-center gap-1 rounded-full border bg-muted px-2.5 py-1 text-xs"
                                 title="Remover destinatário"
                               >
@@ -1139,26 +1154,41 @@ export default function Notifications() {
                                 <X className="h-3 w-3 shrink-0" />
                               </button>
                             ))}
-                            {targetIds.length > 8 ? (
-                              <span className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">+{targetIds.length - 8}</span>
+                            {targetIds.length > 12 ? (
+                              <span className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">+{targetIds.length - 12}</span>
                             ) : null}
                           </div>
                         ) : null}
 
                         {targetType !== "all" && !targetPickerOpen ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="mt-2 h-8 rounded-full text-xs"
-                            onClick={() => setTargetPickerOpen(true)}
-                          >
-                            {targetIds.length ? "Alterar destinatários" : "Selecionar destinatários"}
-                          </Button>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-8 rounded-full text-xs"
+                              onClick={() => setTargetPickerOpen(true)}
+                            >
+                              {targetIds.length
+                                ? `+ Adicionar ou alterar (${targetIds.length} selecionado(s))`
+                                : "Selecionar destinatários"}
+                            </Button>
+                            {targetIds.length > 0 ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 rounded-full text-xs text-muted-foreground"
+                                onClick={() => setTargetIds([])}
+                              >
+                                Limpar
+                              </Button>
+                            ) : null}
+                          </div>
                         ) : null}
 
                         {targetPickerOpen && targetType !== "all" ? (
-                          <div className="mt-3 max-h-56 overflow-auto rounded-xl border bg-background p-3">
+                          <div className="mt-3 max-h-64 overflow-auto rounded-xl border bg-background p-3">
                             <div className="space-y-2">
                               <div className="relative">
                                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -1168,6 +1198,59 @@ export default function Notifications() {
                                   placeholder={targetType === "users" ? "Buscar usuário específico..." : "Buscar grupo específico..."}
                                   className="rounded-xl pl-9"
                                 />
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={targetMultiSelect ? "default" : "outline"}
+                                    className="h-7 rounded-full text-[11px]"
+                                    onClick={() => setTargetMultiSelect((v) => !v)}
+                                  >
+                                    {targetMultiSelect ? "Seleção múltipla: ativa" : "Seleção múltipla"}
+                                  </Button>
+                                  {filteredAvailableTargets.length > 0 ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-7 rounded-full text-[11px]"
+                                      onClick={() => {
+                                        setTargetIds((prev) =>
+                                          addAllRecipientIds(
+                                            prev,
+                                            filteredAvailableTargets.map((item: any) => Number(item.id)),
+                                          ),
+                                        );
+                                        if (!targetMultiSelect) setTargetPickerOpen(false);
+                                      }}
+                                    >
+                                      Selecionar todos ({filteredAvailableTargets.length})
+                                    </Button>
+                                  ) : null}
+                                  {targetIds.length > 0 ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-7 rounded-full text-[11px]"
+                                      onClick={() => setTargetIds([])}
+                                    >
+                                      Limpar ({targetIds.length})
+                                    </Button>
+                                  ) : null}
+                                </div>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  className="h-7 rounded-full text-[11px]"
+                                  onClick={() => setTargetPickerOpen(false)}
+                                >
+                                  {targetIds.length > 0 ? `Concluir (${targetIds.length})` : "Fechar"}
+                                </Button>
                               </div>
 
                               {filteredAvailableTargets.length === 0 ? (

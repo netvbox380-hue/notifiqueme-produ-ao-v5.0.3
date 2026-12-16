@@ -82,6 +82,8 @@ internal fun NativeInboxContent(
     onPlayMedia: (Long, String, String) -> Unit = { _, _, _ -> },
     onRetryMedia: () -> Unit = {},
     onCloseMedia: () -> Unit = {},
+    focusDeliveryId: Long? = null,
+    onFocusDeliveryConsumed: () -> Unit = {},
     modifier: Modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
     headerContent: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
@@ -108,6 +110,25 @@ internal fun NativeInboxContent(
     }
     val visibleItems = if (filter == "all") allItems
         else allItems.filter { it.deliveryId in stableUnreadIds }
+    LaunchedEffect(focusDeliveryId, allItems, filter) {
+        val targetId = focusDeliveryId ?: return@LaunchedEffect
+        if (allItems.isEmpty()) return@LaunchedEffect
+        val existsInAll = allItems.any { it.deliveryId == targetId }
+        if (!existsInAll) return@LaunchedEffect
+        if (filter != "all" && visibleItems.none { it.deliveryId == targetId }) {
+            filter = "all"
+            return@LaunchedEffect
+        }
+        val targetIndex = visibleItems.indexOfFirst { it.deliveryId == targetId }
+        if (targetIndex >= 0) {
+            // Offset for optional header, toolbar, optional announcement and branding items.
+            val headerOffset = (if (headerContent != null) 1 else 0) + 1 +
+                (if (loaded?.announcement != null || loaded?.announcementError != null) 1 else 0) +
+                (if (loaded?.branding != null || loaded?.brandingError != null) 1 else 0)
+            runCatching { listState.animateScrollToItem(headerOffset + targetIndex) }
+            onFocusDeliveryConsumed()
+        }
+    }
     var pendingReadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var attemptedAutoReadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     LaunchedEffect(allItems, loaded?.error, loaded != null) {

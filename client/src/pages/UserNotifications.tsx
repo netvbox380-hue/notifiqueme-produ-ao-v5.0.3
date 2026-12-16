@@ -349,6 +349,12 @@ export default function UserNotifications() {
   const clearAll = trpc.notifications.clearAll.useMutation({
     onSuccess: async () => {
       await invalidateInbox();
+      try {
+        navigator.serviceWorker?.controller?.postMessage({
+          type: "CLOSE_ALL_NOTIFICATIONS",
+        });
+        await setNativeBadge(0);
+      } catch {}
       toast("Mensagens apagadas ✅");
     },
     onError: (err: any) => {
@@ -556,6 +562,53 @@ export default function UserNotifications() {
       navigator.serviceWorker.removeEventListener("message", onMessage);
     };
   }, [invalidateInbox]);
+
+  const [focusDeliveryId, setFocusDeliveryId] = useState<number | null>(() => {
+    try {
+      const raw = new URLSearchParams(window.location.search).get("deliveryId");
+      const parsed = Number(raw);
+      return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    const onOpenDelivery = (event: Event) => {
+      const id = Number((event as CustomEvent)?.detail?.deliveryId ?? 0);
+      if (Number.isInteger(id) && id > 0) {
+        setFocusDeliveryId(id);
+        void invalidateInbox();
+      }
+    };
+    window.addEventListener("notifique-me:open-delivery", onOpenDelivery);
+    return () => window.removeEventListener("notifique-me:open-delivery", onOpenDelivery);
+  }, [invalidateInbox]);
+
+  useEffect(() => {
+    if (!focusDeliveryId || !items.length) return;
+    const match = items.find((it: any) => Number(it?.deliveryId) === focusDeliveryId);
+    if (!match) return;
+    if (filter === "unread" && !stableUnreadIdsRef.current.has(focusDeliveryId)) {
+      setFilter("all");
+      return;
+    }
+    const node = itemNodesRef.current.get(focusDeliveryId);
+    if (node) {
+      try {
+        node.scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch {}
+      if (!match.isRead) void handleAutoRead(focusDeliveryId);
+      setFocusDeliveryId(null);
+      try {
+        const currentUrl = new URL(window.location.href);
+        if (currentUrl.searchParams.has("deliveryId")) {
+          currentUrl.searchParams.delete("deliveryId");
+          window.history.replaceState({}, "", currentUrl.pathname + currentUrl.search + currentUrl.hash);
+        }
+      } catch {}
+    }
+  }, [focusDeliveryId, items, filter, handleAutoRead]);
 
   useEffect(() => {
     const onVisible = () => {

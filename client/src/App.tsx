@@ -155,10 +155,19 @@ export default function App() {
       }
 
       if (data.type === "NAVIGATE" && data.url) {
-        // SPA pode lidar, mas aqui garantimos navegação mesmo se não houver handler
         try {
+          const targetUrl = new URL(String(data.url), window.location.origin);
+          const deliveryId = Number(data.deliveryId ?? targetUrl.searchParams.get("deliveryId") ?? 0) || null;
+          if (window.location.pathname === targetUrl.pathname) {
+            if (deliveryId) {
+              window.dispatchEvent(new CustomEvent("notifique-me:open-delivery", { detail: { deliveryId } }));
+            }
+          } else {
+            window.location.href = targetUrl.pathname + targetUrl.search + targetUrl.hash;
+          }
+        } catch {
           if (window.location.pathname !== data.url) window.location.href = data.url;
-        } catch {}
+        }
       }
     };
 

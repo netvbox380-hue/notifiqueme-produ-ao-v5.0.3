@@ -1,7 +1,7 @@
 // client/public/sw.js
 
-const STATIC_CACHE = "notifique-me-static-v13";
-const RUNTIME_CACHE = "notifique-me-runtime-v13";
+const STATIC_CACHE = "notifique-me-static-v14";
+const RUNTIME_CACHE = "notifique-me-runtime-v14";
 
 // ⚠️ NÃO cachear "/" (pode redirect /login e quebrar install)
 const PRECACHE_URLS = [
@@ -110,21 +110,25 @@ self.addEventListener("message", (event) => {
       (async () => {
         try {
           const notifs = await self.registration.getNotifications();
-          notifs
-            .filter((n) => ids.includes(String(n.tag)))
-            .forEach((n) => n.close());
+          let remaining = 0;
+          for (const n of notifs) {
+            if (ids.includes(String(n.tag))) n.close();
+            else remaining += 1;
+          }
+          if (remaining === 0) await clearBadge();
         } catch {}
       })()
     );
   }
 
-  // ✅ "Marcar todas como lidas": limpa a bandeja inteira do app.
+  // ✅ "Marcar todas como lidas" / "Apagar todas": limpa a bandeja inteira e o badge.
   if (data.type === "CLOSE_ALL_NOTIFICATIONS") {
     event.waitUntil(
       (async () => {
         try {
           const notifs = await self.registration.getNotifications();
           notifs.forEach((n) => n.close());
+          await clearBadge();
         } catch {}
       })()
     );
@@ -182,7 +186,12 @@ self.addEventListener("push", (event) => {
 
   const title = payload.title || "Notifique-me";
   const body = payload.body || payload.content || "Você recebeu uma nova mensagem";
-  const url = payload.url || "/my-notifications";
+  const deliveryIdParam = payload.deliveryId != null && Number(payload.deliveryId) > 0 ? Number(payload.deliveryId) : null;
+  const baseUrl = payload.url || "/my-notifications";
+  const url =
+    deliveryIdParam && !String(baseUrl).includes("deliveryId=")
+      ? `${baseUrl}${String(baseUrl).includes("?") ? "&" : "?"}deliveryId=${deliveryIdParam}`
+      : baseUrl;
 
   // ✅ suporte a push "silencioso" (atualiza badge/estado sem notificação)
   const silent = Boolean(payload.silent);
@@ -201,6 +210,7 @@ self.addEventListener("push", (event) => {
       });
 
       if (badgeCount > 0) await setBadge(badgeCount);
+      else await clearBadge();
 
       // ✅ Ping/monitor: avisa clientes abertos
       try {
@@ -234,6 +244,7 @@ self.addEventListener("push", (event) => {
       }
 
       const prefs = await readPrefs();
+      const soundMuted = prefs.sound === false;
 
       await self.registration.showNotification(title, {
         body,
@@ -242,14 +253,16 @@ self.addEventListener("push", (event) => {
         // ✅ tag = deliveryId: permite fechar essa notificação específica da
         // bandeja quando o usuário marcar como lida no app (badge nativo do
         // Android fica coerente, sem depender de fabricante).
-        tag: payload.deliveryId != null ? String(payload.deliveryId) : undefined,
+        tag: deliveryIdParam != null ? String(deliveryIdParam) : undefined,
+        renotify: true,
+        silent: soundMuted,
         data: {
           url,
-          deliveryId: payload.deliveryId ?? null,
+          deliveryId: deliveryIdParam,
           notificationId: payload.notificationId ?? null,
         },
         // vibração é best-effort e respeita configurações do sistema
-        vibrate: prefs.vibrate ? [80, 40, 80] : undefined,
+        vibrate: !soundMuted && prefs.vibrate ? [120, 60, 120] : undefined,
       });
 
       await recordSwDiagnostic("notification-shown", {
@@ -278,12 +291,11 @@ self.addEventListener("notificationclick", (event) => {
         includeUncontrolled: true,
       });
 
-      // Se já tiver o app/aba aberta, foca e navega
+      // Se já tiver o app/aba aberta, foca e navega para a mensagem exata
       for (const client of allClients) {
         if ("focus" in client) {
           await client.focus();
-          // para SPA: manda mensagem para o client navegar
-          client.postMessage({ type: "NAVIGATE", url });
+          client.postMessage({ type: "NAVIGATE", url, deliveryId, notificationId });
           return;
         }
       }

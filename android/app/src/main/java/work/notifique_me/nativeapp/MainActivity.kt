@@ -97,6 +97,8 @@ private fun resolveLogoMime(context: Context, uri: Uri): String? {
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingOpenDelivery = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Release builds keep FLAG_SECURE (screencap/screen recording blocked). Debug builds
@@ -104,13 +106,36 @@ class MainActivity : ComponentActivity() {
         if (!BuildConfig.DEBUG) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
+        NativeNotificationChannels.ensure(applicationContext)
+        captureNotificationIntent(intent)
         enableEdgeToEdge()
-        setContent { NotifiqueMeApp() }
+        setContent {
+            val openDeliveryId by pendingOpenDelivery.collectAsStateWithLifecycle()
+            NotifiqueMeApp(
+                openDeliveryId = openDeliveryId,
+                onOpenDeliveryConsumed = { pendingOpenDelivery.value = null },
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationIntent(intent)
+    }
+
+    private fun captureNotificationIntent(intent: Intent?) {
+        val deliveryId = intent?.getLongExtra(NativeNotificationChannels.EXTRA_OPEN_DELIVERY_ID, -1L) ?: -1L
+        if (deliveryId > 0L) {
+            pendingOpenDelivery.value = deliveryId
+        }
     }
 }
 
 @Composable
 private fun NotifiqueMeApp(
+    openDeliveryId: Long? = null,
+    onOpenDeliveryConsumed: () -> Unit = {},
     model: AuthViewModel = viewModel(),
     inboxModel: NativeInboxViewModel = viewModel(),
     messagesModel: NativeMessagesViewModel = viewModel(),
@@ -175,6 +200,11 @@ private fun NotifiqueMeApp(
     // Inbox refresh depends on account identity/role, not transient installation-status
     // messages. This prevents unrelated auth UI updates from issuing duplicate API requests.
     val inboxIdentity = signedInUser?.copy(installationStatus = null)
+    LaunchedEffect(signedInIdentity) {
+        if (signedInUser != null && !signedInUser.installationRevoked) {
+            model.ensureInstallationRegistered(forceTokenSync = true)
+        }
+    }
     LaunchedEffect(inboxIdentity) {
         if (inboxIdentity?.role == "user") {
             NativeInboxSyncScheduler.ensurePeriodic(context)
@@ -182,6 +212,28 @@ private fun NotifiqueMeApp(
         } else {
             NativeInboxSyncScheduler.cancelPeriodic(context)
             inboxModel.clear()
+        }
+    }
+    LaunchedEffect(signedInRole, openDeliveryId) {
+        if (signedInRole == "user" && openDeliveryId != null) {
+            inboxModel.refresh()
+        }
+    }
+    // Live wake-up when an FCM hint arrives while the app is open in foreground.
+    LaunchedEffect(signedInRole) {
+        if (signedInRole != "user") return@LaunchedEffect
+        NativeInboxLiveEvents.events.collect {
+            inboxModel.refresh(alertOnNew = true)
+        }
+    }
+    // Lightweight foreground polling fallback (mirrors PWA's 15s active check).
+    LaunchedEffect(signedInIdentity) {
+        if (signedInRole != "user") return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(20_000L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                inboxModel.refresh(alertOnNew = true)
+            }
         }
     }
     LaunchedEffect(signedInIdentity) {
@@ -345,7 +397,15 @@ private fun NotifiqueMeApp(
             model.clearShell()
             model.logout()
         },
-        notificationSettings = { canRegister, isRegistered -> NativeNotificationSettings(model::registerInstallation, model::revokeInstallation, canRegister, isRegistered) },
+        notificationSettings = { canRegister, isRegistered ->
+            NativeNotificationSettings(
+                onRegister = model::registerInstallation,
+                onRevoke = model::revokeInstallation,
+                canRegister = canRegister,
+                isRegistered = isRegistered,
+                onPermissionGranted = { model.ensureInstallationRegistered(forceTokenSync = true) },
+            )
+        },
         inboxState = inboxState,
         dashboardState = dashboardState,
         messagesState = messagesState,
@@ -500,6 +560,8 @@ private fun NotifiqueMeApp(
         onInboxPlayMedia = inboxModel::loadMediaPlayback,
         onInboxRetryMedia = inboxModel::retryMediaPlayback,
         onInboxCloseMedia = inboxModel::closeMediaPlayback,
+        focusDeliveryId = openDeliveryId,
+        onFocusDeliveryConsumed = onOpenDeliveryConsumed,
     )
 }
 
@@ -631,6 +693,8 @@ internal fun AuthContent(
     selectedTenantId: Long? = null,
     onSelectTenant: (Long) -> Unit = {},
     onNavigate: (NativePage) -> Unit = {},
+    focusDeliveryId: Long? = null,
+    onFocusDeliveryConsumed: () -> Unit = {},
 ) {
     NotifiqueMePwaTheme {
         Scaffold { insets ->
@@ -657,6 +721,8 @@ internal fun AuthContent(
                         onPlayMedia = onInboxPlayMedia,
                         onRetryMedia = onInboxRetryMedia,
                         onCloseMedia = onInboxCloseMedia,
+                        focusDeliveryId = focusDeliveryId,
+                        onFocusDeliveryConsumed = onFocusDeliveryConsumed,
                         modifier = Modifier.fillMaxSize(),
                         headerContent = { NativeUserHeader(user, notificationSettings) },
                         footerContent = {

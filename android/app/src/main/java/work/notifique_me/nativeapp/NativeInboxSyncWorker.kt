@@ -6,6 +6,7 @@ import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.WorkManager
@@ -56,6 +57,7 @@ internal object NativeInboxSyncScheduler {
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build(),
             )
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
 
@@ -111,6 +113,29 @@ internal class NativeInboxPeriodicSyncWorker(
 /** Reopens the encrypted vault for every run and never persists inbox response data. */
 internal object NativeInboxSyncRunner {
     private const val MAX_NOTIFICATION_PAGES = 10 // Bounded execution; continuation resumes from a persisted cursor.
+
+    /**
+     * Seeds or advances the persisted delivery watermark from foreground Inbox / registration
+     * so the very first message arriving after enrollment is never swallowed as baseline, and
+     * items already seen/alerted in foreground are never re-alerted in background.
+     */
+    fun syncWatermarkFromForeground(context: Context, maxDeliveryId: Long) {
+        if (maxDeliveryId < 0L) return
+        val session = runCatching { KeystoreSessionStore(context.applicationContext).read() }.getOrNull()
+            ?.takeUnless { it.logoutPending || it.installationRevoked } ?: return
+        val installationId = session.installationId ?: return
+        val store = SharedPreferencesNativeInboxProgressStore(context.applicationContext)
+        runCatching {
+            val current = store.read(installationId)
+            val nextWatermark = maxOf(current.watermark, maxDeliveryId)
+            if (!current.initialized || nextWatermark > current.watermark || current.scanActive) {
+                store.write(
+                    installationId,
+                    NativeInboxProgressState(initialized = true, watermark = nextWatermark),
+                )
+            }
+        }
+    }
 
     fun run(context: Context): NativeInboxSyncOutcome {
         val origin = BuildConfig.API_ORIGIN

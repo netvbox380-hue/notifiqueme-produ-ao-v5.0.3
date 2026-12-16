@@ -413,16 +413,22 @@ export const notificationsRouter = router({
             }
           : null;
 
-        const recipientLabel = singleRecipient
-          ? singleRecipient.name
-          : targetType === "groups" && groupNames.length === 1
-          ? `users grupo ${groupNames[0]}`
-          : "users";
-
         const drows = deliveryByNotification.get(Number(n.id)) || [];
         const delivered = drows.length;
         const read = drows.filter((d: any) => Boolean(d.isRead)).length;
         const failed = drows.filter((d: any) => String(d.status || "") === "failed").length;
+
+        const recipientLabel = singleRecipient
+          ? singleRecipient.name
+          : targetType === "all"
+          ? (isOwner ? "Todos os admins" : "Todos os usuários")
+          : targetType === "groups" && groupNames.length === 1
+          ? `Grupo ${groupNames[0]}`
+          : targetType === "groups" && groupNames.length > 1
+          ? `${groupNames.length} grupos`
+          : delivered > 0
+          ? `${delivered} destinatário(s)`
+          : "Destinatários";
 
         return {
           ...n,
@@ -1031,16 +1037,24 @@ export const notificationsRouter = router({
         return createdId;
       });
 
-      // Try to dispatch promptly, but keep the durable job as the source of
-      // truth. The scheduled worker retries transient failures with backoff.
-      try {
-        await processJobs({ limit: 1 });
-      } catch (dispatchError) {
+      // Try to dispatch THIS exact notification promptly, keeping the durable job as
+      // the source of truth. In production, bound the inline wait (12s) so large "Todos"
+      // broadcasts finish pushing in the background without timing out the HTTP response.
+      const dispatchJobKey = `notification:${notificationId}:dispatch`;
+      const dispatchPromise = processJobs({ limit: 1, dedupeKey: dispatchJobKey }).catch((dispatchError) => {
         console.error("[PUSH] despacho imediato adiado para retry da fila", {
           tenantId,
           notificationId,
           error: dispatchError,
         });
+      });
+      if (process.env.NODE_ENV === "test") {
+        await dispatchPromise;
+      } else {
+        await Promise.race([
+          dispatchPromise,
+          new Promise<void>((resolve) => setTimeout(resolve, 12_000)),
+        ]);
       }
 
       return {

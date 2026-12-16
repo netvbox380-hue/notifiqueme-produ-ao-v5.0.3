@@ -91,6 +91,7 @@ internal class AuthViewModel internal constructor(
     private var shellGeneration = 0
     private var busy = false
     private var revalidating = false
+    private var autoRegistering = false
 
     init {
         viewModelScope.launch {
@@ -440,10 +441,15 @@ internal class AuthViewModel internal constructor(
             // The authenticated server session is authoritative. This also repairs a stale
             // local installation ID after a server-side registration was recreated.
             mgr.bindInstallation(registration.installationId)
+            val app = getApplication<Application>()
+            work.notifique_me.nativeapp.NativeNotificationChannels.ensure(app)
+            if (previous.role == "user") {
+                seedBaselineWatermark(app, remote, mgr)
+            }
 
-            if (NativeMessagingAvailability.hasDefaultApp(getApplication())) {
+            if (NativeMessagingAvailability.hasDefaultApp(app)) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = registration.transportEnabled
-                if (registration.transportEnabled) NativeFcmTokenSyncScheduler.enqueue(getApplication())
+                if (registration.transportEnabled) NativeFcmTokenSyncScheduler.enqueue(app)
             }
             previous.copy(
                 installationStatus = if (registration.transportEnabled)
@@ -452,6 +458,69 @@ internal class AuthViewModel internal constructor(
                     "Aparelho registrado. A entrega remota está indisponível no servidor.",
                 installationRegistered = true,
             )
+        }
+    }
+
+    /**
+     * Silent, idempotent background enrollment for already-authenticated accounts.
+     * Ensures newly logged-in and restored users automatically register their session
+     * installation and bind/refresh their FCM token once signed in without blocking UI.
+     */
+    fun ensureInstallationRegistered(forceTokenSync: Boolean = false) {
+        val signedIn = mutableState.value as? AuthScreenState.SignedIn ?: return
+        if (signedIn.installationRevoked || BuildConfig.API_ORIGIN.isBlank()) return
+        val remote = api ?: return
+        val mgr = manager ?: return
+        if (autoRegistering || busy) return
+        autoRegistering = true
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val registeredNow = withContext(Dispatchers.IO) {
+                    runCatching {
+                        work.notifique_me.nativeapp.NativeNotificationChannels.ensure(app)
+                        val session = mgr.refreshIfNeeded()
+                        val registration = try {
+                            remote.registerInstallation(session)
+                        } catch (error: NativeAuthException) {
+                            if (!error.isUnauthorized) throw error
+                            remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
+                        }
+                        mgr.bindInstallation(registration.installationId)
+                        if (signedIn.role == "user") {
+                            seedBaselineWatermark(app, remote, mgr)
+                        }
+                        if (NativeMessagingAvailability.hasDefaultApp(app)) {
+                            FirebaseMessaging.getInstance().isAutoInitEnabled = registration.transportEnabled
+                            if (registration.transportEnabled && (forceTokenSync || !signedIn.installationRegistered)) {
+                                NativeFcmTokenSyncScheduler.enqueue(app)
+                            }
+                        }
+                        true
+                    }.getOrDefault(false)
+                }
+                if (registeredNow) {
+                    val current = mutableState.value as? AuthScreenState.SignedIn
+                    if (current != null && current.userId == signedIn.userId && !current.installationRegistered) {
+                        mutableState.value = current.copy(installationRegistered = true)
+                    }
+                }
+            } finally {
+                autoRegistering = false
+            }
+        }
+    }
+
+    private fun seedBaselineWatermark(app: Application, remote: NativeAuthRemote, mgr: NativeSessionManager) {
+        val inboxRemote = remote as? NativeInboxRemote ?: return
+        runCatching {
+            val active = mgr.current() ?: return
+            val installationId = active.installationId ?: return
+            val progressStore = SharedPreferencesNativeInboxProgressStore(app)
+            if (progressStore.read(installationId).initialized) return
+            val page = inboxRemote.inbox(mgr.refreshIfNeeded(), limit = 1, beforeDeliveryId = null)
+            val baseline = page.items.maxOfOrNull { it.deliveryId } ?: 0L
+            work.notifique_me.nativeapp.NativeInboxSyncRunner.syncWatermarkFromForeground(app, baseline)
         }
     }
 

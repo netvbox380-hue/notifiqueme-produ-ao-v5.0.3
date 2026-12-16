@@ -473,6 +473,8 @@ private fun SendPanel(
     var targetType by remember { mutableStateOf("all") }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var targetSearch by remember { mutableStateOf("") }
+    var targetPickerOpen by remember { mutableStateOf(false) }
+    var targetMultiSelect by remember { mutableStateOf(false) }
     var feedbackSegment by remember { mutableStateOf("generic") }
     var templateSearch by remember { mutableStateOf("") }
     var templateOpen by remember { mutableStateOf(false) }
@@ -489,6 +491,8 @@ private fun SendPanel(
                 targetType = "users"
                 selectedIds = setOf(prefillUserId)
                 targetSearch = ""
+                targetPickerOpen = false
+                targetMultiSelect = false
                 onPrefillConsumed()
             } else if (data.users.isNotEmpty()) {
                 onUploadError("Este usuário não está disponível no seu escopo.")
@@ -558,6 +562,8 @@ private fun SendPanel(
             targetType = "all"
             selectedIds = emptySet()
             targetSearch = ""
+            targetPickerOpen = false
+            targetMultiSelect = false
             feedbackSegment = "generic"
         }
     }
@@ -615,16 +621,45 @@ private fun SendPanel(
             }
         }
         Text("Destinatários", style = MaterialTheme.typography.titleMedium)
+        val allCountLabel = if (data.users.isNotEmpty()) "Todos (${data.users.size})" else "Todos"
         PwaFlowRow {
-            if (targetType == "all") PwaPrimaryButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet(); targetSearch = "" })
-            else PwaOutlineButton("Todos", onClick = { targetType = "all"; selectedIds = emptySet(); targetSearch = "" })
+            if (targetType == "all") PwaPrimaryButton(allCountLabel, onClick = {
+                targetType = "all"
+                selectedIds = emptySet()
+                targetSearch = ""
+                targetPickerOpen = false
+                targetMultiSelect = false
+            })
+            else PwaOutlineButton(allCountLabel, onClick = {
+                targetType = "all"
+                selectedIds = emptySet()
+                targetSearch = ""
+                targetPickerOpen = false
+                targetMultiSelect = false
+            })
             val usersLabel = if (isOwner) "Admins" else "Usuários"
-            if (targetType == "users") PwaPrimaryButton(usersLabel, onClick = { targetType = "users"; selectedIds = emptySet(); targetSearch = "" })
-            else PwaOutlineButton(usersLabel, onClick = { targetType = "users"; selectedIds = emptySet(); targetSearch = "" })
+            if (targetType == "users") PwaPrimaryButton(usersLabel, onClick = {
+                targetPickerOpen = !targetPickerOpen
+            })
+            else PwaOutlineButton(usersLabel, onClick = {
+                targetType = "users"
+                selectedIds = emptySet()
+                targetSearch = ""
+                targetPickerOpen = true
+                targetMultiSelect = false
+            })
             // PWA hides the group destination for the owner: groups belong to the tenant admin.
             if (!isOwner) {
-                if (targetType == "groups") PwaPrimaryButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet(); targetSearch = "" })
-                else PwaOutlineButton("Grupos", onClick = { targetType = "groups"; selectedIds = emptySet(); targetSearch = "" })
+                if (targetType == "groups") PwaPrimaryButton("Grupos", onClick = {
+                    targetPickerOpen = !targetPickerOpen
+                })
+                else PwaOutlineButton("Grupos", onClick = {
+                    targetType = "groups"
+                    selectedIds = emptySet()
+                    targetSearch = ""
+                    targetPickerOpen = true
+                    targetMultiSelect = false
+                })
             }
         }
         Text("Segmento de reações", style = MaterialTheme.typography.titleMedium)
@@ -635,35 +670,25 @@ private fun SendPanel(
             }
         }
         if (targetType != "all") {
-            val allOptions = if (targetType == "users") data.users.map { it.id to it.name } else data.groups.map { it.id to it.name }
-            val tq = targetSearch.trim().lowercase()
-            val options = allOptions.filter { tq.isBlank() || it.second.lowercase().contains(tq) }
-            OutlinedTextField(
-                value = targetSearch,
-                onValueChange = { targetSearch = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Filtrar destinatários") },
-                singleLine = true,
+            val allOptions = if (targetType == "users") {
+                data.users.map { NativeRecipientOption(it.id, it.name, it.email ?: it.login) }
+            } else {
+                data.groups.map { NativeRecipientOption(it.id, it.name, "${it.memberCount} membro(s)") }
+            }
+            NativeRecipientPicker(
+                allOptions = allOptions,
+                selectedIds = selectedIds,
+                search = targetSearch,
+                isOpen = targetPickerOpen,
+                multiSelectMode = targetMultiSelect,
+                singularLabel = if (targetType == "users") (if (isOwner) "Admin" else "Usuário") else "Grupo",
+                pluralLabel = if (targetType == "users") (if (isOwner) "admins" else "usuários") else "grupos",
+                onSearchChange = { targetSearch = it },
+                onOpenChange = { targetPickerOpen = it },
+                onMultiSelectModeChange = { targetMultiSelect = it },
+                onSelectedIdsChange = { selectedIds = it },
+                testTagPrefix = "composer-recipient-picker",
             )
-            if (options.isNotEmpty()) {
-                PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
-                    PwaOutlineButton("Selecionar todos (${options.size})", onClick = { selectedIds = selectedIds + options.map { it.first } })
-                    if (selectedIds.isNotEmpty()) {
-                        PwaTextButton("Limpar (${selectedIds.size})", onClick = { selectedIds = emptySet() })
-                    }
-                }
-            }
-            options.forEach { (id, name) ->
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = selectedIds.contains(id),
-                        onCheckedChange = { checked -> selectedIds = if (checked) selectedIds + id else selectedIds - id },
-                    )
-                    Text(name)
-                }
-                HorizontalDivider()
-            }
-            if (options.isEmpty()) Text("Nenhum destino disponível no seu escopo.")
         }
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
@@ -881,7 +906,12 @@ private fun SendPanel(
     }
 
     if (confirm) {
-        val label = if (targetType == "all") (if (isOwner) "todos os admins" else "todos os usuários") else "${selectedIds.size} destino(s)"
+        val allLabel = if (data.users.isNotEmpty()) {
+            if (isOwner) "todos os ${data.users.size} admin(s)" else "todos os ${data.users.size} usuário(s)"
+        } else {
+            if (isOwner) "todos os admins" else "todos os usuários"
+        }
+        val label = if (targetType == "all") allLabel else "${selectedIds.size} destino(s)"
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Confirmar envio") },

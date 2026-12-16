@@ -16,7 +16,9 @@ import work.notifique_me.nativeapp.api.NativeMediaPlayback
 import work.notifique_me.nativeapp.api.TrpcClient
 import work.notifique_me.nativeapp.api.TrpcException
 import org.json.JSONObject
+import work.notifique_me.nativeapp.NativeInboxNotificationDispatcher
 import work.notifique_me.nativeapp.NativeInboxSyncCoordinator
+import work.notifique_me.nativeapp.NativeInboxSyncRunner
 import java.io.IOException
 
 internal data class NativePersonalAnnouncement(val body: String)
@@ -86,6 +88,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private var busy = false
     private val markReadQueue = NativeInboxReadQueue()
     private var generation = 0
+    private var lastKnownMaxDeliveryId: Long? = null
     private var requestJob: Job? = null
     private var referralJob: Job? = null
     private var mediaJob: Job? = null
@@ -111,11 +114,12 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         playbackJob?.cancel()
         playbackJob = null
         busy = false
+        lastKnownMaxDeliveryId = null
         markReadQueue.clear()
         mutableState.value = NativeInboxUiState.Hidden
     }
 
-    fun refresh() {
+    fun refresh(alertOnNew: Boolean = false) {
         if (api == null || manager == null) {
             mutableState.value = NativeInboxUiState.Failed("Servidor não configurado nesta versão.")
             return
@@ -164,10 +168,31 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     }
                 }
                 if (requestGeneration != generation) return@launch
+                val previousMax = lastKnownMaxDeliveryId
+                val page = snapshot.first
+                val currentMax = page.items.maxOfOrNull { it.deliveryId } ?: 0L
+                val readIds = page.items.filter { it.isRead }.mapTo(hashSetOf()) { it.deliveryId }
+                lastKnownMaxDeliveryId = maxOf(previousMax ?: 0L, currentMax)
+                val app = getApplication<Application>()
+                withContext(Dispatchers.IO) {
+                    NativeInboxNotificationDispatcher.reconcileActiveAlerts(app, readIds, page.unreadCount)
+                    NativeInboxSyncRunner.syncWatermarkFromForeground(app, currentMax)
+                    if (alertOnNew && previousMax != null) {
+                        val newUnread = page.items.filter { !it.isRead && it.deliveryId > previousMax }
+                        if (newUnread.isNotEmpty()) {
+                            runCatching {
+                                NativeInboxNotificationDispatcher.dispatch(
+                                    app,
+                                    NativeInboxPage(newUnread, page.unreadCount, null),
+                                )
+                            }
+                        }
+                    }
+                }
                 mutableState.value = NativeInboxUiState.Loaded(
-                    items = snapshot.first.items,
-                    unreadCount = snapshot.first.unreadCount,
-                    nextOffset = snapshot.first.nextOffset,
+                    items = page.items,
+                    unreadCount = page.unreadCount,
+                    nextOffset = page.nextOffset,
                     announcement = snapshot.second.first,
                     announcementError = snapshot.second.second,
                     branding = snapshot.third.first,
@@ -286,6 +311,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         unreadCount = unreadCount,
                         error = null,
                     )
+                    NativeInboxNotificationDispatcher.cancelForDelivery(getApplication(), deliveryId, unreadCount)
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     if (requestGeneration != generation) return@launch
@@ -400,6 +426,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     isClearingAll = false,
                     messageActionError = null,
                 )
+                NativeInboxNotificationDispatcher.cancelAllActive(getApplication())
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 if (requestGeneration != generation) return@launch
