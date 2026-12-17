@@ -84,7 +84,7 @@ import work.notifique_me.nativeapp.studio.NativeStudioInitialInput
 import work.notifique_me.nativeapp.studio.StudioMode
 import java.io.ByteArrayOutputStream
 
-private const val MAX_ATTACHMENT_READ_BYTES = 40 * 1024 * 1024
+private const val MAX_ATTACHMENT_READ_BYTES = 64 * 1024 * 1024
 
 private val nativeAllowedUploadTypes = setOf(
     "image/jpeg", "image/png", "image/gif", "image/webp",
@@ -92,13 +92,48 @@ private val nativeAllowedUploadTypes = setOf(
     "audio/mpeg", "audio/wav", "audio/ogg",
 )
 
-private fun resolveUploadMime(context: android.content.Context, uri: android.net.Uri): String? {
-    val fromProvider = context.contentResolver.getType(uri)?.substringBefore(';')?.lowercase()
-    if (fromProvider in nativeAllowedUploadTypes) return fromProvider
-    val extension = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
-    val inferred = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)?.lowercase()
-    return inferred?.takeIf { it in nativeAllowedUploadTypes }
+internal fun normalizeUploadMime(rawMime: String?): String? {
+    val clean = rawMime?.substringBefore(';')?.trim()?.lowercase() ?: return null
+    val mapped = when (clean) {
+        "image/jpg", "image/pjpeg" -> "image/jpeg"
+        "video/mpeg4", "video/x-m4v", "video/m4v" -> "video/mp4"
+        "audio/mp3", "audio/x-mpeg" -> "audio/mpeg"
+        "audio/x-wav", "audio/wave" -> "audio/wav"
+        else -> clean
+    }
+    return mapped.takeIf { it in nativeAllowedUploadTypes }
 }
+
+internal fun resolveUploadMimeFromInputs(providerMime: String?, displayName: String?, uriSegment: String?): String? {
+    normalizeUploadMime(providerMime)?.let { return it }
+    val candidates = listOfNotNull(displayName, uriSegment)
+    for (candidate in candidates) {
+        val ext = candidate.substringAfterLast('.', "").lowercase()
+        if (ext.isBlank() || ext == candidate.lowercase()) continue
+        val byExt = when (ext) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "ogg" -> "audio/ogg"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.lowercase()
+        }
+        normalizeUploadMime(byExt)?.let { return it }
+    }
+    return null
+}
+
+private fun resolveUploadMime(context: android.content.Context, uri: android.net.Uri, displayName: String? = null): String? =
+    resolveUploadMimeFromInputs(
+        providerMime = context.contentResolver.getType(uri),
+        displayName = displayName,
+        uriSegment = uri.lastPathSegment,
+    )
 
 private fun formatFileSize(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> String.format(java.util.Locale("pt", "BR"), "%.1f MB", bytes / (1024.0 * 1024.0))
@@ -512,11 +547,11 @@ private fun SendPanel(
             uris.take(remainingSlots).forEach { uri ->
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val mime = resolveUploadMime(context, uri)
-                            ?: error("Formato não suportado. Envie imagem (JPG/PNG/GIF/WebP), vídeo (MP4/WebM/MOV) ou áudio (MP3/WAV/OGG).")
                         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                             if (cursor.moveToFirst()) cursor.getString(0) else null
                         }?.takeIf { it.isNotBlank() } ?: "anexo"
+                        val mime = resolveUploadMime(context, uri, name)
+                            ?: error("Formato não suportado. Envie imagem (JPG/PNG/GIF/WebP), vídeo (MP4/WebM/MOV) ou áudio (MP3/WAV/OGG).")
                         val bytes = readUriBounded(context, uri, MAX_ATTACHMENT_READ_BYTES)
                         if (bytes.isEmpty()) error("O arquivo \"$name\" está vazio.")
                         var videoThumbBytes: ByteArray? = null
@@ -838,6 +873,14 @@ private fun SendPanel(
                     }
                 }
             }
+        }
+        data.error?.let { err ->
+            Text(
+                err,
+                color = Pwa.Primary,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("composer-inline-error"),
+            )
         }
         val sending = data.pendingAction == "send-notification"
         Button(

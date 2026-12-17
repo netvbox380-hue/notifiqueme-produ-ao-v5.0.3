@@ -227,11 +227,18 @@ private fun NotifiqueMeApp(
         }
     }
     // Lightweight foreground polling fallback (mirrors PWA's 15s active check).
+    // Pauses while fullscreen video/audio/image media is actively open so playback is never interrupted.
     LaunchedEffect(signedInIdentity) {
         if (signedInRole != "user") return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(20_000L)
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            val currentInbox = inboxModel.state.value as? NativeInboxUiState.Loaded
+            val mediaDialogOpen = currentInbox != null && (
+                currentInbox.playbackDeliveryId != null ||
+                    currentInbox.previewDeliveryId != null ||
+                    currentInbox.attachmentsDeliveryId != null
+                )
+            if (!mediaDialogOpen && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 inboxModel.refresh(alertOnNew = true)
             }
         }
@@ -327,8 +334,11 @@ private fun NotifiqueMeApp(
                     // Revalidate silently in the background so returning from system file/image
                     // pickers never unmounts the signed-in UI or wipes unsaved composer attachments.
                     model.revalidateIfSignedIn()
+                    // Re-check installation/FCM binding on resume so devices signed in before FCM
+                    // was enabled on the backend bind their push token automatically without re-login.
+                    model.ensureInstallationRegistered(forceTokenSync = false)
                     when ((model.state.value as? AuthScreenState.SignedIn)?.role) {
-                        "user" -> inboxModel.refresh()
+                        "user" -> inboxModel.refresh(alertOnNew = true)
                         "admin" -> messagesModel.refresh()
                         "owner" -> ownerTenantId?.let { messagesModel.refresh(it) }
                     }

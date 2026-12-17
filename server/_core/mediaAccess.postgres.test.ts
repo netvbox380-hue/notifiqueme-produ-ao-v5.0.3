@@ -350,6 +350,19 @@ pgDescribe("HTTP media authorization with PostgreSQL", () => {
     expect(response.status).toBe(206);
     expect(response.headers.get("content-range")).toBe("bytes 0-7/12");
     expect((await response.arrayBuffer()).byteLength).toBe(8);
+
+    const headAllowed = await fetch(`${baseUrl}/api/media?fileKey=${encodeURIComponent(fileKey)}`, {
+      method: "HEAD",
+      headers: { Cookie: cookie(sessionToken) },
+    });
+    expect(headAllowed.status).toBe(200);
+    expect((await headAllowed.arrayBuffer()).byteLength).toBe(0);
+
+    const headDenied = await fetch(`${baseUrl}/api/media?fileKey=${encodeURIComponent(fileKey)}`, {
+      method: "HEAD",
+      headers: { Cookie: cookie(crossTenantSessionToken) },
+    });
+    expect(headDenied.status).toBe(403);
   });
 
   it("does not serve the file after the persistent session is revoked", async () => {

@@ -92,6 +92,8 @@ internal class AuthViewModel internal constructor(
     private var busy = false
     private var revalidating = false
     private var autoRegistering = false
+    private var pendingEnsureRegistration = false
+    private var boundFcmInstallationId: String? = null
 
     init {
         viewModelScope.launch {
@@ -447,15 +449,32 @@ internal class AuthViewModel internal constructor(
                 seedBaselineWatermark(app, remote, mgr)
             }
 
+            var statusMessage = "Aparelho registrado. A entrega remota está indisponível no servidor."
             if (NativeMessagingAvailability.hasDefaultApp(app)) {
                 FirebaseMessaging.getInstance().isAutoInitEnabled = registration.transportEnabled
-                if (registration.transportEnabled) NativeFcmTokenSyncScheduler.enqueue(app)
+                if (registration.transportEnabled) {
+                    statusMessage = when (work.notifique_me.nativeapp.NativeFcmDirectBinder.bindNow(app)) {
+                        work.notifique_me.nativeapp.NativeFcmBindOutcome.BOUND -> {
+                            boundFcmInstallationId = registration.installationId
+                            "Aparelho registrado e sincronizado para receber alertas em tempo real."
+                        }
+                        work.notifique_me.nativeapp.NativeFcmBindOutcome.RETRYABLE_FAILURE -> {
+                            NativeFcmTokenSyncScheduler.enqueue(app)
+                            "Aparelho registrado. Sincronizando entrega remota em segundo plano…"
+                        }
+                        work.notifique_me.nativeapp.NativeFcmBindOutcome.PERMANENT_FAILURE -> {
+                            boundFcmInstallationId = null
+                            "Aparelho registrado, mas o servidor não aceitou o token de alertas. Saia e entre novamente."
+                        }
+                        work.notifique_me.nativeapp.NativeFcmBindOutcome.NOT_APPLICABLE ->
+                            "Aparelho registrado. A entrega remota está indisponível nesta versão."
+                    }
+                } else {
+                    boundFcmInstallationId = null
+                }
             }
             previous.copy(
-                installationStatus = if (registration.transportEnabled)
-                    "Aparelho registrado. A entrega remota está habilitada."
-                else
-                    "Aparelho registrado. A entrega remota está indisponível no servidor.",
+                installationStatus = statusMessage,
                 installationRegistered = true,
             )
         }
@@ -463,15 +482,19 @@ internal class AuthViewModel internal constructor(
 
     /**
      * Silent, idempotent background enrollment for already-authenticated accounts.
-     * Ensures newly logged-in and restored users automatically register their session
-     * installation and bind/refresh their FCM token once signed in without blocking UI.
+     * Ensures newly logged-in, resumed, and restored users automatically register their session
+     * installation and synchronously bind/refresh their FCM token once signed in without blocking UI.
      */
     fun ensureInstallationRegistered(forceTokenSync: Boolean = false) {
         val signedIn = mutableState.value as? AuthScreenState.SignedIn ?: return
         if (signedIn.installationRevoked || BuildConfig.API_ORIGIN.isBlank()) return
         val remote = api ?: return
         val mgr = manager ?: return
-        if (autoRegistering || busy) return
+        if (busy) {
+            pendingEnsureRegistration = true
+            return
+        }
+        if (autoRegistering) return
         autoRegistering = true
         viewModelScope.launch {
             try {
@@ -492,8 +515,21 @@ internal class AuthViewModel internal constructor(
                         }
                         if (NativeMessagingAvailability.hasDefaultApp(app)) {
                             FirebaseMessaging.getInstance().isAutoInitEnabled = registration.transportEnabled
-                            if (registration.transportEnabled && (forceTokenSync || !signedIn.installationRegistered)) {
-                                NativeFcmTokenSyncScheduler.enqueue(app)
+                            val needsTokenBind = forceTokenSync ||
+                                !signedIn.installationRegistered ||
+                                boundFcmInstallationId != registration.installationId
+                            if (registration.transportEnabled && needsTokenBind) {
+                                when (work.notifique_me.nativeapp.NativeFcmDirectBinder.bindNow(app)) {
+                                    work.notifique_me.nativeapp.NativeFcmBindOutcome.BOUND -> {
+                                        boundFcmInstallationId = registration.installationId
+                                    }
+                                    work.notifique_me.nativeapp.NativeFcmBindOutcome.RETRYABLE_FAILURE -> {
+                                        NativeFcmTokenSyncScheduler.enqueue(app)
+                                    }
+                                    else -> Unit
+                                }
+                            } else if (!registration.transportEnabled) {
+                                boundFcmInstallationId = null
                             }
                         }
                         true
@@ -538,6 +574,7 @@ internal class AuthViewModel internal constructor(
                 remote.revokeInstallation(mgr.refreshIfNeeded(session.accessToken))
             }
             mgr.markInstallationRevoked()
+            boundFcmInstallationId = null
             val app = getApplication<Application>()
             NativeFcmTokenSyncScheduler.cancel(app)
             if (NativeMessagingAvailability.hasDefaultApp(app)) {
@@ -566,6 +603,7 @@ internal class AuthViewModel internal constructor(
                 }
             }
             mgr.logout()
+            boundFcmInstallationId = null
             AuthScreenState.Login()
         }
     }
@@ -606,7 +644,15 @@ internal class AuthViewModel internal constructor(
                         }
                     }
                 }
-            } finally { busy = false }
+            } finally {
+                busy = false
+                if (pendingEnsureRegistration) {
+                    pendingEnsureRegistration = false
+                    if (mutableState.value is AuthScreenState.SignedIn) {
+                        ensureInstallationRegistered(forceTokenSync = true)
+                    }
+                }
+            }
         }
     }
 }

@@ -62,32 +62,59 @@ internal object NativeFcmTokenSyncPolicy {
     }
 }
 
+internal enum class NativeFcmBindOutcome {
+    BOUND,
+    NOT_APPLICABLE,
+    RETRYABLE_FAILURE,
+    PERMANENT_FAILURE,
+}
+
+internal object NativeFcmDirectBinder {
+    private const val FIREBASE_TOKEN_TIMEOUT_SECONDS = 15L
+
+    /**
+     * Fetches the active Firebase registration token and binds it directly to the current
+     * authenticated installation on IO. Rotates once on HTTP 409 conflict.
+     */
+    fun bindNow(context: Context): NativeFcmBindOutcome {
+        val app = context.applicationContext
+        if (!NativeFcmTransportPolicy.ENABLED ||
+            !NativeMessagingAvailability.hasDefaultApp(app) ||
+            !NativeFcmTokenBinder.hasActiveInstallation(app)
+        ) return NativeFcmBindOutcome.NOT_APPLICABLE
+        return try {
+            val messaging = FirebaseMessaging.getInstance()
+            messaging.isAutoInitEnabled = true
+            val token = Tasks.await(messaging.token, FIREBASE_TOKEN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            try {
+                NativeFcmTokenBinder.bind(app, token)
+            } catch (conflict: NativeAuthException) {
+                if (conflict.httpStatus != 409) throw conflict
+                // Stale FCM token bound to a prior account/installation: rotate and bind once.
+                Tasks.await(messaging.deleteToken(), FIREBASE_TOKEN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                val freshToken = Tasks.await(messaging.token, FIREBASE_TOKEN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                NativeFcmTokenBinder.bind(app, freshToken)
+            }
+            NativeFcmBindOutcome.BOUND
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            NativeFcmBindOutcome.RETRYABLE_FAILURE
+        } catch (_: java.util.concurrent.TimeoutException) {
+            NativeFcmBindOutcome.RETRYABLE_FAILURE
+        } catch (error: Exception) {
+            if (NativeFcmTokenSyncPolicy.shouldRetry(error)) NativeFcmBindOutcome.RETRYABLE_FAILURE
+            else NativeFcmBindOutcome.PERMANENT_FAILURE
+        }
+    }
+}
+
 internal class NativeFcmTokenSyncWorker(
     context: Context,
     parameters: WorkerParameters,
 ) : Worker(context, parameters) {
-    override fun doWork(): Result {
-        if (!NativeFcmTransportPolicy.ENABLED ||
-            !NativeMessagingAvailability.hasDefaultApp(applicationContext) ||
-            !NativeFcmTokenBinder.hasActiveInstallation(applicationContext)) return Result.success()
-        return try {
-            val messaging = FirebaseMessaging.getInstance()
-            val token = Tasks.await(messaging.token)
-            try {
-                NativeFcmTokenBinder.bind(applicationContext, token)
-            } catch (conflict: NativeAuthException) {
-                if (conflict.httpStatus != 409) throw conflict
-                // Stale FCM token bound to a prior account/installation: rotate and bind once.
-                Tasks.await(messaging.deleteToken())
-                val freshToken = Tasks.await(messaging.token)
-                NativeFcmTokenBinder.bind(applicationContext, freshToken)
-            }
-            Result.success()
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            Result.retry()
-        } catch (error: Exception) {
-            if (NativeFcmTokenSyncPolicy.shouldRetry(error)) Result.retry() else Result.failure()
-        }
+    override fun doWork(): Result = when (NativeFcmDirectBinder.bindNow(applicationContext)) {
+        NativeFcmBindOutcome.BOUND, NativeFcmBindOutcome.NOT_APPLICABLE -> Result.success()
+        NativeFcmBindOutcome.RETRYABLE_FAILURE -> Result.retry()
+        NativeFcmBindOutcome.PERMANENT_FAILURE -> Result.failure()
     }
 }

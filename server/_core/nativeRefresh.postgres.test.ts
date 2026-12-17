@@ -4,7 +4,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { authSessions, nativeRefreshTokens, users, tenants } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
-import { createNativeRefreshSession, rotateNativeRefreshToken, refreshHash } from "./nativeRefresh";
+import { createNativeRefreshSession, newRefreshToken, rotateNativeRefreshToken, refreshHash } from "./nativeRefresh";
 
 const enabled = Boolean(process.env.NOTIFIQUEME_TEST_PG_URL);
 const pgDescribe = enabled ? describe : describe.skip;
@@ -123,4 +123,42 @@ pgDescribe("Native refresh transactions on PostgreSQL", () => {
       .where(eq(nativeRefreshTokens.tokenHash, refreshHash(issued.refreshToken)));
     expect(row.consumedAt).toBeNull();
   }, 10000);
+
+  it("recovers idempotently on matching clientRequestId retry and still revokes forged or post-use replay", async () => {
+    const issued = await createNativeRefreshSession(ids[0]);
+    const attempt1 = newRefreshToken();
+    const first = await rotateNativeRefreshToken(issued.refreshToken, allow, { clientRequestId: attempt1 });
+    expect(first).not.toBeNull();
+    expect(first!.recovered).toBe(false);
+
+    // Lost HTTP response: client retries with the exact same (consumedToken, clientRequestId).
+    const recovered = await rotateNativeRefreshToken(issued.refreshToken, allow, { clientRequestId: attempt1 });
+    expect(recovered).not.toBeNull();
+    expect(recovered!.recovered).toBe(true);
+    expect(recovered!.refreshToken).toBe(first!.refreshToken);
+    expect(await findActiveAuthSession(issued.session.id, ids[0])).not.toBeNull();
+
+    // Once client uses the replacement token, the previous recovery entry is evicted and replay revokes.
+    const attempt2 = newRefreshToken();
+    const third = await rotateNativeRefreshToken(recovered!.refreshToken, allow, { clientRequestId: attempt2 });
+    expect(third).not.toBeNull();
+    expect(third!.recovered).toBe(false);
+    expect(await rotateNativeRefreshToken(issued.refreshToken, allow, { clientRequestId: attempt1 })).toBeNull();
+    expect(await findActiveAuthSession(issued.session.id, ids[0])).toBeNull();
+
+    // Forged replay with a different clientRequestId must still revoke immediately.
+    const secondSession = await createNativeRefreshSession(ids[0]);
+    const validAttempt = newRefreshToken();
+    const forgedAttempt = newRefreshToken();
+    expect(await rotateNativeRefreshToken(secondSession.refreshToken, allow, { clientRequestId: validAttempt })).not.toBeNull();
+    expect(await rotateNativeRefreshToken(secondSession.refreshToken, allow, { clientRequestId: forgedAttempt })).toBeNull();
+    expect(await findActiveAuthSession(secondSession.session.id, ids[0])).toBeNull();
+
+    // Explicit revocation must block recovery even with the matching clientRequestId.
+    const thirdSession = await createNativeRefreshSession(ids[0]);
+    const thirdAttempt = newRefreshToken();
+    expect(await rotateNativeRefreshToken(thirdSession.refreshToken, allow, { clientRequestId: thirdAttempt })).not.toBeNull();
+    await revokeAuthSession(thirdSession.session.id, ids[0]);
+    expect(await rotateNativeRefreshToken(thirdSession.refreshToken, allow, { clientRequestId: thirdAttempt })).toBeNull();
+  }, 20000);
 });

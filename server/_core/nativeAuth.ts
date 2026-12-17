@@ -181,8 +181,14 @@ export function registerNativeAuthRoutes(app: Express) {
         if (!user) { denied = true; return false; }
         openId = user.openId;
         return true;
-      });
-      if (!rotated) return res.status(denied ? 403 : 401).json({ error: "Renovação não autorizada" });
+      }, { clientRequestId: req.body?.clientRequestId });
+      if (!rotated) {
+        console.warn("[NativeAuth] refresh rejected", { status: denied ? 403 : 401, hasClientRequestId: Boolean(req.body?.clientRequestId) });
+        return res.status(denied ? 403 : 401).json({ error: "Renovação não autorizada" });
+      }
+      if (rotated.recovered) {
+        console.info("[NativeAuth] refresh recovered idempotently after lost response", { userId: rotated.session.userId });
+      }
       try {
         return res.status(200).json({ success: true,
           ...await sdk.signNativeAccessToken(openId, rotated.session, rotated.deviceHash), refreshToken: rotated.refreshToken });
@@ -246,9 +252,17 @@ export function registerNativeAuthRoutes(app: Express) {
           const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash));
           return Boolean(current && (!requiresDeviceProtection(current.role) || boundHash));
         });
-        if (result === "conflict") return res.status(409).json({ error: "Renove a inscrição de notificações" });
-        if (result !== "bound") return res.status(403).json({ error: "Registro não autorizado" });
-        return res.status(200).json({ success: true, transportEnabled: nativeFcmAvailable() });
+        if (result === "conflict") {
+          console.info("[Native FCM] token bind conflict", { userId: auth.user.id });
+          return res.status(409).json({ error: "Renove a inscrição de notificações" });
+        }
+        if (result !== "bound") {
+          console.warn("[Native FCM] token bind denied", { userId: auth.user.id, result });
+          return res.status(403).json({ error: "Registro não autorizado" });
+        }
+        const transportEnabled = nativeFcmAvailable();
+        console.info("[Native FCM] token bound", { userId: auth.user.id, transportEnabled });
+        return res.status(200).json({ success: true, transportEnabled });
       } finally { key.fill(0); }
     } catch (error) { return authError(res, error); }
   });

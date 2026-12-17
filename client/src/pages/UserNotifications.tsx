@@ -833,9 +833,15 @@ export default function UserNotifications() {
                 "Admin"
               ).toString();
 
+              const firstAttachment = Array.isArray(message.attachments) && message.attachments.length
+                ? message.attachments[0]
+                : null;
               const mediaUrl = message.imageUrl
                 ? String(message.imageUrl)
-                : undefined;
+                : firstAttachment?.fileKey || firstAttachment?.url
+                  ? String(firstAttachment.fileKey || firstAttachment.url)
+                  : undefined;
+              const hasAttachments = Array.isArray(message.attachments) && message.attachments.length > 0;
 
               const currentFeedback = message.feedback
                 ? String(message.feedback)
@@ -924,7 +930,7 @@ export default function UserNotifications() {
                         </div>
                       ) : null}
 
-                      {mediaUrl ? (
+                      {mediaUrl || hasAttachments ? (
                         <div
                           onClick={(e) => {
                             e.stopPropagation();
@@ -932,7 +938,7 @@ export default function UserNotifications() {
                           }}
                           className="space-y-2 mt-3"
                         >
-                          <MediaViewer url={mediaUrl} title={message.title} />
+                          {mediaUrl ? <MediaViewer url={mediaUrl} title={message.title} /> : null}
 
                           <Button
                             type="button"
@@ -946,7 +952,9 @@ export default function UserNotifications() {
                               setAttachmentsOpen(true);
                             }}
                           >
-                            Ver anexos
+                            {Array.isArray(message.attachments) && message.attachments.length > 1
+                              ? `Ver anexos (${message.attachments.length})`
+                              : "Ver anexos"}
                           </Button>
                         </div>
                       ) : null}

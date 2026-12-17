@@ -84,14 +84,22 @@ export async function dispatchNativeHintsIfEnabled(scope: NativeDispatchScope): 
     }
     transport ??= new NativeFcmTransport(config);
     const sender = transport;
+    let candidateCount = 0;
     const result = await dispatchNativeHints(scope, key, {
-      list: listNativeDispatchCandidates, admit: admitNativeDispatch,
-      prune: pruneNativeDispatchCredential, send: (token, id) => sender.sendHint(token, id),
+      list: async (s) => {
+        const rows = await listNativeDispatchCandidates(s);
+        candidateCount = new Set(rows.map(r => r.installationId)).size;
+        return rows;
+      },
+      admit: admitNativeDispatch,
+      prune: pruneNativeDispatchCredential,
+      send: (token, id) => sender.sendHint(token, id),
     });
     console.info("[Native FCM] provider outcomes", {
       tenantId: scope.tenantId,
       notificationId: scope.notificationId,
       recipients: scope.userIds.length,
+      candidates: candidateCount,
       ...result,
     });
   } catch (error) {

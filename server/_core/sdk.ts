@@ -69,7 +69,7 @@ async function verifySessionToken(token: string, expectedKind: "web-session-v1" 
   const openId = typeof payload.sub === "string" ? payload.sub : null;
   if (!openId || typeof payload.iat !== "number" || typeof payload.exp !== "number" ||
       !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp) ||
-      payload.iat > Math.floor(Date.now() / 1000) || payload.exp <= payload.iat ||
+      payload.iat > Math.floor(Date.now() / 1000) + 10 || payload.exp <= payload.iat ||
       payload.exp - payload.iat > (expectedKind === "native-access-v2" ? NATIVE_ACCESS_SECONDS : WEB_SESSION_MS / 1000)) throw new Error("Invalid session claims");
   if (typeof payload.jti !== "string" || payload.kind !== expectedKind) throw new Error("Invalid session type");
 

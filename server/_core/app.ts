@@ -6,7 +6,7 @@ import { Readable } from "stream";
 import { getDb } from "../db";
 import { files, deliveries, notifications, tenants } from "../../drizzle/schema";
 import { and, eq } from "drizzle-orm";
-import { storageGet, LOCAL_UPLOADS_DIR } from "../storage";
+import { storageGet, storageHead, LOCAL_UPLOADS_DIR } from "../storage";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { assertTenantInScopeOrThrow } from "./ownership";
 import { assertAuthenticatedAccess } from "./trpc";
@@ -239,6 +239,27 @@ export async function createApp() {
         return res.status(412).json({ error: "Uploads locais indisponíveis no Netlify." });
       }
 
+      // HEAD rápido para VideoView / MediaMetadataRetriever / navegadores sem baixar o vídeo inteiro do S3
+      if (req.method === "HEAD") {
+        try {
+          const head = await storageHead(row.fileKey);
+          const contentType = head.contentType || row.mimeType || "application/octet-stream";
+          res.setHeader("Content-Type", contentType);
+          if (typeof head.size === "number" && head.size >= 0) {
+            res.setHeader("Content-Length", String(head.size));
+          } else if (typeof row.fileSize === "number" && row.fileSize >= 0) {
+            res.setHeader("Content-Length", String(row.fileSize));
+          }
+          res.setHeader("Accept-Ranges", "bytes");
+          return res.status(200).end();
+        } catch (headErr: any) {
+          const missing = headErr?.name === "NotFound" || headErr?.name === "NoSuchKey" ||
+            headErr?.$metadata?.httpStatusCode === 404;
+          if (missing) return res.status(404).json({ error: "Arquivo não encontrado" });
+          throw headErr;
+        }
+      }
+
       // proxy (S3 signed URL) com suporte a Range
       const headers: Record<string, string> = {};
       const range = req.headers.range;
@@ -262,6 +283,12 @@ export async function createApp() {
         const v = upstream.headers.get(h);
         if (v) res.setHeader(h, v);
       }
+      if (!upstream.headers.get("content-type") && row.mimeType) {
+        res.setHeader("Content-Type", row.mimeType);
+      }
+      if (!upstream.headers.get("accept-ranges")) {
+        res.setHeader("Accept-Ranges", "bytes");
+      }
 
       if (!upstream.body) return res.end();
 
@@ -272,13 +299,20 @@ export async function createApp() {
 
       // Node.js Readable
       if (body && typeof body.pipe === "function") {
+        res.on("close", () => {
+          try { if (!res.writableEnded) body.destroy?.(); } catch {}
+        });
         body.pipe(res);
         return;
       }
 
       // Web ReadableStream
       if (typeof (Readable as any).fromWeb === "function") {
-        (Readable as any).fromWeb(body).pipe(res);
+        const nodeStream = (Readable as any).fromWeb(body);
+        res.on("close", () => {
+          try { if (!res.writableEnded) nodeStream.destroy?.(); } catch {}
+        });
+        nodeStream.pipe(res);
         return;
       }
 

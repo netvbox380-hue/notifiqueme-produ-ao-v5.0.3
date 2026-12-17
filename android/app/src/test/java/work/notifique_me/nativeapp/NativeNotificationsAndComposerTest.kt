@@ -178,4 +178,65 @@ class NativeNotificationsAndComposerTest {
         NativeInboxNotificationDispatcher.clearOnLogout(app)
         assertTrue(shadowManager.allNotifications.isEmpty())
     }
+
+    @Test
+    fun uploadMimeNormalizationHandlesOemAliasesAndNumericMediaStoreUris() {
+        assertEquals("image/jpeg", normalizeUploadMime("image/jpg"))
+        assertEquals("image/jpeg", normalizeUploadMime("IMAGE/JPEG; charset=utf-8"))
+        assertEquals("video/mp4", normalizeUploadMime("video/x-m4v"))
+        assertEquals("audio/mpeg", normalizeUploadMime("audio/mp3"))
+        assertNull(normalizeUploadMime("application/pdf"))
+
+        // Android MediaStore picker URIs often have numeric lastPathSegment ("video:10000123")
+        // while OpenableColumns.DISPLAY_NAME carries the actual filename extension.
+        assertEquals(
+            "video/mp4",
+            resolveUploadMimeFromInputs(
+                providerMime = "application/octet-stream",
+                displayName = "VID_20261217_001.MP4",
+                uriSegment = "video:100001234",
+            ),
+        )
+        assertEquals(
+            "image/jpeg",
+            resolveUploadMimeFromInputs(
+                providerMime = null,
+                displayName = "IMG_20261217.jpg",
+                uriSegment = "image:998877",
+            ),
+        )
+    }
+
+    @Test
+    fun inboxParserFallsBackToFirstAttachmentWhenImageUrlIsNull() {
+        val inbox = org.json.JSONObject().put(
+            "data",
+            org.json.JSONArray().put(
+                org.json.JSONObject()
+                    .put("deliveryId", 501L)
+                    .put("notificationId", 901L)
+                    .put("title", "Vídeo recebido")
+                    .put("content", "Confira o vídeo")
+                    .put("imageUrl", org.json.JSONObject.NULL)
+                    .put("priority", "normal")
+                    .put("createdAt", "2026-12-17T00:05:52.000Z")
+                    .put("isRead", false)
+                    .put("readAt", org.json.JSONObject.NULL)
+                    .put(
+                        "attachments",
+                        org.json.JSONArray().put(
+                            org.json.JSONObject()
+                                .put("id", 77L)
+                                .put("filename", "demo.mp4")
+                                .put("fileKey", "uploads/1/4/demo.mp4"),
+                        ),
+                    ),
+            ),
+        )
+        val count = org.json.JSONObject().put("count", 1)
+        val parsed = work.notifique_me.nativeapp.auth.NativeInboxPage.parseTrpc(inbox, count, limit = 20, offset = 0)
+        assertEquals(1, parsed.items.size)
+        assertEquals("uploads/1/4/demo.mp4", parsed.items.single().imageUrl)
+        assertEquals(1, parsed.items.single().attachmentCount)
+    }
 }

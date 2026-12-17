@@ -3,7 +3,11 @@ import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { authSessions, nativeDeviceChallenges, nativeRefreshTokens, pushSubscriptions, users } from "../../drizzle/schema";
 import { revokeNativeInstallationInTransaction } from "./nativeInstallations";
 import { getDb } from "../db";
-import type { RefreshTransaction } from "./nativeRefresh";
+import {
+  evictNativeRefreshRecoveryBySession,
+  evictNativeRefreshRecoveryByUser,
+  type RefreshTransaction,
+} from "./nativeRefresh";
 
 const validUserId = (id: number) => Number.isInteger(id) && id > 0 && id <= 2147483647;
 const validSessionId = (id: string) => typeof id === "string" &&
@@ -77,6 +81,7 @@ export async function revokeAuthSession(id: string, userId: number) {
     }
     // Keep every revocation path consistent, including administrative/session-wide revocation.
     await revokeNativeInstallationInTransaction(id, tx);
+    evictNativeRefreshRecoveryBySession(id);
     return !session.revokedAt;
   });
 }
@@ -107,7 +112,11 @@ export async function resetPasswordAndRevokeSessionsInTransaction(
   await tx.update(authSessions).set({
     revokedAt: sql`coalesce(${authSessions.revokedAt}, clock_timestamp())`,
   }).where(eq(authSessions.userId, userId));
-  for (const session of sessions) await revokeNativeInstallationInTransaction(session.id, tx);
+  for (const session of sessions) {
+    await revokeNativeInstallationInTransaction(session.id, tx);
+    evictNativeRefreshRecoveryBySession(session.id);
+  }
+  evictNativeRefreshRecoveryByUser(userId);
   await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
 
   await tx.update(nativeDeviceChallenges).set({
@@ -126,7 +135,11 @@ export async function revokeAllUserSessionsInTransaction(
   await tx.update(authSessions).set({
     revokedAt: sql`coalesce(${authSessions.revokedAt}, clock_timestamp())`,
   }).where(eq(authSessions.userId, userId));
-  for (const session of sessions) await revokeNativeInstallationInTransaction(session.id, tx);
+  for (const session of sessions) {
+    await revokeNativeInstallationInTransaction(session.id, tx);
+    evictNativeRefreshRecoveryBySession(session.id);
+  }
+  evictNativeRefreshRecoveryByUser(userId);
   await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
   await tx.update(nativeDeviceChallenges).set({
     consumedAt: sql`coalesce(${nativeDeviceChallenges.consumedAt}, clock_timestamp())`,
@@ -152,5 +165,8 @@ export async function revokeSessionsByDeviceHashesInTransaction(
   await tx.update(authSessions).set({
     revokedAt: sql`coalesce(${authSessions.revokedAt}, clock_timestamp())`,
   }).where(and(eq(authSessions.userId, userId), inArray(authSessions.id, sessionIds)));
-  for (const sid of sessionIds) await revokeNativeInstallationInTransaction(sid, tx);
+  for (const sid of sessionIds) {
+    await revokeNativeInstallationInTransaction(sid, tx);
+    evictNativeRefreshRecoveryBySession(sid);
+  }
 }

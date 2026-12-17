@@ -98,16 +98,23 @@ internal data class NativeInboxPage(
             val feedback = row.optString("feedback").takeUnless {
                 row.isNull("feedback") || it.isBlank() || it == "null"
             }
-            val attachmentsCount = row.optJSONArray("attachments")?.length()
+            val attachmentsArray = row.optJSONArray("attachments")
+            val attachmentsCount = attachmentsArray?.length()
                 ?: row.optInt("attachmentCount", 0)
+            val directImageUrl = row.optString("imageUrl").takeUnless {
+                row.isNull("imageUrl") || it == "null" || it.isBlank()
+            }
+            val firstAttachmentMedia = if (directImageUrl == null && attachmentsArray != null && attachmentsArray.length() > 0) {
+                val first = attachmentsArray.optJSONObject(0)
+                first?.optString("fileKey")?.takeUnless { first.isNull("fileKey") || it.isBlank() || it == "null" }
+                    ?: first?.optString("url")?.takeUnless { first.isNull("url") || it.isBlank() || it == "null" }
+            } else null
             return NativeInboxItem(
                 deliveryId = deliveryId,
                 notificationId = notificationId,
                 title = title,
                 content = content,
-                imageUrl = row.optString("imageUrl").takeUnless {
-                    row.isNull("imageUrl") || it == "null" || it.isBlank()
-                },
+                imageUrl = directImageUrl ?: firstAttachmentMedia,
                 priority = priority,
                 createdAt = createdAt,
                 isRead = row.getBoolean("isRead"),

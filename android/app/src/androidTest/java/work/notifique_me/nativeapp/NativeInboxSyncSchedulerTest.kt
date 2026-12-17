@@ -14,6 +14,8 @@ class NativeInboxSyncSchedulerTest {
     @Test fun schedulesUniqueConnectedWork() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workManager = WorkManager.getInstance(context)
+        workManager.cancelUniqueWork(NativeInboxSyncScheduler.UNIQUE_WORK_NAME).result.get(10, TimeUnit.SECONDS)
+        workManager.pruneWork().result.get(10, TimeUnit.SECONDS)
 
         NativeInboxSyncScheduler.enqueue(context)
 

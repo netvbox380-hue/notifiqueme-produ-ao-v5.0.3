@@ -70,7 +70,11 @@ export class NativeFcmTransport {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
     });
-    if (!response.ok) { await response.body?.cancel(); throw new Error("FCM OAuth rejected"); }
+    if (!response.ok) {
+      await response.body?.cancel();
+      console.warn("[Native FCM] oauth failed", { status: response.status });
+      throw new Error("FCM OAuth rejected");
+    }
     const json = await readJson(response);
     if (typeof json.access_token !== "string" || !/^[!-~]{1,8192}$/.test(json.access_token) ||
         typeof json.token_type !== "string" || json.token_type.toLowerCase() !== "bearer" ||
@@ -109,7 +113,17 @@ export class NativeFcmTransport {
       if (response.ok) return typeof json.name === "string" && json.name.length > 0 ? "accepted" : "retryable";
       if (response.status === 404 && Array.isArray(json.error?.details) &&
           json.error.details.some((d: any) => d?.["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError" &&
-            d.errorCode === "UNREGISTERED")) return "unregistered";
+            d.errorCode === "UNREGISTERED")) {
+        console.warn("[Native FCM] provider error", { status: response.status, errorCode: "UNREGISTERED" });
+        return "unregistered";
+      }
+      const fcmDetail = Array.isArray(json.error?.details)
+        ? json.error.details.find((d: any) => d?.["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError")
+        : undefined;
+      console.warn("[Native FCM] provider error", {
+        status: response.status,
+        errorCode: typeof fcmDetail?.errorCode === "string" ? fcmDetail.errorCode : String(json.error?.status || "REJECTED"),
+      });
       return "rejected";
     } catch {
       // No automatic retry: the provider may have accepted an ambiguous request.

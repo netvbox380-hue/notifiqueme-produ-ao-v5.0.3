@@ -76,8 +76,14 @@ internal class NativeAuthApi(baseUrl: String) : NativeAuthRemote, NativeInboxRem
         return json.toSession().also { require(it.deviceToken != null) }
     }
 
-    override fun refresh(session: NativeSession): NativeSession = request("POST", "/api/native/auth/refresh",
-        JSONObject().put("refreshToken", session.refreshToken), session.deviceToken).toSession(session.deviceToken, session.installationId, session.installationRevoked)
+    override fun refresh(session: NativeSession): NativeSession = request(
+        "POST",
+        "/api/native/auth/refresh",
+        JSONObject()
+            .put("refreshToken", session.refreshToken)
+            .apply { session.pendingRefreshAttemptId?.let { put("clientRequestId", it) } },
+        session.deviceToken,
+    ).toSession(session.deviceToken, session.installationId, session.installationRevoked)
 
     override fun me(session: NativeSession): JSONObject =
         request("GET", "/api/native/auth/me", null, session.deviceToken, session.accessToken)

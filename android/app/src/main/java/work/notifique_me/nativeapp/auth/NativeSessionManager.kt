@@ -66,30 +66,51 @@ internal class NativeSessionManager(
     /**
      * If a request failed with 401, supply the token that failed; never force a second rotation.
      *
+     * Before calling the server, a per-attempt 256-bit `pendingRefreshAttemptId` is persisted to
+     * the encrypted vault alongside the current refresh token. If the HTTP response is lost after
+     * the server committed rotation (mobile handoff, Doze, Render 502/504, process death), the
+     * next retry presents the exact same `(refreshToken, clientRequestId)` pair so the backend
+     * recovers the unconsumed replacement token idempotently instead of revoking the 30-day session.
+     *
      * Transient transport/server failures (offline, Doze, 502/503/504, 429, 403) MUST preserve
-     * the persisted session untouched so returning to the app never discards a valid 30-day
-     * session. If the server actually committed rotation before a dropped response, the next
-     * refresh sends the consumed token and the backend's single-use replay detector atomically
-     * revokes the session and returns 401, which clears local storage cleanly.
+     * the persisted session untouched so returning to the app never discards a valid 30-day session.
      */
     fun refreshIfNeeded(rejectedAccessToken: String? = null): NativeSession = synchronized(LOCK) {
         val current = store.read()?.takeUnless { it.logoutPending }
             ?: throw NativeAuthException(401, "Sessão ausente")
         val rejected = rejectedAccessToken != null && rejectedAccessToken == current.accessToken
         if (!rejected && current.accessExpiresAtMs - clock() > 60_000L) return@synchronized current
+        val attemptId = current.pendingRefreshAttemptId ?: NativeSession.generateOpaqueToken()
+        val inFlight = if (current.pendingRefreshAttemptId == attemptId) {
+            current
+        } else {
+            current.withPendingRefreshAttempt(attemptId).also(store::write)
+        }
         val rotated = try {
-            val response = api.refresh(current)
+            val response = api.refresh(inFlight)
             // Installation metadata is local, encrypted session state; never let a remote
             // refresh response reset the revocation marker or installation binding.
             if (response.installationId == current.installationId &&
-                response.installationRevoked == current.installationRevoked) response
-            else NativeSession(response.accessToken, response.refreshToken, response.deviceToken,
-                response.accessExpiresAtMs, response.logoutPending, current.installationId,
-                current.installationRevoked)
+                response.installationRevoked == current.installationRevoked &&
+                response.pendingRefreshAttemptId == null
+            ) response
+            else NativeSession(
+                response.accessToken,
+                response.refreshToken,
+                response.deviceToken,
+                response.accessExpiresAtMs,
+                response.logoutPending,
+                current.installationId,
+                current.installationRevoked,
+                pendingRefreshAttemptId = null,
+            )
         } catch (error: NativeAuthException) {
             if (error.isUnauthorized) {
                 store.clear()
                 notifySessionExpired()
+            } else if ((error.isForbidden || error.isRateLimited) && current.pendingRefreshAttemptId == null) {
+                // 403 and 429 are rejected by the server before consuming the refresh token.
+                runCatching { store.write(current) }
             }
             throw error
         }
@@ -138,11 +159,15 @@ internal class NativeSessionManager(
 
     private fun pendingRevocation(session: NativeSession) = NativeSession(
         session.accessToken, session.refreshToken, session.deviceToken, session.accessExpiresAtMs, true,
-        session.installationId, session.installationRevoked,
+        session.installationId, session.installationRevoked, pendingRefreshAttemptId = null,
     )
 
     private fun NativeSession.withInstallation(id: String?, revoked: Boolean) = NativeSession(
-        accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, id, revoked,
+        accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, id, revoked, pendingRefreshAttemptId,
+    )
+
+    private fun NativeSession.withPendingRefreshAttempt(attemptId: String?) = NativeSession(
+        accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, installationId, installationRevoked, attemptId,
     )
 
     companion object {

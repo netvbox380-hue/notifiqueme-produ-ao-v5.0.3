@@ -406,6 +406,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         bytes: ByteArray,
         tenantId: Long?,
     ): NativeAdminAttachment {
+        var directPutCompleted = false
         try {
             val created = client.mutation("upload.createPutUrl", JSONObject()
                 .put("filename", filename).put("mimeType", mimeType).put("fileSize", bytes.size)
@@ -413,10 +414,15 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             val headers = mutableMapOf<String, String>()
             created.optJSONObject("requiredHeaders")?.keys()?.forEach { key -> headers[key] = created.optJSONObject("requiredHeaders")!!.optString(key) }
             client.putBytes(created.getString("putUrl"), bytes, headers)
+            directPutCompleted = true
             client.mutation("upload.confirmPutUpload", JSONObject().put("fileId", created.getLong("fileId")))
             return NativeAdminAttachment(created.getLong("fileId"), created.getString("fileKey"), filename, mimeType, bytes.size.toLong())
-        } catch (error: TrpcException) {
-            if (error.code != "PRECONDITION_FAILED" || bytes.size > 4 * 1024 * 1024) throw error
+        } catch (error: Exception) {
+            val canFallback = !directPutCompleted &&
+                !mimeType.startsWith("video/") &&
+                bytes.size <= 4 * 1024 * 1024 &&
+                ((error is TrpcException && error.code == "PRECONDITION_FAILED") || error is IOException)
+            if (!canFallback) throw error
             val fallback = client.mutation("upload.upload", JSONObject()
                 .put("filename", filename).put("mimeType", mimeType)
                 .putOptionalLong("tenantId", tenantId)

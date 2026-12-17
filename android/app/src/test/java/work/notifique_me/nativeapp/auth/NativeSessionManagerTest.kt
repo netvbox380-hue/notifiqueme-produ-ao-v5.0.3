@@ -223,4 +223,68 @@ class NativeSessionManagerTest {
         assertEquals(original.refreshToken, revoked)
         assertNull(backing.value)
     }
+
+    @Test fun persistsPendingRefreshAttemptIdAcrossLostResponseAndRestartThenClearsAfterRecovery() {
+        val store = MemoryStore(original)
+        val seenAttemptIds = mutableListOf<String?>()
+        var failFirst = true
+        val third = NativeSession("third.jwt", "C".repeat(42) + "A", null, 1_800_000L)
+        var successCount = 0
+        val api = object : SessionRemote {
+            override fun refresh(session: NativeSession): NativeSession {
+                seenAttemptIds += session.pendingRefreshAttemptId
+                if (failFirst) {
+                    failFirst = false
+                    throw IOException("lost response after server commit")
+                }
+                successCount++
+                return if (successCount == 1) rotated else third
+            }
+            override fun logout(session: NativeSession) {}
+        }
+
+        // First call persists pendingRefreshAttemptId BEFORE network call and retains it on IOException.
+        val manager1 = NativeSessionManager(api, store) { 1_000L }
+        assertThrows(IOException::class.java) { manager1.refreshIfNeeded() }
+        val persistedAttempt = store.value?.pendingRefreshAttemptId
+        assertNotNull(persistedAttempt)
+        assertEquals(persistedAttempt, seenAttemptIds[0])
+
+        // Simulate full process death / reboot via SessionCodec round-trip.
+        store.value = SessionCodec.decode(SessionCodec.encode(store.value!!))
+        assertEquals(persistedAttempt, store.value!!.pendingRefreshAttemptId)
+
+        // Retry after restart MUST send the exact same clientRequestId and clear it upon saving rotated.
+        val manager2 = NativeSessionManager(api, store) { 1_000L }
+        val recovered = manager2.refreshIfNeeded()
+        assertEquals(rotated.refreshToken, recovered.refreshToken)
+        assertEquals(persistedAttempt, seenAttemptIds[1])
+        assertNull(store.value!!.pendingRefreshAttemptId)
+
+        // Next rotation must generate a brand-new attemptId.
+        val manager3 = NativeSessionManager(api, store) { 900_000L }
+        val next = manager3.refreshIfNeeded()
+        assertEquals(third.refreshToken, next.refreshToken)
+        assertNotNull(seenAttemptIds[2])
+        assertNotEquals(persistedAttempt, seenAttemptIds[2])
+        assertNull(store.value!!.pendingRefreshAttemptId)
+    }
+
+    @Test fun decodesLegacyV4SessionPayloadWithoutPendingRefreshAttemptId() {
+        val buffer = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(buffer).use {
+            it.writeByte(4)
+            it.writeUTF(original.accessToken)
+            it.writeUTF(original.refreshToken)
+            it.writeBoolean(false)
+            it.writeLong(original.accessExpiresAtMs)
+            it.writeBoolean(false)
+            it.writeBoolean(false)
+            it.writeBoolean(false)
+        }
+        val decoded = SessionCodec.decode(buffer.toByteArray())
+        assertEquals(original.accessToken, decoded.accessToken)
+        assertEquals(original.refreshToken, decoded.refreshToken)
+        assertNull(decoded.pendingRefreshAttemptId)
+    }
 }

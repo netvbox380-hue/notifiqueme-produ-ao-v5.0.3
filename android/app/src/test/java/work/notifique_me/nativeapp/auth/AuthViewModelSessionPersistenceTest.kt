@@ -44,7 +44,7 @@ class AuthViewModelSessionPersistenceTest {
         }
     }
 
-    private class FakeNativeAuthRemote(
+    private open class FakeNativeAuthRemote(
         private val nowMs: AtomicLong,
     ) : NativeAuthRemote {
         var offline: Boolean = false
@@ -357,5 +357,52 @@ class AuthViewModelSessionPersistenceTest {
         val routedToLogin = waitForState(vm) { it is AuthScreenState.Login } as AuthScreenState.Login
         assertEquals("Sua sessão expirou. Entre novamente.", routedToLogin.error)
         assertNull(store.read())
+    }
+
+    @Test
+    fun lostRefreshResponseAfterServerCommitRecoversIdempotentlyWithoutLoggingOut() {
+        val clock = AtomicLong(1_700_000_000_000L)
+        val store = DiskBackedTestStore()
+        var dropNextResponseAfterCommit = false
+        var committedOldRefresh: String? = null
+        var committedAttemptId: String? = null
+        var committedNewSession: NativeSession? = null
+
+        val remote = object : FakeNativeAuthRemote(clock) {
+            override fun refresh(session: NativeSession): NativeSession {
+                // Simulate backend idempotent recovery when the exact same (consumedToken, attemptId) retries.
+                if (committedOldRefresh != null &&
+                    session.refreshToken == committedOldRefresh &&
+                    session.pendingRefreshAttemptId != null &&
+                    session.pendingRefreshAttemptId == committedAttemptId &&
+                    committedNewSession != null
+                ) {
+                    return committedNewSession!!
+                }
+                val rotated = super.refresh(session)
+                if (dropNextResponseAfterCommit) {
+                    dropNextResponseAfterCommit = false
+                    committedOldRefresh = session.refreshToken
+                    committedAttemptId = session.pendingRefreshAttemptId
+                    committedNewSession = rotated
+                    throw IOException("socket dropped after server committed rotation")
+                }
+                return rotated
+            }
+        }
+
+        val firstLaunch = AuthViewModel(app(), remote, store, clock::get, restoreRetryDelayMs = 0L)
+        waitForState(firstLaunch) { it is AuthScreenState.Login }
+        firstLaunch.login("usera", "SenhaForte#123")
+        waitForState(firstLaunch) { it is AuthScreenState.SignedIn }
+
+        // 2 hours later: access token expired, server commits R1->R2 then network drops the HTTP 200 body.
+        clock.addAndGet(2 * 60 * 60_000L)
+        dropNextResponseAfterCommit = true
+        val reopened = AuthViewModel(app(), remote, store, clock::get, restoreRetryDelayMs = 0L)
+        val restored = waitForState(reopened) { it is AuthScreenState.SignedIn } as AuthScreenState.SignedIn
+        assertEquals("Usuario A", restored.name)
+        assertEquals(committedNewSession!!.refreshToken, store.read()!!.refreshToken)
+        assertNull(store.read()!!.pendingRefreshAttemptId)
     }
 }

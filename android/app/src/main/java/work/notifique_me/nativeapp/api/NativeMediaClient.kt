@@ -3,6 +3,8 @@ package work.notifique_me.nativeapp.api
 import work.notifique_me.nativeapp.auth.NativeAuthException
 import work.notifique_me.nativeapp.auth.NativeSession
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -40,8 +42,8 @@ internal class NativeMediaClient(
             if (!error.isUnauthorized) throw error
             val rotated = try {
                 sessions.current(initial.accessToken)
-            } catch (_: NativeAuthException) {
-                throw error
+            } catch (refreshError: NativeAuthException) {
+                throw if (refreshError.isUnauthorized) error else refreshError
             }
             execute(fileKey, rotated)
         }
@@ -64,6 +66,87 @@ internal class NativeMediaClient(
             session.deviceToken?.let { put("x-native-device", it) }
         }
         return NativeMediaPlayback(url, headers)
+    }
+
+    /**
+     * Downloads a bounded protected media file (e.g. video fallback for thumbnail extraction on
+     * OEM devices whose Stagefright HTTP client rejects custom Authorization headers) into a
+     * temporary cache file. Caller is responsible for deleting the returned file in finally.
+     */
+    fun downloadProtectedMediaToTempFile(
+        cacheDir: File,
+        fileKey: String,
+        maxBytes: Long = MAX_IMAGE_BYTES,
+    ): File {
+        require(isValidUploadKey(fileKey)) { "Chave de arquivo inválida" }
+        val initial = sessions.current(null)
+        return try {
+            executeToFile(cacheDir, fileKey, initial, maxBytes)
+        } catch (error: NativeAuthException) {
+            if (!error.isUnauthorized) throw error
+            val rotated = try {
+                sessions.current(initial.accessToken)
+            } catch (refreshError: NativeAuthException) {
+                throw if (refreshError.isUnauthorized) error else refreshError
+            }
+            executeToFile(cacheDir, fileKey, rotated, maxBytes)
+        }
+    }
+
+    private fun executeToFile(
+        cacheDir: File,
+        fileKey: String,
+        session: NativeSession,
+        maxBytes: Long,
+    ): File {
+        val ext = fileKey.substringAfterLast('.', "mp4").lowercase().filter { it.isLetterOrDigit() }.take(6).ifBlank { "mp4" }
+        val tempFile = File.createTempFile("nm-media-cache-", ".$ext", cacheDir)
+        val encoded = URLEncoder.encode(fileKey, StandardCharsets.UTF_8.name())
+        val url = URL("${origin}/api/media?fileKey=$encoded")
+        val connection = openConnection(url).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 30_000
+            instanceFollowRedirects = false
+            useCaches = false
+            setRequestProperty("Accept", "video/*,audio/*,image/*")
+            setRequestProperty("Cache-Control", "no-store")
+            setRequestProperty("User-Agent", "Notifique-me-Android")
+            setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+            session.deviceToken?.let { setRequestProperty("x-native-device", it) }
+        }
+        var succeeded = false
+        return try {
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                throw NativeAuthException(status, "Não foi possível baixar a mídia ($status)")
+            }
+            val declaredLength = connection.getHeaderField("Content-Length")?.toLongOrNull()
+            if (declaredLength != null && declaredLength > maxBytes) {
+                throw NativeAuthException(413, "Mídia excede limite de prévia local")
+            }
+            var total = 0L
+            connection.inputStream.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > maxBytes) {
+                            throw NativeAuthException(413, "Mídia excede limite de prévia local")
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            if (total <= 0L) throw IOException("Resposta de mídia vazia")
+            succeeded = true
+            tempFile
+        } finally {
+            connection.disconnect()
+            if (!succeeded) runCatching { tempFile.delete() }
+        }
     }
 
     private fun execute(fileKey: String, session: NativeSession): ByteArray {
@@ -130,6 +213,18 @@ internal class NativeMediaClient(
         private val FILE_KEY_PATTERN = Regex("^uploads/[A-Za-z0-9._/-]{1,480}$")
         private val VIDEO_SUFFIXES = listOf(".mp4", ".webm", ".ogg", ".mov", ".m4v")
         private val AUDIO_SUFFIXES = listOf(".mp3", ".wav", ".ogg", ".m4a", ".aac", ".webm")
+        private val NON_IMAGE_SUFFIXES = listOf(
+            ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".zip", ".rar", ".7z",
+        )
+
+        fun isLikelyImagePreviewKey(fileKey: String): Boolean {
+            if (!isValidUploadKey(fileKey)) return false
+            val normalized = fileKey.lowercase()
+            if (VIDEO_SUFFIXES.any { normalized.endsWith(it) }) return false
+            if (AUDIO_SUFFIXES.any { normalized.endsWith(it) }) return false
+            if (NON_IMAGE_SUFFIXES.any { normalized.endsWith(it) }) return false
+            return true
+        }
 
         fun isValidUploadKey(fileKey: String): Boolean =
             fileKey.length <= 488 && FILE_KEY_PATTERN.matches(fileKey) &&

@@ -168,4 +168,65 @@ class NativeMediaClientTest {
         assertTrue(playback.url.startsWith("https://api.example.com/api/media?fileKey="))
         assertFalse(playback.url.contains("access-one"))
     }
+
+    @Test fun downloadsProtectedMediaToTempFileWithRotationAndCleansUpOnFailure() {
+        val provider = Provider(listOf(firstSession, secondSession))
+        val connections = mutableListOf<FakeConnection>()
+        val payload = byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte())
+        val client = NativeMediaClient("https://api.example.com", provider) { url ->
+            FakeConnection(
+                url,
+                if (connections.isEmpty()) 401 else 200,
+                mapOf("Content-Type" to "video/mp4", "Content-Length" to payload.size.toString()),
+                payload,
+            ).also(connections::add)
+        }
+        val cacheDir = java.nio.file.Files.createTempDirectory("nm-media-test").toFile()
+        try {
+            val file = client.downloadProtectedMediaToTempFile(cacheDir, "uploads/1/4/clip.mp4", maxBytes = 1024)
+            try {
+                assertTrue(file.isFile)
+                assertArrayEquals(payload, file.readBytes())
+                assertEquals("Bearer access-one", connections[0].requestHeaders["Authorization"])
+                assertEquals("Bearer access-two", connections[1].requestHeaders["Authorization"])
+            } finally {
+                file.delete()
+            }
+
+            val failingClient = NativeMediaClient("https://api.example.com", Provider(listOf(firstSession))) { url ->
+                FakeConnection(url, 403, mapOf("Content-Type" to "application/json"), byteArrayOf())
+            }
+            assertThrows(NativeAuthException::class.java) {
+                failingClient.downloadProtectedMediaToTempFile(cacheDir, "uploads/1/4/clip.mp4", maxBytes = 1024)
+            }
+            assertEquals(0, cacheDir.listFiles()?.size ?: 0)
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test fun excludesDocumentsAudioAndVideoFromInlineImagePreview() {
+        assertTrue(NativeMediaClient.isLikelyImagePreviewKey("uploads/1/4/photo.jpg"))
+        assertTrue(NativeMediaClient.isLikelyImagePreviewKey("uploads/1/4/photo.webp"))
+        assertFalse(NativeMediaClient.isLikelyImagePreviewKey("uploads/1/91/relatorio.pdf"))
+        assertFalse(NativeMediaClient.isLikelyImagePreviewKey("uploads/1/4/clip.mp4"))
+        assertFalse(NativeMediaClient.isLikelyImagePreviewKey("uploads/1/4/voice.mp3"))
+        assertFalse(NativeMediaClient.isLikelyImagePreviewKey("uploads/../bad.jpg"))
+    }
+
+    @Test fun propagatesTransient503RefreshFailureWithoutMaskingAs401() {
+        val provider = object : TrpcSessionProvider {
+            override fun current(rejectedAccessToken: String?): NativeSession {
+                if (rejectedAccessToken != null) throw NativeAuthException(503, "Serviço temporariamente indisponível")
+                return firstSession
+            }
+        }
+        val client = NativeMediaClient("https://api.example.com", provider) { url ->
+            FakeConnection(url, 401, mapOf("Content-Type" to "application/json"))
+        }
+        val err = assertThrows(NativeAuthException::class.java) {
+            client.downloadImage("uploads/1/4/photo.jpg")
+        }
+        assertEquals(503, err.httpStatus)
+    }
 }

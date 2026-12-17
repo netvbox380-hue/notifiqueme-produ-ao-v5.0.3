@@ -288,6 +288,21 @@ internal object NativeAuthenticatedMediaCache {
         }
     }
 
+    fun cachedImageThumbnail(fileKey: String): Bitmap? = synchronized(this) {
+        imageCache.get(fileKey)?.takeUnless { it.isRecycled }
+    }
+
+    fun cachedVideoThumbnail(fileKey: String): CachedVideoPreview? = synchronized(this) {
+        videoCache.get(fileKey)?.takeUnless { it.bitmap.isRecycled }
+    }
+
+    suspend fun hasActiveSession(context: Context): Boolean {
+        if (BuildConfig.API_ORIGIN.isBlank()) return false
+        return withContext(Dispatchers.IO) {
+            runCatching { KeystoreSessionStore(context.applicationContext).read() != null }.getOrDefault(false)
+        }
+    }
+
     suspend fun loadImageThumbnail(context: Context, fileKey: String): Bitmap? {
         if (BuildConfig.API_ORIGIN.isBlank() || !NativeMediaClient.isValidUploadKey(fileKey)) return null
         synchronized(this) {
@@ -316,12 +331,51 @@ internal object NativeAuthenticatedMediaCache {
         }
         return withContext(Dispatchers.IO) {
             runCatching {
+                val app = context.applicationContext
                 val api = NativeAuthApi(BuildConfig.API_ORIGIN)
-                val mgr = NativeSessionManager(api, KeystoreSessionStore(context.applicationContext))
+                val mgr = NativeSessionManager(api, KeystoreSessionStore(app))
                 if (mgr.current() == null) return@runCatching null
-                val playback = NativeMediaClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(mgr))
-                    .authenticatedPlayback(fileKey)
+                val mediaClient = NativeMediaClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(mgr))
+                val playback = mediaClient.authenticatedPlayback(fileKey)
                 val extracted = NativeVideoThumbnails.extractFromProtectedPlayback(playback, maxEdge = 512)
+                    ?: run {
+                        // Fallback for OEM Android devices where Stagefright HTTP rejects
+                        // custom Authorization headers or needs local seek for moov-at-EOF MP4s.
+                        val tempFile = runCatching {
+                            mediaClient.downloadProtectedMediaToTempFile(
+                                cacheDir = app.cacheDir,
+                                fileKey = fileKey,
+                                maxBytes = 16L * 1024 * 1024,
+                            )
+                        }.getOrNull() ?: return@run null
+                        try {
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(tempFile.absolutePath)
+                                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                    ?.toLongOrNull()?.takeIf { it > 0L }
+                                val targetUs = when {
+                                    durationMs == null -> 500_000L
+                                    durationMs <= 1_000L -> (durationMs * 250L).coerceAtLeast(0L)
+                                    else -> minOf(1_000_000L, durationMs * 250L)
+                                }
+                                val frame = runCatching {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                        retriever.getScaledFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 512, 512)
+                                    } else {
+                                        retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    }
+                                }.getOrNull() ?: runCatching { retriever.frameAtTime }.getOrNull()
+                                frame?.let { bmp ->
+                                    VideoThumbnailResult(bmp, ByteArray(0), durationMs, bmp.width, bmp.height)
+                                }
+                            } finally {
+                                runCatching { retriever.release() }
+                            }
+                        } finally {
+                            runCatching { tempFile.delete() }
+                        }
+                    }
                     ?: return@runCatching null
                 val preview = CachedVideoPreview(extracted.bitmap, extracted.durationMs)
                 synchronized(this@NativeAuthenticatedMediaCache) {

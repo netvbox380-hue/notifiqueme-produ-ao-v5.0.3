@@ -8,7 +8,7 @@ import { users, tenants, authSessions, trustedDevices, adminSecurity, securityEv
 import { createApp } from "./app";
 import { sdk } from "./sdk";
 import { hashPassword } from "./password";
-import { refreshHash } from "./nativeRefresh";
+import { newRefreshToken, refreshHash } from "./nativeRefresh";
 import { ensureSecurityKey } from "./deviceSecurity";
 
 const pgDescribe = process.env.NOTIFIQUEME_TEST_PG_URL ? describe : describe.skip;
@@ -267,5 +267,32 @@ pgDescribe("Native authentication HTTP on PostgreSQL", () => {
     const limited = await call("login", { loginId, password });
     expect(limited.status).toBe(429);
     expect(limited.cache).toContain("no-store");
+  }, 30000);
+
+  it("recovers refresh over HTTP when client retries same clientRequestId after lost response", async () => {
+    const first = await login(0);
+    expect(first.status).toBe(200);
+    const attemptId = newRefreshToken();
+
+    const rotated = await call("refresh", {
+      refreshToken: first.body.refreshToken,
+      clientRequestId: attemptId,
+    });
+    expect(rotated.status).toBe(200);
+    expect(rotated.body.refreshToken).not.toBe(first.body.refreshToken);
+
+    // Simulate mobile client never receiving `rotated` and retrying with the exact same pair.
+    const retried = await call("refresh", {
+      refreshToken: first.body.refreshToken,
+      clientRequestId: attemptId,
+    });
+    expect(retried.status).toBe(200);
+    expect(retried.body.refreshToken).toBe(rotated.body.refreshToken);
+    expect((await call("me", undefined, retried.body.accessToken)).status).toBe(200);
+
+    // Replay with a wrong/missing clientRequestId must still return 401 and revoke session.
+    const replay = await call("refresh", { refreshToken: first.body.refreshToken });
+    expect(replay.status).toBe(401);
+    expect((await call("me", undefined, retried.body.accessToken)).status).toBe(401);
   }, 30000);
 });

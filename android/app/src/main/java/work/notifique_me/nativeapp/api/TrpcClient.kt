@@ -84,8 +84,8 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
         require(parsed.protocol.equals("https", true) && parsed.userInfo == null) { "URL de upload inválida" }
         val connection = (parsed.openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
-            connectTimeout = 15_000
-            readTimeout = 60_000
+            connectTimeout = 20_000
+            readTimeout = 180_000
             instanceFollowRedirects = false
             useCaches = false
             doOutput = true
@@ -115,9 +115,21 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
             if (!error.isUnauthorized) throw error
             val rotated = try {
                 sessions.current(session.accessToken)
-            } catch (_: NativeAuthException) {
-                // A renovação falhou: propaga o erro original de autorização.
-                throw error
+            } catch (refreshError: NativeAuthException) {
+                // Só propaga 401 quando a própria renovação confirmou sessão expirada/revogada.
+                // Falhas transitórias (502/503/504/429) ou 403 jamais devem fingir "Sessão expirada".
+                if (refreshError.isUnauthorized) throw error
+                val code = when {
+                    refreshError.isForbidden -> "FORBIDDEN"
+                    refreshError.isRateLimited -> "TOO_MANY_REQUESTS"
+                    refreshError.isTransient -> "SERVICE_UNAVAILABLE"
+                    else -> "INTERNAL_SERVER_ERROR"
+                }
+                throw TrpcException(
+                    refreshError.httpStatus,
+                    code,
+                    refreshError.message ?: "Serviço temporariamente indisponível. Tente novamente.",
+                )
             }
             return execute(method, procedure, input, rotated)
         }

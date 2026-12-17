@@ -99,6 +99,18 @@ describe("short native access credentials", () => {
       .sign(new TextEncoder().encode("test-only-session-secret"));
     expect(await sdk.authenticateRequest({ headers: { authorization: `Bearer ${token}` } } as Request)).toBeNull();
   });
+  it("tolerates minor multi-instance iat clock skew up to 10s while rejecting far-future iat", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const slightlyAhead = await new SignJWT({ kind: "native-access-v2" }).setProtectedHeader({ alg: "HS256" })
+      .setSubject(user.openId).setJti(id).setIssuedAt(nowSec + 5).setExpirationTime(nowSec + 905)
+      .sign(new TextEncoder().encode("test-only-session-secret"));
+    expect(await sdk.authenticateRequest({ headers: { authorization: `Bearer ${slightlyAhead}` } } as Request)).not.toBeNull();
+
+    const farFuture = await new SignJWT({ kind: "native-access-v2" }).setProtectedHeader({ alg: "HS256" })
+      .setSubject(user.openId).setJti(id).setIssuedAt(nowSec + 60).setExpirationTime(nowSec + 960)
+      .sign(new TextEncoder().encode("test-only-session-secret"));
+    expect(await sdk.authenticateRequest({ headers: { authorization: `Bearer ${farFuture}` } } as Request)).toBeNull();
+  });
 });
 
 describe("native V1 retirement", () => {

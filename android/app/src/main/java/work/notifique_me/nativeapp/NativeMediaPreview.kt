@@ -90,6 +90,8 @@ import coil.size.Size
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import work.notifique_me.nativeapp.api.NativeMediaClient
 import work.notifique_me.nativeapp.api.NativeMediaPlayback
 import kotlin.math.abs
 
@@ -874,13 +876,52 @@ internal fun NativeInlineProtectedImagePreview(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var bitmap by remember(fileKey) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(fileKey) { mutableStateOf(NativeAuthenticatedMediaCache.cachedImageThumbnail(fileKey)) }
+    var loading by remember(fileKey) { mutableStateOf(false) }
 
     LaunchedEffect(fileKey) {
-        bitmap = NativeAuthenticatedMediaCache.loadImageThumbnail(context, fileKey)
+        if (bitmap?.takeUnless { it.isRecycled } != null) return@LaunchedEffect
+        if (BuildConfig.API_ORIGIN.isBlank() || !NativeMediaClient.isLikelyImagePreviewKey(fileKey)) {
+            loading = false
+            return@LaunchedEffect
+        }
+        if (!NativeAuthenticatedMediaCache.hasActiveSession(context)) {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        try {
+            bitmap = withTimeoutOrNull(18_000L) {
+                NativeAuthenticatedMediaCache.loadImageThumbnail(context, fileKey)
+            }
+        } finally {
+            loading = false
+        }
     }
 
-    val loaded = bitmap?.takeUnless { it.isRecycled } ?: return
+    val loaded = bitmap?.takeUnless { it.isRecycled }
+    if (loaded == null) {
+        if (!loading) return
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF0E1420))
+                .border(1.dp, Pwa.Border, RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                Text("Carregando imagem…", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        return
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -913,8 +954,9 @@ internal fun NativeInlineProtectedImagePreview(
 }
 
 /**
- * Inline real video thumbnail extracted from the authenticated /api/media stream via MediaMetadataRetriever.
- * Shows the actual video frame with Play badge + real duration pill; never uses a fake/stock image.
+ * Inline real video thumbnail extracted from the authenticated /api/media stream via MediaMetadataRetriever
+ * (with local bounded cache fallback for OEM devices). Shows the actual video frame with Play badge + real
+ * duration pill; never uses a fake/stock image.
  */
 @Composable
 internal fun NativeInlineProtectedVideoPreview(
@@ -924,13 +966,52 @@ internal fun NativeInlineProtectedVideoPreview(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var preview by remember(fileKey) { mutableStateOf<CachedVideoPreview?>(null) }
+    var preview by remember(fileKey) { mutableStateOf(NativeAuthenticatedMediaCache.cachedVideoThumbnail(fileKey)) }
+    var loading by remember(fileKey) { mutableStateOf(false) }
 
     LaunchedEffect(fileKey) {
-        preview = NativeAuthenticatedMediaCache.loadVideoThumbnail(context, fileKey)
+        if (preview?.takeUnless { it.bitmap.isRecycled } != null) return@LaunchedEffect
+        if (BuildConfig.API_ORIGIN.isBlank()) {
+            loading = false
+            return@LaunchedEffect
+        }
+        if (!NativeAuthenticatedMediaCache.hasActiveSession(context)) {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        try {
+            preview = withTimeoutOrNull(25_000L) {
+                NativeAuthenticatedMediaCache.loadVideoThumbnail(context, fileKey)
+            }
+        } finally {
+            loading = false
+        }
     }
 
-    val loaded = preview?.takeUnless { it.bitmap.isRecycled } ?: return
+    val loaded = preview?.takeUnless { it.bitmap.isRecycled }
+    if (loaded == null) {
+        if (!loading) return
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(160.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black)
+                .border(1.dp, Pwa.Border, RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                Text("Carregando prévia do vídeo…", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        return
+    }
     val durationLabel = remember(loaded.durationMs) { NativeVideoThumbnails.formatDuration(loaded.durationMs) }
 
     Box(

@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.security.SecureRandom
+import java.util.Base64
 
 /** Deliberately not a data class: generated toString must not expose credentials. */
 internal class NativeSession(
@@ -14,6 +16,7 @@ internal class NativeSession(
     val logoutPending: Boolean = false,
     val installationId: String? = null,
     val installationRevoked: Boolean = false,
+    val pendingRefreshAttemptId: String? = null,
 ) {
     init {
         require(accessToken.length in 1..8192 && accessToken.matches(Regex("[A-Za-z0-9._~-]+")))
@@ -21,12 +24,21 @@ internal class NativeSession(
         require(deviceToken == null || isOpaqueToken(deviceToken))
         require(accessExpiresAtMs > 0)
         require(installationId == null || runCatching { java.util.UUID.fromString(installationId).toString() == installationId }.getOrDefault(false))
+        require(pendingRefreshAttemptId == null || isOpaqueToken(pendingRefreshAttemptId))
     }
 
     override fun toString() = "NativeSession(redacted)"
 
     companion object {
-        private fun isOpaqueToken(value: String): Boolean =
+        private val secureRandom = SecureRandom()
+
+        fun generateOpaqueToken(): String {
+            val bytes = ByteArray(32)
+            secureRandom.nextBytes(bytes)
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        }
+
+        internal fun isOpaqueToken(value: String): Boolean =
             value.length == 43 && value.matches(Regex("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]"))
     }
 }
@@ -35,7 +47,7 @@ internal object SessionCodec {
     fun encode(session: NativeSession): ByteArray {
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use {
-            it.writeByte(4)
+            it.writeByte(5)
             it.writeUTF(session.accessToken)
             it.writeUTF(session.refreshToken)
             it.writeBoolean(session.deviceToken != null)
@@ -45,6 +57,8 @@ internal object SessionCodec {
             it.writeBoolean(session.installationId != null)
             session.installationId?.let(it::writeUTF)
             it.writeBoolean(session.installationRevoked)
+            it.writeBoolean(session.pendingRefreshAttemptId != null)
+            session.pendingRefreshAttemptId?.let(it::writeUTF)
         }
         return buffer.toByteArray()
     }
@@ -53,7 +67,7 @@ internal object SessionCodec {
         require(bytes.size in 1..32768)
         return DataInputStream(ByteArrayInputStream(bytes)).use {
             val version = it.readUnsignedByte()
-            require(version in 1..4)
+            require(version in 1..5)
             val access = it.readUTF()
             val refresh = it.readUTF()
             val device = if (it.readBoolean()) it.readUTF() else null
@@ -61,7 +75,10 @@ internal object SessionCodec {
             val pending = version >= 2 && it.readBoolean()
             val installation = if (version >= 3 && it.readBoolean()) it.readUTF() else null
             val installationRevoked = version >= 4 && it.readBoolean()
-            val result = NativeSession(access, refresh, device, expires, pending, installation, installationRevoked)
+            val pendingRefreshAttempt = if (version >= 5 && it.readBoolean()) it.readUTF() else null
+            val result = NativeSession(
+                access, refresh, device, expires, pending, installation, installationRevoked, pendingRefreshAttempt,
+            )
             require(it.read() == -1)
             result
         }

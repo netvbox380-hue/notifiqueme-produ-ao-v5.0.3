@@ -86,6 +86,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private val mutableState = MutableStateFlow<NativeInboxUiState>(NativeInboxUiState.Hidden)
     val state = mutableState.asStateFlow()
     private var busy = false
+    private var pendingRefresh = false
+    private var pendingAlertOnNew = false
     private val markReadQueue = NativeInboxReadQueue()
     private var generation = 0
     private var lastKnownMaxDeliveryId: Long? = null
@@ -114,6 +116,8 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         playbackJob?.cancel()
         playbackJob = null
         busy = false
+        pendingRefresh = false
+        pendingAlertOnNew = false
         lastKnownMaxDeliveryId = null
         markReadQueue.clear()
         mutableState.value = NativeInboxUiState.Hidden
@@ -124,8 +128,15 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
             mutableState.value = NativeInboxUiState.Failed("Servidor não configurado nesta versão.")
             return
         }
-        if (busy) return
+        if (busy) {
+            pendingRefresh = true
+            if (alertOnNew) pendingAlertOnNew = true
+            return
+        }
         busy = true
+        pendingRefresh = false
+        val effectiveAlertOnNew = alertOnNew || pendingAlertOnNew
+        pendingAlertOnNew = false
         val previous = mutableState.value as? NativeInboxUiState.Loaded
         mutableState.value = previous?.copy(isRefreshing = true, error = null) ?: NativeInboxUiState.Loading
         val requestGeneration = ++generation
@@ -177,7 +188,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 withContext(Dispatchers.IO) {
                     NativeInboxNotificationDispatcher.reconcileActiveAlerts(app, readIds, page.unreadCount)
                     NativeInboxSyncRunner.syncWatermarkFromForeground(app, currentMax)
-                    if (alertOnNew && previousMax != null) {
+                    if (effectiveAlertOnNew && previousMax != null) {
                         val newUnread = page.items.filter { !it.isRead && it.deliveryId > previousMax }
                         if (newUnread.isNotEmpty()) {
                             runCatching {
@@ -189,15 +200,32 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         }
                     }
                 }
-                mutableState.value = NativeInboxUiState.Loaded(
-                    items = page.items,
-                    unreadCount = page.unreadCount,
-                    nextOffset = page.nextOffset,
-                    announcement = snapshot.second.first,
-                    announcementError = snapshot.second.second,
-                    branding = snapshot.third.first,
-                    brandingError = snapshot.third.second,
-                )
+                val latestLoaded = mutableState.value as? NativeInboxUiState.Loaded
+                mutableState.value = if (latestLoaded != null) {
+                    // Preserve active fullscreen image preview, video/audio playback, attachments
+                    // modal, and referral dialog state across background/live inbox refreshes.
+                    latestLoaded.copy(
+                        items = page.items,
+                        unreadCount = page.unreadCount,
+                        nextOffset = page.nextOffset,
+                        isRefreshing = false,
+                        error = null,
+                        announcement = snapshot.second.first,
+                        announcementError = snapshot.second.second,
+                        branding = snapshot.third.first,
+                        brandingError = snapshot.third.second,
+                    )
+                } else {
+                    NativeInboxUiState.Loaded(
+                        items = page.items,
+                        unreadCount = page.unreadCount,
+                        nextOffset = page.nextOffset,
+                        announcement = snapshot.second.first,
+                        announcementError = snapshot.second.second,
+                        branding = snapshot.third.first,
+                        brandingError = snapshot.third.second,
+                    )
+                }
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 if (requestGeneration != generation) return@launch
@@ -210,11 +238,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                         ?: NativeInboxUiState.Failed(message)
                 }
             } finally {
-                if (requestGeneration == generation) {
-                    busy = false
-                    requestJob = null
-                    drainQueuedMarkReads()
-                }
+                if (requestGeneration == generation) finishBusyWork()
             }
         }
     }
@@ -254,11 +278,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     mutableState.value = latest.copy(isLoadingMore = false, error = friendlyMessage(error))
                 }
             } finally {
-                if (requestGeneration == generation) {
-                    busy = false
-                    requestJob = null
-                    drainQueuedMarkReads()
-                }
+                if (requestGeneration == generation) finishBusyWork()
             }
         }
     }
@@ -268,6 +288,21 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
         val current = mutableState.value as? NativeInboxUiState.Loaded ?: return
         if (current.items.none { it.deliveryId == deliveryId && !it.isRead }) return
         if (markReadQueue.enqueue(deliveryId)) drainQueuedMarkReads()
+    }
+
+    private fun finishBusyWork() {
+        busy = false
+        requestJob = null
+        if (pendingRefresh && mutableState.value !is NativeInboxUiState.SessionExpired) {
+            val shouldAlert = pendingAlertOnNew
+            pendingRefresh = false
+            pendingAlertOnNew = false
+            refresh(alertOnNew = shouldAlert)
+        } else {
+            pendingRefresh = false
+            pendingAlertOnNew = false
+            drainQueuedMarkReads()
+        }
     }
 
     private fun drainQueuedMarkReads() {
@@ -324,11 +359,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     }
                 } finally {
                     markReadQueue.complete(deliveryId)
-                    if (requestGeneration == generation) {
-                        busy = false
-                        requestJob = null
-                        drainQueuedMarkReads()
-                    }
+                    if (requestGeneration == generation) finishBusyWork()
                 }
             }
             return
@@ -376,11 +407,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     mutableState.value = latest.copy(messageActionError = friendlyMessage(error))
                 }
             } finally {
-                if (requestGeneration == generation) {
-                    busy = false
-                    requestJob = null
-                    drainQueuedMarkReads()
-                }
+                if (requestGeneration == generation) finishBusyWork()
             }
         }
     }
@@ -442,11 +469,7 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                     )
                 }
             } finally {
-                if (requestGeneration == generation) {
-                    busy = false
-                    requestJob = null
-                    drainQueuedMarkReads()
-                }
+                if (requestGeneration == generation) finishBusyWork()
             }
         }
     }
