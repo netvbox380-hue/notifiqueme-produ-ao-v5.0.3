@@ -161,4 +161,57 @@ pgDescribe("Native refresh transactions on PostgreSQL", () => {
     await revokeAuthSession(thirdSession.session.id, ids[0]);
     expect(await rotateNativeRefreshToken(thirdSession.refreshToken, allow, { clientRequestId: thirdAttempt })).toBeNull();
   }, 20000);
+
+  it("emits categorized, sanitized rejection reasons without leaking refresh tokens", async () => {
+    const db = await getDb();
+    const reasons: Array<{ reason: string; userId?: number; sessionRef?: string; hasClientRequestId: boolean; serverUptimeSec: number }> = [];
+    const onReject = (diag: any) => reasons.push(diag);
+
+    await rotateNativeRefreshToken("bad-short-token", allow, { onReject });
+    expect(reasons.at(-1)?.reason).toBe("invalid_token_format");
+
+    const unknownToken = newRefreshToken();
+    await rotateNativeRefreshToken(unknownToken, allow, { onReject });
+    expect(reasons.at(-1)?.reason).toBe("unknown_token");
+    expect(JSON.stringify(reasons.at(-1))).not.toContain(unknownToken);
+
+    const revoked = await createNativeRefreshSession(ids[0]);
+    await revokeAuthSession(revoked.session.id, ids[0]);
+    await rotateNativeRefreshToken(revoked.refreshToken, allow, { onReject });
+    expect(reasons.at(-1)).toMatchObject({ reason: "session_revoked", userId: ids[0] });
+    expect(JSON.stringify(reasons.at(-1))).not.toContain(revoked.refreshToken);
+    expect(JSON.stringify(reasons.at(-1))).not.toContain(revoked.session.id);
+
+    const expired = await createNativeRefreshSession(ids[0]);
+    await db.update(authSessions).set({ expiresAt: new Date(Date.now() - 60_000) }).where(eq(authSessions.id, expired.session.id));
+    await rotateNativeRefreshToken(expired.refreshToken, allow, { onReject });
+    expect(reasons.at(-1)).toMatchObject({ reason: "session_expired", userId: ids[0] });
+
+    const denied = await createNativeRefreshSession(ids[0]);
+    await rotateNativeRefreshToken(denied.refreshToken, async () => false, { onReject });
+    expect(reasons.at(-1)).toMatchObject({ reason: "authz_denied", userId: ids[0] });
+
+    const replayMiss = await createNativeRefreshSession(ids[0]);
+    const attemptA = newRefreshToken();
+    const attemptB = newRefreshToken();
+    expect(await rotateNativeRefreshToken(replayMiss.refreshToken, allow, { clientRequestId: attemptA })).not.toBeNull();
+    await rotateNativeRefreshToken(replayMiss.refreshToken, allow, { clientRequestId: attemptB, onReject });
+    expect(reasons.at(-1)).toMatchObject({
+      reason: "replay_recovery_miss",
+      userId: ids[0],
+      hasClientRequestId: true,
+    });
+    expect(typeof reasons.at(-1)?.serverUptimeSec).toBe("number");
+    expect(JSON.stringify(reasons.at(-1))).not.toContain(replayMiss.refreshToken);
+    expect(JSON.stringify(reasons.at(-1))).not.toContain(attemptB);
+
+    const replayNoId = await createNativeRefreshSession(ids[0]);
+    expect(await rotateNativeRefreshToken(replayNoId.refreshToken, allow)).not.toBeNull();
+    await rotateNativeRefreshToken(replayNoId.refreshToken, allow, { onReject });
+    expect(reasons.at(-1)).toMatchObject({
+      reason: "replay_no_client_request_id",
+      userId: ids[0],
+      hasClientRequestId: false,
+    });
+  }, 20000);
 });

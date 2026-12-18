@@ -135,28 +135,56 @@ async function signNativeAccessToken(openId: string, session: { id: string; expi
   return { accessToken, expiresIn: exp - now, tokenType: "Bearer" as const };
 }
 
+export type AuthFailureReason =
+  | "malformed_authorization_header"
+  | "missing_token"
+  | "jwt_expired"
+  | "jwt_invalid"
+  | "user_not_found"
+  | "session_revoked_or_expired"
+  | "device_claim_missing"
+  | "device_header_invalid"
+  | "device_hash_mismatch"
+  | "trusted_device_revoked";
+
+const authFailureByRequest = new WeakMap<object, { reason: AuthFailureReason; userId?: number }>();
+
+export function getAuthFailureDiagnostic(req: Request): { reason: AuthFailureReason; userId?: number } | undefined {
+  return authFailureByRequest.get(req);
+}
+
 /** Web cookies and native bearer tokens are intentionally different token classes. */
 async function authenticateRequest(req: Request) {
+  authFailureByRequest.delete(req);
+  const fail = (reason: AuthFailureReason, userId?: number) => {
+    authFailureByRequest.set(req, { reason, ...(userId !== undefined ? { userId } : {}) });
+    return null;
+  };
   const authorization = req.headers.authorization || "";
   const bearer = /^Bearer ([A-Za-z0-9._~-]+)$/.exec(authorization)?.[1];
   // An explicitly supplied invalid Authorization header must not fall back to a web cookie.
-  if (authorization && !bearer) return null;
+  if (authorization && !bearer) return fail("malformed_authorization_header");
   const isNative = Boolean(bearer);
   const token = bearer || parseCookieHeader(req.headers.cookie)[COOKIE_NAME];
-  if (!token) return null;
+  if (!token) return fail("missing_token");
   let verified: Awaited<ReturnType<typeof verifySessionToken>>;
   try {
     verified = await verifySessionToken(token, isNative ? "native-access-v2" : "web-session-v1");
-  } catch { return null; }
+  } catch (error: any) {
+    const code = String(error?.code || "");
+    return fail(code === "ERR_JWT_EXPIRED" ? "jwt_expired" : "jwt_invalid");
+  }
   const { openId, payload } = verified;
   const user = await getUserByOpenId(openId);
-  if (!user) return null;
+  if (!user) return fail("user_not_found");
   const session = await findActiveAuthSession(payload.jti!, user.id);
-  if (!session) return null;
+  if (!session) return fail("session_revoked_or_expired", user.id);
   if (payload.kind === "native-access-v2" && (payload.deviceHash || requiresDeviceProtection(user.role))) {
     const device = req.headers["x-native-device"];
-    if (typeof payload.deviceHash !== "string" || !validRefreshToken(device) ||
-        refreshHash(device) !== payload.deviceHash || !(await isTrustedDevice(user.id, device))) return null;
+    if (typeof payload.deviceHash !== "string") return fail("device_claim_missing", user.id);
+    if (!validRefreshToken(device)) return fail("device_header_invalid", user.id);
+    if (refreshHash(device) !== payload.deviceHash) return fail("device_hash_mismatch", user.id);
+    if (!(await isTrustedDevice(user.id, device))) return fail("trusted_device_revoked", user.id);
   }
   return { openId, user, sessionId: session.id };
 }

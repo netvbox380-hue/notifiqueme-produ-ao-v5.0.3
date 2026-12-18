@@ -261,4 +261,54 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
       .where(eq(nativeFcmTokens.installationId, logoutInstallation.id))).toHaveLength(0);
   }, 30000);
 
+  it("reports exact sanitized bindNativeFcmToken diagnostic reasons without leaking FCM tokens", async () => {
+    const db = await getDb();
+    const key = randomBytes(32);
+    const token = "ci-diag:" + randomUUID();
+    const diags: Array<{ reason: string; userId: number; tenantId?: number | null }> = [];
+    const onDiag = (d: any) => diags.push(d);
+
+    const s1 = await createNativeRefreshSession(ids[0]);
+    expect(await bindNativeFcmToken(s1.session.id, ids[0], token, key, async () => true, onDiag)).toBe("denied");
+    expect(diags.at(-1)).toMatchObject({ reason: "installation_not_found", userId: ids[0] });
+
+    await registerNativeInstallation(s1.session.id, ids[0]);
+    expect(await bindNativeFcmToken(s1.session.id, ids[0], token, key, async () => false, onDiag)).toBe("denied");
+    expect(diags.at(-1)).toMatchObject({ reason: "authorize_denied", userId: ids[0] });
+
+    // Tenant suspended -> tenant_inactive_or_expired
+    await db.update(tenants).set({ status: "suspended" }).where(eq(tenants.id, tenantIds[0]));
+    try {
+      expect(await bindNativeFcmToken(s1.session.id, ids[0], token, key, async () => true, onDiag)).toBe("denied");
+      expect(diags.at(-1)).toMatchObject({ reason: "tenant_inactive_or_expired", userId: ids[0], tenantId: tenantIds[0] });
+    } finally {
+      await db.update(tenants).set({ status: "active" }).where(eq(tenants.id, tenantIds[0]));
+    }
+
+    // User without tenant -> user_without_tenant
+    const [tenantless] = await db.insert(users).values({
+      openId: `ci-notenant-${randomUUID()}`,
+      role: "owner",
+      tenantId: null,
+    }).returning();
+    try {
+      const sOwner = await createNativeRefreshSession(tenantless.id);
+      await registerNativeInstallation(sOwner.session.id, tenantless.id);
+      expect(await bindNativeFcmToken(sOwner.session.id, tenantless.id, token, key, async () => true, onDiag)).toBe("denied");
+      expect(diags.at(-1)).toMatchObject({ reason: "user_without_tenant", userId: tenantless.id, tenantId: null });
+      await db.delete(authSessions).where(eq(authSessions.userId, tenantless.id));
+    } finally {
+      await db.delete(users).where(eq(users.id, tenantless.id));
+    }
+
+    // Bound -> installation_revoked
+    expect(await bindNativeFcmToken(s1.session.id, ids[0], token, key, async () => true, onDiag)).toBe("bound");
+    expect(diags.at(-1)).toMatchObject({ reason: "bound", userId: ids[0], tenantId: tenantIds[0] });
+    await revokeNativeInstallation(s1.session.id, ids[0]);
+    expect(await bindNativeFcmToken(s1.session.id, ids[0], token, key, async () => true, onDiag)).toBe("denied");
+    expect(diags.at(-1)).toMatchObject({ reason: "installation_revoked", userId: ids[0] });
+
+    expect(JSON.stringify(diags)).not.toContain(token);
+  }, 30000);
+
 });

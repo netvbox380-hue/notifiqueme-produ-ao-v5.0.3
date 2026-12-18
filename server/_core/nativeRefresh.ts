@@ -153,6 +153,32 @@ export async function createNativeRefreshSessionInTransaction(userId: number, tx
 
 export type RefreshTransaction = Parameters<Parameters<Awaited<ReturnType<typeof getDb>>["transaction"]>[0]>[0];
 
+export type NativeRefreshRejectReason =
+  | "invalid_token_format"
+  | "unknown_token"
+  | "session_missing"
+  | "session_revoked"
+  | "credential_missing"
+  | "replay_no_client_request_id"
+  | "replay_recovery_miss"
+  | "replay_replacement_already_used"
+  | "recovery_session_expired"
+  | "recovery_authz_denied"
+  | "session_expired"
+  | "authz_denied";
+
+export type NativeRefreshRejectDiagnostic = {
+  reason: NativeRefreshRejectReason;
+  userId?: number;
+  sessionRef?: string;
+  hasClientRequestId: boolean;
+  serverUptimeSec: number;
+};
+
+function shortSessionRef(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("hex").slice(0, 10);
+}
+
 /** Authorization must use the supplied transaction, not acquire another pooled connection.
  * The caller must lock any mutable authorization records it relies on.
  * Replay revocation must commit, even when current authorization is denied.
@@ -166,11 +192,25 @@ export type RefreshTransaction = Parameters<Parameters<Awaited<ReturnType<typeof
 export async function rotateNativeRefreshToken(
   token: unknown,
   authorize: (userId: number, tx: RefreshTransaction, deviceHash: string | null) => Promise<boolean>,
-  opts?: { clientRequestId?: unknown },
+  opts?: {
+    clientRequestId?: unknown;
+    onReject?: (diag: NativeRefreshRejectDiagnostic) => void;
+  },
 ) {
-  if (!validRefreshToken(token)) return null;
-  const hash = refreshHash(token);
   const clientRequestId = validRefreshToken(opts?.clientRequestId) ? opts.clientRequestId : null;
+  const emitReject = (reason: NativeRefreshRejectReason, session?: { id: string; userId: number }) => {
+    opts?.onReject?.({
+      reason,
+      ...(session ? { userId: session.userId, sessionRef: shortSessionRef(session.id) } : {}),
+      hasClientRequestId: Boolean(clientRequestId),
+      serverUptimeSec: Math.floor(process.uptime()),
+    });
+  };
+  if (!validRefreshToken(token)) {
+    emitReject("invalid_token_format");
+    return null;
+  }
+  const hash = refreshHash(token);
   const db = await getDb();
   let storedRecoveryKey: string | null = null;
   let storedSessionId: string | null = null;
@@ -178,17 +218,28 @@ export async function rotateNativeRefreshToken(
     return await db.transaction(async tx => {
       const [candidate] = await tx.select({ sessionId: nativeRefreshTokens.sessionId })
         .from(nativeRefreshTokens).where(eq(nativeRefreshTokens.tokenHash, hash)).limit(1);
-      if (!candidate) return null;
+      if (!candidate) {
+        emitReject("unknown_token");
+        return null;
+      }
       const [session] = await tx.select().from(authSessions)
         .where(eq(authSessions.id, candidate.sessionId)).for("update");
-      if (!session || session.revokedAt) {
-        if (session) evictNativeRefreshRecoveryBySession(session.id);
+      if (!session) {
+        emitReject("session_missing");
+        return null;
+      }
+      if (session.revokedAt) {
+        evictNativeRefreshRecoveryBySession(session.id);
+        emitReject("session_revoked", session);
         return null;
       }
       const [credential] = await tx.select().from(nativeRefreshTokens).where(and(
         eq(nativeRefreshTokens.tokenHash, hash), eq(nativeRefreshTokens.sessionId, session.id),
       )).limit(1);
-      if (!credential) return null;
+      if (!credential) {
+        emitReject("credential_missing", session);
+        return null;
+      }
 
       // Check wall-clock expiry after lock acquisition, and again after authorization.
       const active = async () => {
@@ -198,6 +249,9 @@ export async function rotateNativeRefreshToken(
       };
 
       if (credential.consumedAt) {
+        let replayReason: NativeRefreshRejectReason = clientRequestId
+          ? "replay_recovery_miss"
+          : "replay_no_client_request_id";
         if (clientRequestId) {
           const recovery = lookupPendingRefreshRecovery(hash, clientRequestId, session.id, session.userId);
           if (recovery) {
@@ -209,14 +263,27 @@ export async function rotateNativeRefreshToken(
               eq(nativeRefreshTokens.sessionId, session.id),
             )).limit(1);
             if (replacement && !replacement.consumedAt) {
-              if (!(await active()) || !(await authorize(session.userId, tx, replacement.deviceHash)) || !(await active())) {
+              if (!(await active())) {
                 evictNativeRefreshRecoveryBySession(session.id);
+                emitReject("recovery_session_expired", session);
+                return null;
+              }
+              if (!(await authorize(session.userId, tx, replacement.deviceHash))) {
+                evictNativeRefreshRecoveryBySession(session.id);
+                emitReject("recovery_authz_denied", session);
+                return null;
+              }
+              if (!(await active())) {
+                evictNativeRefreshRecoveryBySession(session.id);
+                emitReject("recovery_session_expired", session);
                 return null;
               }
               const nextRefreshToken = unsealRecoveryToken(recovery, hash);
               if (nextRefreshToken) {
                 return { session, refreshToken: nextRefreshToken, deviceHash: replacement.deviceHash, recovered: true as const };
               }
+            } else if (replacement?.consumedAt) {
+              replayReason = "replay_replacement_already_used";
             }
           }
         }
@@ -225,14 +292,32 @@ export async function rotateNativeRefreshToken(
         // Refresh-token replay revokes the session; release its FCM claim atomically too.
         await revokeNativeInstallationInTransaction(session.id, tx);
         evictNativeRefreshRecoveryBySession(session.id);
-        console.warn("[NativeAuth] refresh replay detected; session revoked", { userId: session.userId });
+        emitReject(replayReason, session);
+        console.warn("[NativeAuth] refresh replay detected; session revoked", {
+          userId: session.userId,
+          sessionRef: shortSessionRef(session.id),
+          reason: replayReason,
+          hasClientRequestId: Boolean(clientRequestId),
+          serverUptimeSec: Math.floor(process.uptime()),
+        });
         return null;
       }
 
       // The client presented the newest unconsumed token, proving any prior rotation succeeded.
       evictNativeRefreshRecoveryBySession(session.id);
 
-      if (!(await active()) || !(await authorize(session.userId, tx, credential.deviceHash)) || !(await active())) return null;
+      if (!(await active())) {
+        emitReject("session_expired", session);
+        return null;
+      }
+      if (!(await authorize(session.userId, tx, credential.deviceHash))) {
+        emitReject("authz_denied", session);
+        return null;
+      }
+      if (!(await active())) {
+        emitReject("session_expired", session);
+        return null;
+      }
       const refreshToken = newRefreshToken();
       const nextTokenHash = refreshHash(refreshToken);
       await tx.update(nativeRefreshTokens).set({ consumedAt: sql`clock_timestamp()` })

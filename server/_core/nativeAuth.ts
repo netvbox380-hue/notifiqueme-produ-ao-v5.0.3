@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { sdk } from "./sdk";
+import { sdk, getAuthFailureDiagnostic } from "./sdk";
 import { getUserByOpenId } from "../db";
 import { ensureTenantAccessOrThrow } from "./tenantAccess";
 import { isValidLoginIdOrEmail, isValidPassword, verifyPassword } from "./password";
@@ -9,7 +9,7 @@ import {
   ensureSecurityKey, generateDeviceToken, requiresDeviceProtection,
 } from "./deviceSecurity";
 import { revokeAuthSession } from "./authSessions";
-import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken } from "./nativeInstallations";
+import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken, type BindNativeFcmDiagnostic } from "./nativeInstallations";
 import { loadFcmVaultKey, validFcmToken } from "./nativeFcmVault";
 import { isNativeFcmTransportConfigured } from "./nativeFcmTransport";
 import { assertAuthenticatedAccess } from "./trpc";
@@ -17,7 +17,8 @@ import { getDb } from "../db";
 import { createNativeDeviceChallenge, lockNativeDeviceChallenge, consumeNativeDeviceChallenge } from "./nativeDeviceChallenge";
 import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import { users, tenants, trustedDevices, adminSecurity, securityEvents, deliveries, notifications } from "../../drizzle/schema";
-import { createNativeRefreshSessionInTransaction, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction } from "./nativeRefresh";
+import { createNativeRefreshSessionInTransaction, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction, type NativeRefreshRejectDiagnostic } from "./nativeRefresh";
+import { getSanitizedRequestMeta, updateRequestContext } from "./requestContext";
 
 const sendUnavailable = (res: Response) => res.status(503).json({ error: "Autenticação temporariamente indisponível" });
 
@@ -61,21 +62,58 @@ function authError(res: Response, error: any) {
   return sendUnavailable(res);
 }
 
-async function refreshAuthorization(userId: number, tx: RefreshTransaction, device: unknown, requireTrusted = true, boundDevice = false) {
+type RefreshAuthzDenyReason =
+  | "user_not_found"
+  | "tenant_not_found"
+  | "tenant_inactive"
+  | "tenant_subscription_expired"
+  | "device_token_invalid"
+  | "trusted_device_not_found_or_revoked"
+  | "device_hash_mismatch"
+  | "device_protection_required";
+
+async function refreshAuthorization(
+  userId: number,
+  tx: RefreshTransaction,
+  device: unknown,
+  requireTrusted = true,
+  boundDevice = false,
+  onDeny?: (reason: RefreshAuthzDenyReason) => void,
+) {
   const [user] = await tx.select().from(users).where(eq(users.id, userId)).for(requireTrusted ? "share" : "update");
-  if (!user) return null;
+  if (!user) {
+    onDeny?.("user_not_found");
+    return null;
+  }
   if (user.role !== "owner" && user.role !== "reseller" && user.tenantId) {
     const [tenant] = await tx.select({ status: tenants.status,
       expired: sql<boolean>`coalesce(${tenants.subscriptionExpiresAt} < (clock_timestamp() AT TIME ZONE 'UTC'), false)`
     }).from(tenants).where(eq(tenants.id, user.tenantId)).for("share");
-    if (!tenant || tenant.status !== "active" || tenant.expired) return null;
+    if (!tenant) {
+      onDeny?.("tenant_not_found");
+      return null;
+    }
+    if (tenant.status !== "active") {
+      onDeny?.("tenant_inactive");
+      return null;
+    }
+    if (tenant.expired) {
+      onDeny?.("tenant_subscription_expired");
+      return null;
+    }
   }
   if (requireTrusted && (requiresDeviceProtection(user.role) || boundDevice)) {
-    if (!validRefreshToken(device)) return null;
+    if (!validRefreshToken(device)) {
+      onDeny?.("device_token_invalid");
+      return null;
+    }
     const [trusted] = await tx.select({ id: trustedDevices.id }).from(trustedDevices)
       .where(and(eq(trustedDevices.userId, user.id), eq(trustedDevices.tokenHash, refreshHash(device)),
         isNull(trustedDevices.revokedAt))).for("share");
-    if (!trusted) return null;
+    if (!trusted) {
+      onDeny?.("trusted_device_not_found_or_revoked");
+      return null;
+    }
   }
   return user;
 }
@@ -173,21 +211,53 @@ export function registerNativeAuthRoutes(app: Express) {
       await assertRateLimit({ req, key: "native.auth.refresh", limit: 60, windowMs: 60000 });
       let openId = "";
       let denied = false;
+      let authzReason: RefreshAuthzDenyReason | undefined;
+      let rejectDiag: NativeRefreshRejectDiagnostic | undefined;
       const rotated = await rotateNativeRefreshToken(req.body?.refreshToken, async (id, tx, boundHash) => {
         const presented = req.headers["x-native-device"];
-        if (boundHash && (!validRefreshToken(presented) || refreshHash(presented) !== boundHash)) { denied = true; return false; }
-        const user = await refreshAuthorization(id, tx, presented, true, Boolean(boundHash));
-        if (user && requiresDeviceProtection(user.role) && !boundHash) { denied = true; return false; }
+        if (boundHash && (!validRefreshToken(presented) || refreshHash(presented) !== boundHash)) {
+          denied = true;
+          authzReason = validRefreshToken(presented) ? "device_hash_mismatch" : "device_token_invalid";
+          return false;
+        }
+        const user = await refreshAuthorization(id, tx, presented, true, Boolean(boundHash), (r) => {
+          authzReason = r;
+        });
+        if (user && requiresDeviceProtection(user.role) && !boundHash) {
+          denied = true;
+          authzReason = "device_protection_required";
+          return false;
+        }
         if (!user) { denied = true; return false; }
         openId = user.openId;
+        updateRequestContext({ userId: user.id, tenantId: user.tenantId ?? null });
         return true;
-      }, { clientRequestId: req.body?.clientRequestId });
+      }, {
+        clientRequestId: req.body?.clientRequestId,
+        onReject: (diag) => { rejectDiag = diag; },
+      });
       if (!rotated) {
-        console.warn("[NativeAuth] refresh rejected", { status: denied ? 403 : 401, hasClientRequestId: Boolean(req.body?.clientRequestId) });
+        if (rejectDiag?.userId !== undefined) {
+          updateRequestContext({ userId: rejectDiag.userId });
+        }
+        console.warn("[NativeAuth] refresh rejected", {
+          status: denied ? 403 : 401,
+          reason: rejectDiag?.reason ?? (denied ? "authz_denied" : "unknown"),
+          ...(authzReason ? { authzReason } : {}),
+          ...(rejectDiag?.userId !== undefined ? { userId: rejectDiag.userId } : {}),
+          ...(rejectDiag?.sessionRef ? { sessionRef: rejectDiag.sessionRef } : {}),
+          hasClientRequestId: Boolean(req.body?.clientRequestId),
+          hasDeviceHeader: Boolean(req.headers["x-native-device"]),
+          serverUptimeSec: rejectDiag?.serverUptimeSec ?? Math.floor(process.uptime()),
+          ...getSanitizedRequestMeta(),
+        });
         return res.status(denied ? 403 : 401).json({ error: "Renovação não autorizada" });
       }
       if (rotated.recovered) {
-        console.info("[NativeAuth] refresh recovered idempotently after lost response", { userId: rotated.session.userId });
+        console.info("[NativeAuth] refresh recovered idempotently after lost response", {
+          userId: rotated.session.userId,
+          ...getSanitizedRequestMeta(),
+        });
       }
       try {
         return res.status(200).json({ success: true,
@@ -204,7 +274,17 @@ export function registerNativeAuthRoutes(app: Express) {
       const token = bearer(req);
       if (!token) return res.status(401).json({ error: "Não autenticado" });
       const auth = await sdk.authenticateRequest(req);
-      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      if (!auth) {
+        const authDiag = getAuthFailureDiagnostic(req);
+        console.warn("[NativeAuth] bearer rejected", {
+          route: "/api/native/auth/me",
+          reason: authDiag?.reason ?? "unknown",
+          ...(authDiag?.userId !== undefined ? { userId: authDiag.userId } : {}),
+          ...getSanitizedRequestMeta(),
+        });
+        return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      }
+      updateRequestContext({ userId: auth.user.id, tenantId: auth.user.tenantId ?? null });
       await assertAuthenticatedAccess(auth.user as any, req as any);
       return res.status(200).json({ user: {
         id: auth.user.id, tenantId: auth.user.tenantId,
@@ -224,14 +304,43 @@ export function registerNativeAuthRoutes(app: Express) {
       await assertRateLimit({ req, key: "native.installation.register", limit: 60, windowMs: 60000 });
       if (!bearer(req)) return res.status(401).json({ error: "Não autenticado" });
       const auth = await sdk.authenticateRequest(req);
-      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      if (!auth) {
+        const authDiag = getAuthFailureDiagnostic(req);
+        console.warn("[NativeAuth] bearer rejected", {
+          route: "/api/native/auth/installation/register",
+          reason: authDiag?.reason ?? "unknown",
+          ...(authDiag?.userId !== undefined ? { userId: authDiag.userId } : {}),
+          ...getSanitizedRequestMeta(),
+        });
+        return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      }
+      updateRequestContext({ userId: auth.user.id, tenantId: auth.user.tenantId ?? null });
+      let authzReason: RefreshAuthzDenyReason | undefined;
       const registration = await registerNativeInstallation(auth.sessionId, auth.user.id, async (tx, boundHash) => {
         const device = req.headers["x-native-device"];
-        if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) return false;
-        const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash));
-        return Boolean(current && (!requiresDeviceProtection(current.role) || boundHash));
+        if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) {
+          authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
+          return false;
+        }
+        const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash), (r) => {
+          authzReason = r;
+        });
+        if (current && requiresDeviceProtection(current.role) && !boundHash) {
+          authzReason = "device_protection_required";
+          return false;
+        }
+        return Boolean(current);
       });
-      if (!registration) return res.status(403).json({ error: "Registro não autorizado" });
+      if (!registration) {
+        console.warn("[Native FCM] installation register denied", {
+          userId: auth.user.id,
+          role: auth.user.role,
+          tenantId: auth.user.tenantId ?? null,
+          ...(authzReason ? { authzReason } : {}),
+          ...getSanitizedRequestMeta(),
+        });
+        return res.status(403).json({ error: "Registro não autorizado" });
+      }
       return res.status(200).json({ success: true, installationId: registration.id, transportEnabled: nativeFcmAvailable() });
     } catch (error) { return authError(res, error); }
   });
@@ -241,27 +350,80 @@ export function registerNativeAuthRoutes(app: Express) {
       await assertRateLimit({ req, key: "native.installation.fcm", limit: 30, windowMs: 60000 });
       if (!bearer(req)) return res.status(401).json({ error: "Não autenticado" });
       const auth = await sdk.authenticateRequest(req);
-      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
-      if (!validFcmToken(req.body?.token)) return res.status(400).json({ error: "Token inválido" });
+      if (!auth) {
+        const authDiag = getAuthFailureDiagnostic(req);
+        console.warn("[NativeAuth] bearer rejected", {
+          route: "/api/native/auth/installation/fcm-token",
+          reason: authDiag?.reason ?? "unknown",
+          ...(authDiag?.userId !== undefined ? { userId: authDiag.userId } : {}),
+          ...getSanitizedRequestMeta(),
+        });
+        return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      }
+      updateRequestContext({ userId: auth.user.id, tenantId: auth.user.tenantId ?? null });
+      if (!validFcmToken(req.body?.token)) {
+        console.warn("[Native FCM] token bind rejected", {
+          userId: auth.user.id,
+          reason: "invalid_fcm_token_format",
+          ...getSanitizedRequestMeta(),
+        });
+        return res.status(400).json({ error: "Token inválido" });
+      }
       const key = loadFcmVaultKey();
-      if (!key) return sendUnavailable(res);
+      if (!key) {
+        console.warn("[Native FCM] token bind unavailable", {
+          userId: auth.user.id,
+          reason: "vault_key_unavailable",
+          ...getSanitizedRequestMeta(),
+        });
+        return sendUnavailable(res);
+      }
       try {
+        let authzReason: RefreshAuthzDenyReason | undefined;
+        let bindDiag: BindNativeFcmDiagnostic | undefined;
         const result = await bindNativeFcmToken(auth.sessionId, auth.user.id, req.body.token, key, async (tx, boundHash) => {
           const device = req.headers["x-native-device"];
-          if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) return false;
-          const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash));
-          return Boolean(current && (!requiresDeviceProtection(current.role) || boundHash));
-        });
+          if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) {
+            authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
+            return false;
+          }
+          const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash), (r) => {
+            authzReason = r;
+          });
+          if (current && requiresDeviceProtection(current.role) && !boundHash) {
+            authzReason = "device_protection_required";
+            return false;
+          }
+          return Boolean(current);
+        }, (diag) => { bindDiag = diag; });
         if (result === "conflict") {
-          console.info("[Native FCM] token bind conflict", { userId: auth.user.id });
+          console.info("[Native FCM] token bind conflict", {
+            userId: auth.user.id,
+            reason: bindDiag?.reason ?? "token_conflict",
+            ...getSanitizedRequestMeta(),
+          });
           return res.status(409).json({ error: "Renove a inscrição de notificações" });
         }
         if (result !== "bound") {
-          console.warn("[Native FCM] token bind denied", { userId: auth.user.id, result });
+          console.warn("[Native FCM] token bind denied", {
+            userId: auth.user.id,
+            role: auth.user.role,
+            tenantId: bindDiag?.tenantId ?? auth.user.tenantId ?? null,
+            result,
+            reason: bindDiag?.reason ?? "unknown",
+            ...(authzReason ? { authzReason } : {}),
+            hasDeviceHeader: Boolean(req.headers["x-native-device"]),
+            ...getSanitizedRequestMeta(),
+          });
           return res.status(403).json({ error: "Registro não autorizado" });
         }
         const transportEnabled = nativeFcmAvailable();
-        console.info("[Native FCM] token bound", { userId: auth.user.id, transportEnabled });
+        console.info("[Native FCM] token bound", {
+          userId: auth.user.id,
+          tenantId: bindDiag?.tenantId ?? auth.user.tenantId ?? null,
+          transportEnabled,
+          ...getSanitizedRequestMeta(),
+        });
         return res.status(200).json({ success: true, transportEnabled });
       } finally { key.fill(0); }
     } catch (error) { return authError(res, error); }
