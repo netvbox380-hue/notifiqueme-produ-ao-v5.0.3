@@ -183,23 +183,26 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
                 val page = snapshot.first
                 val currentMax = page.items.maxOfOrNull { it.deliveryId } ?: 0L
                 val readIds = page.items.filter { it.isRead }.mapTo(hashSetOf()) { it.deliveryId }
-                lastKnownMaxDeliveryId = maxOf(previousMax ?: 0L, currentMax)
                 val app = getApplication<Application>()
                 withContext(Dispatchers.IO) {
                     NativeInboxNotificationDispatcher.reconcileActiveAlerts(app, readIds, page.unreadCount)
-                    NativeInboxSyncRunner.syncWatermarkFromForeground(app, currentMax)
+                    // Publish newly received alerts before committing the foreground watermark.
+                    // If Android rejects publication or the dedup ledger cannot be persisted,
+                    // leave progress unchanged so this delivery remains eligible for retry.
                     if (effectiveAlertOnNew && previousMax != null) {
                         val newUnread = page.items.filter { !it.isRead && it.deliveryId > previousMax }
                         if (newUnread.isNotEmpty()) {
-                            runCatching {
-                                NativeInboxNotificationDispatcher.dispatch(
-                                    app,
-                                    NativeInboxPage(newUnread, page.unreadCount, null),
-                                )
-                            }
+                            NativeInboxNotificationDispatcher.dispatch(
+                                app,
+                                NativeInboxPage(newUnread, page.unreadCount, null),
+                            )
                         }
                     }
+                    // A failed progress write is also retryable: the notification ledger uses
+                    // stable delivery tags, so replay replaces an existing alert rather than duplicating it.
+                    NativeInboxSyncRunner.syncWatermarkFromForeground(app, currentMax)
                 }
+                lastKnownMaxDeliveryId = maxOf(previousMax ?: 0L, currentMax)
                 val latestLoaded = mutableState.value as? NativeInboxUiState.Loaded
                 mutableState.value = if (latestLoaded != null) {
                     // Preserve active fullscreen image preview, video/audio playback, attachments
