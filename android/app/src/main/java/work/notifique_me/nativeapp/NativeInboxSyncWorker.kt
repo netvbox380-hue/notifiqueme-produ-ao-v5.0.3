@@ -125,15 +125,15 @@ internal object NativeInboxSyncRunner {
             ?.takeUnless { it.logoutPending || it.installationRevoked } ?: return
         val installationId = session.installationId ?: return
         val store = SharedPreferencesNativeInboxProgressStore(context.applicationContext)
-        runCatching {
-            val current = store.read(installationId)
-            val nextWatermark = maxOf(current.watermark, maxDeliveryId)
-            if (!current.initialized || nextWatermark > current.watermark || current.scanActive) {
-                store.write(
-                    installationId,
-                    NativeInboxProgressState(initialized = true, watermark = nextWatermark),
-                )
-            }
+        // Storage failures must reach the caller. Advancing in-memory foreground state while
+        // silently losing this durable watermark would suppress the background recovery retry.
+        val current = store.read(installationId)
+        val nextWatermark = maxOf(current.watermark, maxDeliveryId)
+        if (!current.initialized || nextWatermark > current.watermark || current.scanActive) {
+            store.write(
+                installationId,
+                NativeInboxProgressState(initialized = true, watermark = nextWatermark),
+            )
         }
     }
 
