@@ -1,11 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { inArray, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import type { User } from "../../drizzle/schema";
-import { deliveries, groups, notifications, tenants, trustedDevices, users } from "../../drizzle/schema";
+import { deliveries, files, groups, notifications, tenants, trustedDevices, users } from "../../drizzle/schema";
 import { hashToken } from "../_core/deviceSecurity";
 import { jsonbParam } from "../_core/jsonb";
+import * as storageModule from "../storage";
 import { notificationsRouter } from "./notifications";
 
 const pgDescribe = process.env.NOTIFIQUEME_TEST_PG_URL ? describe : describe.skip;
@@ -216,6 +217,121 @@ pgDescribe("Notifications outbox global search on PostgreSQL", () => {
       if (deliveryIds.length) await db.delete(deliveries).where(inArray(deliveries.id, deliveryIds));
       if (notificationIds.length) await db.delete(notifications).where(inArray(notifications.id, notificationIds));
       if (groupIds.length) await db.delete(groups).where(inArray(groups.id, groupIds));
+      if (userIds.length) await db.delete(trustedDevices).where(inArray(trustedDevices.userId, userIds));
+      if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
+      if (tenantIds.length) await db.delete(tenants).where(inArray(tenants.id, tenantIds));
+    }
+  }, 60000);
+
+  it("returns raw imageUrl, attachments, delivery metrics and recipientLabel without invoking storageGet", async () => {
+    if (
+      process.env.NODE_ENV !== "test" ||
+      process.env.DATABASE_URL !== process.env.NOTIFIQUEME_TEST_PG_URL
+    ) {
+      throw new Error("Isolated test database required");
+    }
+
+    const db = await getDb();
+    const tenantIds: number[] = [];
+    const userIds: number[] = [];
+    const notificationIds: number[] = [];
+    const deliveryIds: number[] = [];
+    const fileIds: number[] = [];
+
+    try {
+      const [tenant] = await db.insert(tenants).values({
+        name: "CI List NoSign",
+        slug: `ci-list-nosign-${randomUUID()}`,
+      }).returning();
+      tenantIds.push(tenant.id);
+
+      const [admin] = await db.insert(users).values({
+        openId: `ci-list-admin-${randomUUID()}`,
+        name: "Admin List",
+        role: "admin",
+        tenantId: tenant.id,
+      }).returning();
+      userIds.push(admin.id);
+
+      const [recipient1] = await db.insert(users).values({
+        openId: `ci-list-u1-${randomUUID()}`,
+        name: "Maria Silva",
+        role: "user",
+        tenantId: tenant.id,
+        createdByAdminId: admin.id,
+      }).returning();
+      userIds.push(recipient1.id);
+
+      const [recipient2] = await db.insert(users).values({
+        openId: `ci-list-u2-${randomUUID()}`,
+        name: "Carlos Lima",
+        role: "user",
+        tenantId: tenant.id,
+        createdByAdminId: admin.id,
+      }).returning();
+      userIds.push(recipient2.id);
+
+      const fileKey = `uploads/${tenant.id}/${admin.id}/list-check-${randomUUID()}.jpg`;
+      const [notif] = await db.insert(notifications).values({
+        tenantId: tenant.id,
+        createdBy: admin.id,
+        title: "Aviso com mídia",
+        content: "Conteúdo com imagem",
+        targetType: "users",
+        targetIds: jsonbParam([recipient1.id, recipient2.id]),
+        imageUrl: fileKey,
+      }).returning();
+      notificationIds.push(notif.id);
+
+      const [fileRow] = await db.insert(files).values({
+        tenantId: tenant.id,
+        filename: "foto.jpg",
+        fileKey,
+        url: "",
+        mimeType: "image/jpeg",
+        fileSize: 2048,
+        uploadedBy: admin.id,
+        relatedNotificationId: notif.id,
+        isPublic: false,
+      }).returning();
+      fileIds.push(fileRow.id);
+
+      const insertedDeliveries = await db.insert(deliveries).values([
+        { tenantId: tenant.id, notificationId: notif.id, userId: recipient1.id, status: "delivered", isRead: true },
+        { tenantId: tenant.id, notificationId: notif.id, userId: recipient2.id, status: "failed", isRead: false },
+      ]).returning({ id: deliveries.id });
+      deliveryIds.push(...insertedDeliveries.map((d) => d.id));
+
+      const device = await trustedDeviceFor(db, admin.id);
+      const api = callerFor(admin, device);
+
+      const storageGetSpy = vi.spyOn(storageModule, "storageGet");
+      try {
+        const result = await api.list({ limit: 20, offset: 0 });
+        expect(storageGetSpy).not.toHaveBeenCalled();
+        expect(result.total).toBe(1);
+        expect(result.data).toHaveLength(1);
+        const item: any = result.data[0];
+        expect(item.id).toBe(notif.id);
+        expect(item.imageUrl).toBe(fileKey);
+        expect(item.delivered).toBe(2);
+        expect(item.read).toBe(1);
+        expect(item.failed).toBe(1);
+        expect(item.recipientLabel).toBe("2 destinatário(s)");
+        expect(item.attachments).toHaveLength(1);
+        expect(item.attachments[0]).toMatchObject({
+          id: fileRow.id,
+          fileKey,
+          url: fileKey,
+          mimeType: "image/jpeg",
+        });
+      } finally {
+        storageGetSpy.mockRestore();
+      }
+    } finally {
+      if (fileIds.length) await db.delete(files).where(inArray(files.id, fileIds));
+      if (deliveryIds.length) await db.delete(deliveries).where(inArray(deliveries.id, deliveryIds));
+      if (notificationIds.length) await db.delete(notifications).where(inArray(notifications.id, notificationIds));
       if (userIds.length) await db.delete(trustedDevices).where(inArray(trustedDevices.userId, userIds));
       if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
       if (tenantIds.length) await db.delete(tenants).where(inArray(tenants.id, tenantIds));

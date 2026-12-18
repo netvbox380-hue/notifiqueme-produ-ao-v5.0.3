@@ -16,7 +16,6 @@ import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { checkAndConsumeCredits, getTenantPlanLimits } from "../_core/credits";
 
-import { storageGet } from "../storage";
 import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { jsonbArrayExpr, jsonbParam } from "../_core/jsonb";
@@ -26,6 +25,7 @@ import { optionalMediaUrlSchema } from "../_core/mediaUrl";
 import { confirmAuthorizedUploadBatch, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 import { resolveRecipientIds } from "../_core/recipientScope";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
+import { getRequestContext, getSanitizedRequestMeta } from "../_core/requestContext";
 
 
 function requireTenant(ctx: any): number {
@@ -97,51 +97,6 @@ function normalizeStoredMedia(value?: string) {
 
   // ✅ se você quiser aceitar URL pública direta, mantém
   return value;
-}
-
-/**
- * ✅ Resolve imageUrl armazenado:
- * - se vier "uploads/..." => retorna URL (signed S3 / local)
- * - se vier URL normal => retorna como está
- */
-async function resolveStoredMediaUrl(value?: string): Promise<string | undefined> {
-  if (!value) return undefined;
-
-  if (!value.startsWith("uploads/")) return value;
-
-  try {
-    const { url } = await storageGet(value);
-    return url;
-  } catch {
-    return value;
-  }
-}
-
-/**
- * ✅ Resolve media em lote (com cache por fileKey)
- */
-async function resolveRowsMedia<T extends { imageUrl?: string | null }>(rows: T[]): Promise<T[]> {
-  const cache = new Map<string, Promise<string | undefined>>();
-
-  const getResolved = (v?: string | null) => {
-    const key = v ?? undefined;
-    if (!key) return Promise.resolve(undefined);
-
-    if (!key.startsWith("uploads/")) return Promise.resolve(key);
-
-    if (!cache.has(key)) cache.set(key, resolveStoredMediaUrl(key));
-    return cache.get(key)!;
-  };
-
-  return await Promise.all(
-    rows.map(async (r) => {
-      const resolved = await getResolved(r.imageUrl ?? undefined);
-      return {
-        ...r,
-        imageUrl: resolved ?? undefined,
-      };
-    })
-  );
 }
 
 async function attachFilesToNotifications<
@@ -306,12 +261,18 @@ export const notificationsRouter = router({
 
       const q = whereClauses.length ? base.where(and(...whereClauses)) : base;
 
+      const listStartedAt = Date.now();
       const dataRaw = await q
         .orderBy(sql`${notifications.createdAt} DESC`)
         .limit(input.limit)
         .offset(input.offset);
 
-      const dataBase = await resolveRowsMedia(dataRaw as any);
+      // Mantém imageUrl bruto (uploads/... ou URL externa) sem assinar URLs S3
+      // ociosas na listagem; mídia privada continua servida via /api/media.
+      const dataBase = (dataRaw as any[]).map((row) => ({
+        ...row,
+        imageUrl: row.imageUrl ?? undefined,
+      }));
 
       const dataWithAttachments = await attachFilesToNotifications(dataBase as any);
 
@@ -448,8 +409,20 @@ export const notificationsRouter = router({
       const totalQ = whereClauses.length ? totalBase.where(and(...whereClauses)) : totalBase;
 
       const totalRows = await totalQ;
+      const total = Number(totalRows?.[0]?.count ?? 0);
 
-      return { data, total: Number(totalRows?.[0]?.count ?? 0) };
+      if (getRequestContext()) {
+        console.info("[NOTIFICATIONS LIST]", {
+          rows: data.length,
+          total,
+          limit: input.limit,
+          offset: input.offset,
+          hasSearch: Boolean(searchTerm),
+          ...getSanitizedRequestMeta({ durationMs: Date.now() - listStartedAt }),
+        });
+      }
+
+      return { data, total };
     }),
 
   /**

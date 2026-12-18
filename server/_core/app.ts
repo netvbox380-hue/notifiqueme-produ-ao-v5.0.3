@@ -6,12 +6,13 @@ import { Readable } from "stream";
 import { getDb } from "../db";
 import { files, deliveries, notifications, tenants } from "../../drizzle/schema";
 import { and, eq } from "drizzle-orm";
-import { storageGet, storageHead, LOCAL_UPLOADS_DIR } from "../storage";
+import { getStorageMode, resolveLocalUploadUrl, storageGet, storageHead, LOCAL_UPLOADS_DIR } from "../storage";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { assertTenantInScopeOrThrow } from "./ownership";
 import { assertAuthenticatedAccess } from "./trpc";
 import { confirmLegacyPendingUpload } from "./uploadLifecycle";
 import { TRPCError } from "@trpc/server";
+import { getSanitizedRequestMeta, requestContextMiddleware, updateRequestContext } from "./requestContext";
 
 import { registerOAuthRoutes } from "./oauth";
 import { appRouter } from "../routers";
@@ -45,6 +46,7 @@ export async function createApp() {
   const proxyHops = process.env.TRUST_PROXY_HOPS ?? (process.env.RENDER === "true" ? "1" : "0");
   if (!/^\d+$/.test(proxyHops) || Number(proxyHops) > 5) throw new Error("Invalid TRUST_PROXY_HOPS");
   app.set("trust proxy", Number(proxyHops));
+  app.use(requestContextMiddleware);
 
   // Em produção, não deixa subir sem segredos
   if (ENV.isProduction) {
@@ -140,6 +142,10 @@ export async function createApp() {
       if (!ctx.user) {
         return res.status(401).json({ error: "Não autenticado" });
       }
+      updateRequestContext({
+        userId: ctx.user.id,
+        tenantId: ctx.user.tenantId ?? null,
+      });
       await assertAuthenticatedAccess(ctx.user, req);
 
       const fileKey = String(req.params[0] ? `uploads/${req.params[0]}` : req.query.fileKey || "").trim();
@@ -221,12 +227,16 @@ export async function createApp() {
         return res.status(404).json({ error: "Arquivo não encontrado" });
       }
 
-      const got = await storageGet(row.fileKey);
-
       res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("X-Content-Type-Options", "nosniff");
-      // Local delivery stays inside the authorized request, including Range/HEAD.
-      if (got.url.startsWith("/uploads/")) {
+
+      // Local delivery stays inside the authorized request, including Range/HEAD,
+      // without invoking S3 URL signing.
+      if (getStorageMode() === "local") {
+        const localUrl = resolveLocalUploadUrl(row.fileKey);
+        if (localUrl.startsWith("/uploads-unavailable/")) {
+          return res.status(412).json({ error: "Uploads locais indisponíveis no Netlify." });
+        }
         if (row.mimeType) res.setHeader("Content-Type", row.mimeType);
         return res.sendFile(row.fileKey.slice("uploads/".length), { root: LOCAL_UPLOADS_DIR, dotfiles: "deny", cacheControl: false }, error => {
           if (error && !res.headersSent) res.status((error as any).status === 404 ? 404 : 500).end();
@@ -234,12 +244,8 @@ export async function createApp() {
         });
       }
 
-      // bucket sem suporte local no netlify: retorna erro claro
-      if (got.url.startsWith("/uploads-unavailable/")) {
-        return res.status(412).json({ error: "Uploads locais indisponíveis no Netlify." });
-      }
-
-      // HEAD rápido para VideoView / MediaMetadataRetriever / navegadores sem baixar o vídeo inteiro do S3
+      // HEAD rápido para VideoView / MediaMetadataRetriever / navegadores:
+      // tratado ANTES de storageGet() para nunca assinar URL nem baixar objeto no S3.
       if (req.method === "HEAD") {
         try {
           const head = await storageHead(row.fileKey);
@@ -260,12 +266,23 @@ export async function createApp() {
         }
       }
 
+      // Somente GET em modo S3 assina a URL temporária e busca os bytes no bucket.
+      const got = await storageGet(row.fileKey);
+
       // proxy (S3 signed URL) com suporte a Range
       const headers: Record<string, string> = {};
       const range = req.headers.range;
       if (typeof range === "string" && range) headers["Range"] = range;
 
+      const s3FetchStartedAt = Date.now();
       const upstream = await fetch(got.url, { headers });
+      console.info("[STORAGE S3_GET]", {
+        key: row.fileKey,
+        mode: "s3",
+        status: upstream.status,
+        ranged: Boolean(headers["Range"]),
+        ...getSanitizedRequestMeta({ durationMs: Date.now() - s3FetchStartedAt }),
+      });
 
       res.status(upstream.status);
 

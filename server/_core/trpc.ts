@@ -5,6 +5,7 @@ import superjson from "superjson";
 import { createContext } from "./context";
 import { ensureTenantAccessOrThrow } from "./tenantAccess";
 import { DEVICE_COOKIE_NAME, isTrustedDevice, parseCookies, requiresDeviceProtection } from "./deviceSecurity";
+import { updateRequestContext } from "./requestContext";
 
 export type TrpcContext = inferAsyncReturnType<typeof createContext>;
 
@@ -18,8 +19,16 @@ const t = initTRPC.context<TrpcContext>().create({
   },
 });
 
+const withRequestContext = t.middleware(({ path, ctx, next }) => {
+  updateRequestContext({
+    procedure: path,
+    ...(ctx.user ? { userId: ctx.user.id, tenantId: ctx.user.tenantId ?? null } : {}),
+  });
+  return next();
+});
+
 export const router = t.router;
-export const publicProcedure = t.procedure;
+export const publicProcedure = t.procedure.use(withRequestContext);
 export const createCallerFactory = t.createCallerFactory;
 
 function requireUser(ctx: TrpcContext) {
@@ -55,7 +64,7 @@ export async function assertAuthenticatedAccess(
   }
 }
 
-export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
+export const protectedProcedure = publicProcedure.use(async ({ ctx, next }) => {
   let user;
   try {
     user = ctx.refreshAuth ? await ctx.refreshAuth() : ctx.user;
@@ -67,6 +76,7 @@ export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
     });
   }
   if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Não autenticado" });
+  updateRequestContext({ userId: user.id, tenantId: user.tenantId ?? null });
   await assertAuthenticatedAccess(user, ctx.req);
   return next({ ctx: { ...ctx, user } });
 });

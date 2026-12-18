@@ -40,6 +40,7 @@ vi.mock("@aws-sdk/s3-request-presigner", () => ({
 
 describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
   let storage: typeof import("./storage");
+  let requestContext: typeof import("./_core/requestContext");
 
   beforeEach(async () => {
     vi.resetModules();
@@ -55,6 +56,7 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     sendMock.mockReset();
     sendMock.mockResolvedValue({});
     getSignedUrlMock.mockResolvedValue("https://s3.invalid/presigned-test");
+    requestContext = await import("./_core/requestContext");
     storage = await import("./storage");
   });
 
@@ -79,7 +81,8 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     });
     expect(command.input.ACL).toBeUndefined();
     expect(getSignedUrlMock.mock.calls[0][2]).toEqual({ expiresIn: 900 });
-    expect(clients[0].instance.destroy).toHaveBeenCalledOnce();
+    expect(clients).toHaveLength(1);
+    expect(clients[0].instance.destroy).not.toHaveBeenCalled();
   });
 
   it("signs the create-only precondition when explicitly requested", async () => {
@@ -105,7 +108,66 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
       Key: "uploads/41/902/video-1.mp4",
     });
     expect(getSignedUrlMock.mock.calls[0][2]).toEqual({ expiresIn: 3600 });
-    expect(clients[0].instance.destroy).toHaveBeenCalledOnce();
+    expect(clients).toHaveLength(1);
+    expect(clients[0].instance.destroy).not.toHaveBeenCalled();
+  });
+
+  it("reuses a single S3Client singleton across multiple storage operations and logs unambiguously without leaking signed URLs", async () => {
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      sendMock
+        .mockResolvedValueOnce({ ContentLength: 512, ContentType: "image/jpeg" })
+        .mockResolvedValueOnce({ Body: { transformToByteArray: async () => new Uint8Array([1, 2, 3, 4]) } })
+        .mockResolvedValueOnce({});
+
+      await requestContext.runWithRequestContext(
+        {
+          requestId: "req-s3-singleton",
+          method: "GET",
+          route: "/api/media",
+          client: "android-native",
+          clientSurface: "android-native",
+          userId: 42,
+          tenantId: 7,
+          startedAtMs: Date.now(),
+        },
+        async () => {
+          await storage.storageGet("uploads/7/42/photo.jpg");
+          await storage.storageCreatePutUrl("uploads/7/42/upload.png", "image/png", 900);
+          await storage.storageHead("uploads/7/42/photo.jpg");
+          const bytes = await storage.storageReadBytes("uploads/7/42/photo.jpg");
+          expect(bytes.byteLength).toBe(4);
+          await storage.storageDelete("uploads/7/42/old.jpg");
+        },
+      );
+
+      expect(clients).toHaveLength(1);
+      expect(clients[0].instance.destroy).not.toHaveBeenCalled();
+
+      const tags = infoSpy.mock.calls.map((args) => args[0]);
+      expect(tags).toEqual([
+        "[STORAGE SIGN]",
+        "[STORAGE SIGN]",
+        "[STORAGE S3_HEAD]",
+        "[STORAGE S3_GET]",
+        "[STORAGE S3_DELETE]",
+      ]);
+      for (const [, payload] of infoSpy.mock.calls) {
+        expect(payload).toMatchObject({
+          requestId: "req-s3-singleton",
+          route: "/api/media",
+          client: "android-native",
+          userId: 42,
+          tenantId: 7,
+        });
+        const serialized = JSON.stringify(payload);
+        expect(serialized).not.toContain("presigned-test");
+        expect(serialized).not.toContain("ci-access-key");
+        expect(serialized).not.toContain("ci-secret-key");
+      }
+    } finally {
+      infoSpy.mockRestore();
+    }
   });
 
   it("writes the exact bytes and content type without making objects public", async () => {
@@ -129,7 +191,8 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     });
     expect(command.input.ACL).toBeUndefined();
     expect(getSignedUrlMock).toHaveBeenCalledTimes(1);
-    expect(client.destroy).toHaveBeenCalledOnce();
+    expect(clients).toHaveLength(1);
+    expect(client.destroy).not.toHaveBeenCalled();
   });
 
   it("reads the exact S3 object's actual size and MIME type", async () => {
@@ -145,7 +208,8 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
       Bucket: "notifiqueme-ci-private",
       Key: "uploads/41/902/confirmed.png",
     });
-    expect(clients[0].instance.destroy).toHaveBeenCalledOnce();
+    expect(clients).toHaveLength(1);
+    expect(clients[0].instance.destroy).not.toHaveBeenCalled();
   });
 
   it("propagates S3 not-found responses so the API cannot confirm a missing object", async () => {
@@ -158,7 +222,8 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
       name: "NotFound",
       $metadata: { httpStatusCode: 404 },
     });
-    expect(clients[0].instance.destroy).toHaveBeenCalledOnce();
+    expect(clients).toHaveLength(1);
+    expect(clients[0].instance.destroy).not.toHaveBeenCalled();
   });
 
   it("deletes only the exact object key requested", async () => {
@@ -170,7 +235,8 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
       Bucket: "notifiqueme-ci-private",
       Key: "uploads/41/902/old-file.png",
     });
-    expect(client.destroy).toHaveBeenCalledOnce();
+    expect(clients).toHaveLength(1);
+    expect(client.destroy).not.toHaveBeenCalled();
   });
 
   it("uses the standard AWS endpoint when no custom endpoint is configured", async () => {
@@ -190,7 +256,7 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     const client = clients[clients.length - 1];
     expect(client.config.endpoint).toBe("https://account.r2.cloudflarestorage.com");
     expect(client.config.forcePathStyle).toBe(true);
-    expect(client.instance.destroy).toHaveBeenCalledOnce();
+    expect(client.instance.destroy).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { adminOnlyProcedure, protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { deliveries, files, notifications, tenants } from "../../drizzle/schema";
-import { storageDelete, storageGet } from "../storage";
+import { storageDelete } from "../storage";
 import { and, eq, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { assertTenantInScopeOrThrow, getResellerIdForUser } from "../_core/ownership";
