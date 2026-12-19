@@ -502,7 +502,6 @@ private fun SendPanel(
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
 ) {
-    var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("normal") }
     var targetType by remember { mutableStateOf("all") }
@@ -591,7 +590,6 @@ private fun SendPanel(
 
     LaunchedEffect(data.successMessage) {
         if (data.successMessage != null) {
-            title = ""
             content = ""
             priority = "normal"
             targetType = "all"
@@ -625,7 +623,6 @@ private fun SendPanel(
             } else {
                 filteredTemplates.forEach { template ->
                     TemplateCard(template) {
-                        title = template.title
                         content = template.body
                         feedbackSegment = template.segment
                         templateOpen = false
@@ -634,13 +631,6 @@ private fun SendPanel(
                 }
             }
         }
-        OutlinedTextField(
-            value = title,
-            onValueChange = { title = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Título") },
-            singleLine = true,
-        )
         OutlinedTextField(
             value = content,
             onValueChange = { content = it },
@@ -885,7 +875,7 @@ private fun SendPanel(
         val sending = data.pendingAction == "send-notification"
         Button(
             onClick = { confirm = true },
-            enabled = !sending && !data.uploadPending && title.trim().isNotEmpty() && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
+            enabled = !sending && !data.uploadPending && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (sending) "Enviando…" else "Enviar mensagem") }
     }
@@ -962,7 +952,7 @@ private fun SendPanel(
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    onSend(title.trim(), content.trim(), targetType, selectedIds, feedbackSegment, data.attachments, priority)
+                    onSend(content.trim().lineSequence().first().take(120).ifBlank { "Nova mensagem" }, content.trim(), targetType, selectedIds, feedbackSegment, data.attachments, priority)
                 }) { Text("Enviar") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
