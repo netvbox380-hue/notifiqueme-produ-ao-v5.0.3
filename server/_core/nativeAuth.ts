@@ -472,20 +472,25 @@ export function registerNativeAuthRoutes(app: Express) {
       const auth = await sdk.authenticateRequest(req);
       if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
       updateRequestContext({ userId: auth.user.id, tenantId: auth.user.tenantId ?? null });
+      let authzReason: RefreshAuthzDenyReason | undefined;
       const result = await unbindNativeFcmToken(auth.sessionId, auth.user.id, async (tx, boundHash) => {
         const device = req.headers["x-native-device"];
         if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) {
           authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
+          authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
           return false;
         }
-        const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash));
+        const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash), (reason) => { authzReason = reason; });
         if (current && requiresDeviceProtection(current.role) && !boundHash) {
           authzReason = "device_protection_required";
           return false;
         }
         return Boolean(current);
       });
-      if (result !== "unbound") return res.status(403).json({ error: "Registro não autorizado" });
+      if (result !== "unbound") {
+        console.warn("[Native FCM] token unbind denied", { userId: auth.user.id, reason: authzReason ?? result, ...getSanitizedRequestMeta() });
+        return res.status(403).json({ error: "Registro não autorizado" });
+      }
       return res.status(200).json({ success: true });
     } catch (error) { return authError(res, error); }
   });
