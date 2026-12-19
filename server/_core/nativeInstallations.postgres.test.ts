@@ -5,7 +5,7 @@ import { authSessions, nativeInstallations, nativeFcmTokens, users, tenants, del
 import { getDb } from "../db";
 import { createAuthSession, revokeAuthSession } from "./authSessions";
 import { createNativeRefreshSession, revokeNativeRefreshSession, rotateNativeRefreshToken } from "./nativeRefresh";
-import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken } from "./nativeInstallations";
+import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken, unbindNativeFcmToken } from "./nativeInstallations";
 import { decryptFcmToken, fcmTokenHash } from "./nativeFcmVault";
 import { listNativeDispatchCandidates, admitNativeDispatch, pruneNativeDispatchCredential } from "./nativeFcmAdmission";
 
@@ -104,6 +104,22 @@ pgDescribe("Native installation persistence on PostgreSQL", () => {
     expect(await bindNativeFcmToken(winner.id, winner.userId, replacement, key, allow)).toBe("denied");
   }, 30000);
 
+
+  it("unbinds the provider token without revoking the installation and permits later rebind", async () => {
+    const db = await getDb();
+    const key = randomBytes(32);
+    const { session } = await createNativeRefreshSession(ids[0]);
+    const installation = (await registerNativeInstallation(session.id, ids[0]))!;
+    const token = "ci-unbind:" + randomUUID();
+    expect(await bindNativeFcmToken(session.id, ids[0], token, key, async () => true)).toBe("bound");
+    expect(await unbindNativeFcmToken(session.id, ids[0], async () => false)).toBe("denied");
+    expect(await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, installation.id))).toHaveLength(1);
+    expect(await unbindNativeFcmToken(session.id, ids[0], async () => true)).toBe("unbound");
+    const [stillActive] = await db.select().from(nativeInstallations).where(eq(nativeInstallations.id, installation.id));
+    expect(stillActive.revokedAt).toBeNull();
+    expect(await db.select().from(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, installation.id))).toHaveLength(0);
+    expect(await bindNativeFcmToken(session.id, ids[0], "ci-rebind:" + randomUUID(), key, async () => true)).toBe("bound");
+  }, 30000);
   it("releases the FCM token claim atomically on native logout and general session revocation", async () => {
     const db = await getDb();
     const key = randomBytes(32);
