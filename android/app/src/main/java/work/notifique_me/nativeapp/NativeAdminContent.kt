@@ -603,13 +603,25 @@ private fun SendPanel(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Nova mensagem", style = MaterialTheme.typography.titleLarge)
+        Text("MENSAGENS", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "O servidor valida escopo, créditos, deliveries e fila antes de aceitar o envio.",
+            "Envie notificações para usuários, grupos ou todos.",
             style = MaterialTheme.typography.bodySmall,
         )
-        OutlinedButton(onClick = { templateOpen = !templateOpen }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (templateOpen) "Ocultar modelos" else "Usar modelo")
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Nova mensagem", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "O servidor valida escopo, créditos, entregas e fila antes de aceitar o envio.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(onClick = { templateOpen = !templateOpen }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (templateOpen) "Ocultar modelos" else "Usar modelo")
+                }
+            }
         }
         if (templateOpen) {
             OutlinedTextField(
