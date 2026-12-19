@@ -1,6 +1,8 @@
 package work.notifique_me.nativeapp
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NotificationPermissionTest {
@@ -31,5 +33,24 @@ class NotificationPermissionTest {
     @Test fun android15DisabledInSettings() {
         assertEquals(NotificationPermissionState.BLOCKED,
             notificationPermissionState(35, false, true, true, false))
+    }
+
+    @Test fun fcmTransportRequiresRuntimePermissionOnAndroid13AndNewer() {
+        assertFalse(notificationTransportAllowed(33, true, false, true))
+        assertTrue(notificationTransportAllowed(33, true, true, true))
+    }
+
+    @Test fun fcmTransportRequiresAppNotificationsEnabledBeforeAndroid13Too() {
+        assertFalse(notificationTransportAllowed(32, false, false, true))
+        assertTrue(notificationTransportAllowed(32, true, false, true))
+    }
+
+    @Test fun fcmTransportRequiresAnEnabledNotificationChannel() {
+        assertFalse(notificationTransportAllowed(35, true, true, false))
+    }
+
+    @Test fun fcmTransportCanBeReenabledAfterPermissionIsGrantedAgain() {
+        assertFalse(notificationTransportAllowed(35, true, false, true))
+        assertTrue(notificationTransportAllowed(35, true, true, true))
     }
 }
