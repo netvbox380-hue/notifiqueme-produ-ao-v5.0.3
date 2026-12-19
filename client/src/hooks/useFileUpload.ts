@@ -196,11 +196,12 @@ export function useFileUpload() {
           }
 
           directPutCompleted = true;
-          if (!fileId) throw new Error("O servidor não retornou o identificador do upload");
           const confirmed = await confirmPutUploadMutation.mutateAsync({
-            fileId, fileKey, filename: file.name, mimeType: file.type, fileSize: file.size,
+            ...(fileId ? { fileId } : {}),
+            fileKey, filename: file.name, mimeType: file.type, fileSize: file.size,
           });
           const confirmedFileId = normalizeFileId((confirmed as any)?.fileId) ?? fileId;
+          if (!confirmedFileId) throw new Error("O servidor não confirmou o identificador do arquivo");
 
           // preview (signed GET) com o fileKey
           const urlRes = await utils.upload.getFileUrl.fetch({ fileKey });
