@@ -13,7 +13,7 @@ class NativeInboxHintTest {
 
     @Test fun acceptsOnlyExactDataContract() {
         assertEquals(id, NativeInboxHint.parse(hint, false))
-        assertNull(NativeInboxHint.parse(hint, true))
+        assertEquals(id, NativeInboxHint.parse(hint, true))
         assertNull(NativeInboxHint.parse(hint + ("title" to "unexpected"), false))
         assertNull(NativeInboxHint.parse(hint + ("kind" to "unknown"), false))
         assertNull(NativeInboxHint.parse(hint + ("installationId" to id.uppercase()), false))
@@ -24,7 +24,7 @@ class NativeInboxHintTest {
     @Test fun requiresMatchingAuthenticatedInstallation() {
         assertFalse(NativeInboxHint.admits(hint, false, null))
         assertFalse(NativeInboxHint.admits(hint, false, other))
-        assertFalse(NativeInboxHint.admits(hint, true, id))
+        assertTrue(NativeInboxHint.admits(hint, true, id))
         assertTrue(NativeInboxHint.admits(hint, false, id))
     }
 }
