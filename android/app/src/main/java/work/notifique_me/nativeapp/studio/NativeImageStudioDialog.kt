@@ -1343,6 +1343,7 @@ internal fun NativeImageStudioDialog(
                                         modifier = Modifier.fillMaxWidth(),
                                     ) { Text("Salvar na galeria do aparelho") }
                                 }
+                            }
                         }
                     }
                 }
