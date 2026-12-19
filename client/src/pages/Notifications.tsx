@@ -35,7 +35,7 @@ import { ImageStudioModal, type ImageStudioInitialSource, type PreparedStickerAt
 import type { StudioMode } from "@/components/studio/studioTypes";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { trpc } from "@/lib/trpc";
-import { BookOpen, ChevronLeft, Pencil, RotateCcw, Search, Send, Sparkles, Sticker, Trash2, X } from "lucide-react";
+import { BookOpen, ChevronLeft, Pencil, Paperclip, RotateCcw, Search, Send, Sparkles, Sticker, Trash2, X } from "lucide-react";
 import { useLocation } from "wouter";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -1408,58 +1408,52 @@ export default function Notifications() {
                   {/* Barra inferior no estilo mensageiro; lógica original preservada */}
                   <DialogFooterSticky className="m-0 shrink-0 border-t bg-background p-3 sm:p-4">
                     <div className="mx-auto flex w-full max-w-2xl items-end gap-2">
-                      <div className="flex shrink-0 items-center gap-1">
-                        <FileUploader
-                          tenantId={isOwner ? (tenantIdNum ?? undefined) : undefined}
-                          maxFiles={20}
-                          autoUpload
-                          compact
-                          onUploadComplete={(fileId, publicUrl, fileKey, meta) => {
-                            setAttachments((prev) => {
-                              if (prev.length >= 20) {
-                                toast.error("Máximo de 20 arquivos por mensagem.");
-                                return prev;
-                              }
-                              return [
-                                ...prev,
-                                {
-                                  fileId,
-                                  url: publicUrl,
-                                  fileKey,
-                                  localPreviewUrl: meta?.localPreviewUrl,
-                                  videoThumbnailUrl: meta?.videoThumbnailUrl,
-                                  durationSeconds: meta?.durationSeconds,
-                                  filename: meta?.filename,
-                                  mimeType: meta?.mimeType,
-                                  fileSize: meta?.fileSize,
-                                },
-                              ];
-                            });
-                            toast("Anexo enviado");
-                          }}
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          className="h-11 w-11 rounded-full"
-                          title="Abrir Estúdio de Edição e Composição"
-                          aria-label="Abrir Estúdio de Edição e Composição"
-                          onClick={() => openStudioForNew("photo")}
-                        >
-                          <Sparkles className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          className="h-11 w-11 rounded-full"
-                          title="Figurinhas pessoais e criador de figurinhas"
-                          aria-label="Figurinhas pessoais e criador de figurinhas"
-                          onClick={() => openStudioForNew("sticker")}
-                        >
-                          <Sticker className="h-4 w-4" />
-                        </Button>
+                      <div className="relative shrink-0">
+                        <details className="group relative">
+                          <summary
+                            className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-full border bg-background text-foreground transition hover:bg-muted [&::-webkit-details-marker]:hidden"
+                            aria-label="Adicionar mídia"
+                            title="Adicionar mídia"
+                          >
+                            <Paperclip className="h-5 w-5" />
+                          </summary>
+                          <div className="absolute bottom-14 left-0 z-50 min-w-56 space-y-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-xl">
+                            <div className="text-xs font-semibold text-muted-foreground">Adicionar ao compositor</div>
+                            <FileUploader
+                              tenantId={isOwner ? (tenantIdNum ?? undefined) : undefined}
+                              maxFiles={20}
+                              accept="video/*,audio/*"
+                              autoUpload
+                              compact
+                              onUploadComplete={(fileId, publicUrl, fileKey, meta) => {
+                                setAttachments((prev) => {
+                                  if (prev.length >= 20) {
+                                    toast.error("Máximo de 20 arquivos por mensagem.");
+                                    return prev;
+                                  }
+                                  return [...prev, {
+                                    fileId,
+                                    url: publicUrl,
+                                    fileKey,
+                                    localPreviewUrl: meta?.localPreviewUrl,
+                                    videoThumbnailUrl: meta?.videoThumbnailUrl,
+                                    durationSeconds: meta?.durationSeconds,
+                                    filename: meta?.filename,
+                                    mimeType: meta?.mimeType,
+                                    fileSize: meta?.fileSize,
+                                  }];
+                                });
+                                toast("Mídia enviada");
+                              }}
+                            />
+                            <Button type="button" variant="outline" className="w-full justify-start" onClick={() => openStudioForNew("photo")}>
+                              <Sparkles className="mr-2 h-4 w-4" /> Imagem e edição
+                            </Button>
+                            <Button type="button" variant="outline" className="w-full justify-start" onClick={() => openStudioForNew("sticker")}>
+                              <Sticker className="mr-2 h-4 w-4" /> Figurinhas
+                            </Button>
+                          </div>
+                        </details>
                       </div>
 
                       <div className="min-w-0 flex-1 rounded-2xl border bg-card px-3 py-1.5">
