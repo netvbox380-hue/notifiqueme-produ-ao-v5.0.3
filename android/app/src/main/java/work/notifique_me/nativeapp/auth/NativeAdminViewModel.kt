@@ -415,13 +415,14 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             created.optJSONObject("requiredHeaders")?.keys()?.forEach { key -> headers[key] = created.optJSONObject("requiredHeaders")!!.optString(key) }
             client.putBytes(created.getString("putUrl"), bytes, headers)
             directPutCompleted = true
-            client.mutation("upload.confirmPutUpload", JSONObject()
+            val confirmed = client.mutation("upload.confirmPutUpload", JSONObject()
                 .put("fileId", created.getLong("fileId"))
                 .put("fileKey", created.getString("fileKey"))
                 .put("filename", filename)
                 .put("mimeType", mimeType)
-                .put("fileSize", bytes.size))
-            return NativeAdminAttachment(created.getLong("fileId"), created.getString("fileKey"), filename, mimeType, bytes.size.toLong())
+                .put("fileSize", bytes.size)) as JSONObject
+            val confirmedFileId = confirmed.optLong("fileId", created.getLong("fileId"))
+            return NativeAdminAttachment(confirmedFileId, created.getString("fileKey"), filename, mimeType, bytes.size.toLong())
         } catch (error: Exception) {
             val canFallback = !directPutCompleted &&
                 !mimeType.startsWith("video/") &&
