@@ -339,7 +339,7 @@ export const uploadRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "O tamanho ou tipo do arquivo enviado não corresponde ao solicitado" });
       }
 
-      if (lifecycle) {
+      if (lifecycle?.state === "PENDING") {
         const now = new Date();
         const changed = await db.update(fileUploadLifecycle)
           .set({ state: "CONFIRMED", confirmedAt: now, updatedAt: now })
