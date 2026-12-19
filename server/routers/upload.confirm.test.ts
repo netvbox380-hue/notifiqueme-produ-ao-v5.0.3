@@ -152,6 +152,7 @@ describe("confirmPutUpload authorization and storage verification", () => {
   it("recovers missing upload metadata only after verifying the scoped S3 object", async () => {
     const recoveredRecord = {
       ...record,
+      id: 99,
       filename: "image.png",
       url: "",
       relatedNotificationId: null,
@@ -190,7 +191,7 @@ describe("confirmPutUpload authorization and storage verification", () => {
       filename: "image.png",
       mimeType: "image/png",
       fileSize: 4096,
-    })).resolves.toMatchObject({ success: true, fileId: 12, fileKey: record.fileKey });
+    })).resolves.toMatchObject({ success: true, fileId: 99, fileKey: record.fileKey });
 
     expect(tx.execute).toHaveBeenCalledOnce();
     expect(mocks.head).toHaveBeenCalledTimes(2);
