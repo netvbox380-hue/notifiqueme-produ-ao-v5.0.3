@@ -84,6 +84,13 @@ internal object NativeFcmDirectBinder {
         ) return NativeFcmBindOutcome.NOT_APPLICABLE
         return try {
             val messaging = FirebaseMessaging.getInstance()
+            if (!NativeNotificationChannels.isPermissionAndChannelReady(app)) {
+                // Stop automatic token generation and release the server-side token claim while
+                // preserving the authenticated installation and its Inbox synchronization.
+                messaging.isAutoInitEnabled = false
+                NativeFcmTokenBinder.unbind(app)
+                return NativeFcmBindOutcome.NOT_APPLICABLE
+            }
             messaging.isAutoInitEnabled = true
             val token = Tasks.await(messaging.token, FIREBASE_TOKEN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             try {
