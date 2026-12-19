@@ -146,6 +146,8 @@ class NativeImageStudioInstrumentationTest {
         compose.onNodeWithTag("studio-tab-text").performScrollTo().performClick()
         compose.waitForIdle()
         android.util.Log.i("StudioDiag", "S12 after-text-tab-idle")
+        compose.onNodeWithTag("studio-canvas-stage").assertExists()
+        compose.onNodeWithTag("studio-tool-panel").assertExists()
         android.util.Log.i("StudioDiag", "S12a before-add-text-query")
         val addTextButton = compose.onNodeWithText("Adicionar")
         addTextButton.performScrollTo().assertIsDisplayed()
@@ -157,7 +159,7 @@ class NativeImageStudioInstrumentationTest {
 
         android.util.Log.i("StudioDiag", "S13a before-attach-query")
         val attachButton = compose.onNodeWithText("Anexar")
-        attachButton.performScrollTo().assertIsDisplayed()
+        attachButton.assertIsDisplayed()
         android.util.Log.i("StudioDiag", "S13b attach-button-displayed")
         attachButton.performClick()
         android.util.Log.i("StudioDiag", "S14 after-attach-click")
