@@ -188,7 +188,7 @@ internal fun NativeImageStudioDialog(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val studioStageMaxHeight = (configuration.screenHeightDp.dp * 0.52f).coerceIn(220.dp, 520.dp)
+    val studioStageMaxHeight = (configuration.screenHeightDp.dp * 0.32f).coerceIn(160.dp, 320.dp)
     val scope = rememberCoroutineScope()
 
     val bitmapCache = remember { mutableStateMapOf<String, Bitmap>() }
@@ -476,6 +476,12 @@ internal fun NativeImageStudioDialog(
                                 })
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         PwaOutlineButton("Prévia", enabled = busyMessage == null, onClick = {
                             runExport(label = "Gerando pré-visualização…") { bytes, bmp, fmt ->
                                 val kb = if (bytes.size < 1024 * 1024) "${bytes.size / 1024} KB" else String.format("%.2f MB", bytes.size / (1024f * 1024f))
