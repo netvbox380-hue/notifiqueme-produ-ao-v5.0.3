@@ -5,37 +5,26 @@ import com.google.firebase.messaging.RemoteMessage
 import work.notifique_me.nativeapp.auth.KeystoreSessionStore
 
 /**
- * FCM carries an untrusted wake-up hint only; inbox data is fetched over an authenticated
- * connection. When woken in background/killed/locked states, runs an immediate bounded
- * sync inside FCM's high-priority wake window and falls back to expedited WorkManager on
- * transient failures. When foregrounded, wakes the live Inbox immediately.
+ * FCM carries a generic, non-sensitive notification plus an untrusted installation-bound
+ * wake-up hint. Legacy AndroidConfig lets the system display the generic alert in background;
+ * foreground callbacks wake the live Inbox. All message content is fetched only through the
+ * authenticated Inbox API and reconciled by expedited WorkManager.
  */
 class NativeMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val session = runCatching { KeystoreSessionStore(applicationContext).read() }.getOrNull()
             ?.takeUnless { it.logoutPending || it.installationRevoked } ?: return
-        if (!NativeInboxHint.admits(message.data, message.notification != null, session.installationId)) return
+        if (!NativeInboxHint.admits(message.data, session.installationId)) return
 
         runCatching { NativeNotificationChannels.ensure(applicationContext) }
 
         // Always wake any live foreground Inbox so open screens refresh and alert immediately.
         NativeInboxLiveEvents.emitInboxChanged()
 
-        if (NativeInboxProcessLifecycle.isForeground()) {
-            // Foreground Inbox refreshes via NativeInboxLiveEvents; also schedule background
-            // fallback in case the user backgrounds immediately before foreground refresh finishes.
-            runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
-            return
-        }
-
-        // Background / killed / locked screen: run authenticated sync immediately inside FCM's
-        // high-priority execution window instead of waiting for deferred WorkManager standby slots.
-        val outcome = runCatching {
-            NativeInboxSyncCoordinator.run { NativeInboxSyncRunner.run(applicationContext) }
-        }.getOrDefault(NativeInboxSyncOutcome.RETRY)
-        if (outcome == NativeInboxSyncOutcome.RETRY) {
-            runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
-        }
+        // Never fetch message content or perform network I/O in this callback. Android renders
+        // the generic notification in background; foreground Inbox refresh and authenticated
+        // reconciliation are handed to the live UI / expedited WorkManager.
+        runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
     }
 
     override fun onNewToken(token: String) {

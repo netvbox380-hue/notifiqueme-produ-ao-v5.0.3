@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -92,27 +93,27 @@ internal object NativeNotificationChannels {
         ensure(context)
         val displayTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "Notifique-me"
         val displayBody = body?.trim()?.takeIf { it.isNotEmpty() } ?: "Você tem um novo aviso."
-        val redacted = Notification.Builder(context, MESSAGES)
+        val redacted = NotificationCompat.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
             .setColor(BRAND_NAVY)
             .setContentTitle("Notifique-me")
             .setContentText("Abra o aplicativo para consultar seus avisos.")
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
-        val builder = Notification.Builder(context, MESSAGES)
+        val builder = NotificationCompat.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
             .setColor(BRAND_NAVY)
             .setContentTitle(displayTitle)
             .setContentText(displayBody)
             .setCategory(Notification.CATEGORY_MESSAGE)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(redacted)
             .setShowWhen(true)
             .setAutoCancel(true)
             .setNumber(unreadCount.coerceAtLeast(1))
             .setGroup(GROUP_MESSAGES)
         if (displayBody.length > 48) {
-            builder.setStyle(Notification.BigTextStyle().bigText(displayBody))
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
         }
         if (deliveryId != null) {
             require(deliveryId > 0)
@@ -149,25 +150,28 @@ internal object NativeNotificationChannels {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val label = if (count == 1) "1 mensagem não lida" else "$count mensagens não lidas"
-        val redacted = Notification.Builder(context, MESSAGES)
+        val redacted = NotificationCompat.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
             .setColor(BRAND_NAVY)
             .setContentTitle("Notifique-me")
             .setContentText("Abra o aplicativo para consultar seus avisos.")
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
-        return Notification.Builder(context, MESSAGES)
+        return NotificationCompat.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
             .setColor(BRAND_NAVY)
             .setContentTitle("Notifique-me")
             .setContentText(label)
             .setCategory(Notification.CATEGORY_MESSAGE)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(redacted)
             .setNumber(count)
             .setGroup(GROUP_MESSAGES)
             .setGroupSummary(true)
             .setOnlyAlertOnce(true)
+            // The summary is a badge/grouping aid, not a second audible alert.
+            // setOnlyAlertOnce alone does not silence the notification itself.
+            .setSilent(true)
             .setAutoCancel(true)
             .setContentIntent(openInbox)
             .build()
