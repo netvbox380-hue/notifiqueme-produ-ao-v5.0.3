@@ -182,6 +182,13 @@ describe("confirmPutUpload authorization and storage verification", () => {
         }),
       }),
       transaction: async (work: (transaction: any) => Promise<unknown>) => work(tx),
+      update: () => ({
+        set: () => ({
+          where: () => ({
+            returning: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      }),
     };
     mocks.getDb.mockResolvedValue(db);
 
