@@ -98,8 +98,12 @@ export class NativeFcmTransport {
       const response = await this.request("https://fcm.googleapis.com/v1/projects/" + this.config.projectId + "/messages:send", {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
         headers: { Authorization: "Bearer " + access, "Content-Type": "application/json" },
-        body: JSON.stringify({ message: { token, data: { kind: "inbox_changed", installationId },
-          android: { ttl: "86400s", priority: "HIGH", collapse_key: "inbox_changed" } } }),
+        body: JSON.stringify({ message: { token,
+          // Generic notification payload lets Android display a user-visible alert directly
+          // while the app is backgrounded; no message or tenant content leaves the Inbox API.
+          notification: { title: "Notifique-me", body: "Você tem um novo aviso. Abra o aplicativo para consultar." },
+          data: { kind: "inbox_changed", installationId },
+          android: { ttl: "300s", priority: "HIGH", collapse_key: "inbox_changed" } } }),
       });
       if (response.status === 401) {
         if (this.cached?.value === access) this.cached = undefined;
