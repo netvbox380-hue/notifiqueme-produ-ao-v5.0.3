@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -857,29 +858,53 @@ internal fun NativeImageStudioDialog(
                         }
 
                         NativeStudioTab.Text -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(
-                                    value = newTextDraft,
-                                    onValueChange = { newTextDraft = it },
-                                    label = { Text("Texto") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                PwaPrimaryButton("Adicionar", onClick = {
-                                    if (doc.layers.size >= STUDIO_MAX_LAYERS) {
-                                        errorBanner = "Limite de $STUDIO_MAX_LAYERS camadas atingido."
-                                    } else {
-                                        val txt = newTextDraft.trim().ifBlank { "Novo texto" }
-                                        val layer = StudioLayer.TextLayer(
-                                            id = "txt-${UUID.randomUUID().toString().take(8)}",
-                                            name = txt.take(24),
-                                            text = txt,
+                            val addTextLayer = {
+                                if (doc.layers.size >= STUDIO_MAX_LAYERS) {
+                                    errorBanner = "Limite de $STUDIO_MAX_LAYERS camadas atingido."
+                                } else {
+                                    val txt = newTextDraft.trim().ifBlank { "Novo texto" }
+                                    val layer = StudioLayer.TextLayer(
+                                        id = "txt-${UUID.randomUUID().toString().take(8)}",
+                                        name = txt.take(24),
+                                        text = txt,
+                                    )
+                                    commit { it.copy(layers = it.layers + layer) }
+                                    selectedLayerId = layer.id
+                                    drawActive = false
+                                }
+                            }
+                            // A 320dp, o OutlinedTextField mantém uma largura intrínseca
+                            // que empurrava "Adicionar" para fora da viewport quando ambos
+                            // eram colocados na mesma Row. O layout adapta-se à largura real
+                            // do diálogo, não à largura nominal da página hospedeira.
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                if (maxWidth < 420.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = newTextDraft,
+                                            onValueChange = { newTextDraft = it },
+                                            label = { Text("Texto") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
-                                        commit { it.copy(layers = it.layers + layer) }
-                                        selectedLayerId = layer.id
-                                        drawActive = false
+                                        PwaPrimaryButton(
+                                            "Adicionar",
+                                            onClick = addTextLayer,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
                                     }
-                                })
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(
+                                            value = newTextDraft,
+                                            onValueChange = { newTextDraft = it },
+                                            label = { Text("Texto") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        PwaPrimaryButton("Adicionar", onClick = addTextLayer)
+                                    }
+                                }
                             }
                             val textLayer = selectedLayer as? StudioLayer.TextLayer
                             if (textLayer != null) {
