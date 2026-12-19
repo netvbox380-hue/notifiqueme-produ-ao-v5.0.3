@@ -238,8 +238,8 @@ export const uploadRouter = router({
         const expectedPrefix = tenantId > 0 && uploaderId === Number(ctx.user.id)
           ? `uploads/${tenantId}/${ctx.user.id}/`
           : "";
-        if (!expectedPrefix || !input.fileKey.startsWith(expectedPrefix) ||
-            input.fileKey.includes("..") || input.fileKey.includes("\\\\") ||
+        if (!Number.isSafeInteger(tenantId) || tenantId <= 0 || !expectedPrefix || !input.fileKey.startsWith(expectedPrefix) ||
+            input.fileKey.includes("..") || input.fileKey.includes("\\") ||
             !allowedTypes.has(input.mimeType)) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Chave de upload fora do escopo autorizado" });
         }
