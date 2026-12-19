@@ -225,7 +225,6 @@ export function registerNativeAuthRoutes(app: Express) {
         });
         if (user && requiresDeviceProtection(user.role) && !boundHash) {
           denied = true;
-          authzReason = "device_protection_required";
           return false;
         }
         if (!user) { denied = true; return false; }
@@ -319,7 +318,6 @@ export function registerNativeAuthRoutes(app: Express) {
       const registration = await registerNativeInstallation(auth.sessionId, auth.user.id, async (tx, boundHash) => {
         const device = req.headers["x-native-device"];
         if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) {
-          authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
           return false;
         }
         const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash), (r) => {
@@ -474,16 +472,13 @@ export function registerNativeAuthRoutes(app: Express) {
       const auth = await sdk.authenticateRequest(req);
       if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
       updateRequestContext({ userId: auth.user.id, tenantId: auth.user.tenantId ?? null });
-      let authzReason: RefreshAuthzDenyReason | undefined;
       const result = await unbindNativeFcmToken(auth.sessionId, auth.user.id, async (tx, boundHash) => {
         const device = req.headers["x-native-device"];
         if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) {
           authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
           return false;
         }
-        const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash), (reason) => {
-          authzReason = reason;
-        });
+        const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash));
         if (current && requiresDeviceProtection(current.role) && !boundHash) {
           authzReason = "device_protection_required";
           return false;
