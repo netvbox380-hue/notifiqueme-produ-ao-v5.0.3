@@ -21,21 +21,12 @@ class NativeMessagingService : FirebaseMessagingService() {
         // Always wake any live foreground Inbox so open screens refresh and alert immediately.
         NativeInboxLiveEvents.emitInboxChanged()
 
-        if (NativeInboxProcessLifecycle.isForeground()) {
-            // Foreground Inbox refreshes via NativeInboxLiveEvents; also schedule background
-            // fallback in case the user backgrounds immediately before foreground refresh finishes.
-            runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
-            return
-        }
-
-        // Background / killed / locked screen: run authenticated sync immediately inside FCM's
-        // high-priority execution window instead of waiting for deferred WorkManager standby slots.
-        val outcome = runCatching {
-            NativeInboxSyncCoordinator.run { NativeInboxSyncRunner.run(applicationContext) }
-        }.getOrDefault(NativeInboxSyncOutcome.RETRY)
-        if (outcome == NativeInboxSyncOutcome.RETRY) {
-            runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
-        }
+        // Firebase gives onMessageReceived a short execution window. This payload is only
+        // an authenticated-installation-bound wake-up hint, not message content, so the service
+        // must not perform network reconciliation here. Hand off the authenticated Inbox fetch
+        // to expedited WorkManager and return; WorkManager owns the longer process lifecycle.
+        // In the foreground, the live Inbox also refreshes from NativeInboxLiveEvents.
+        runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
     }
 
     override fun onNewToken(token: String) {
