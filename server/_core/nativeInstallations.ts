@@ -190,3 +190,30 @@ export async function revokeNativeInstallation(sessionId: string, userId: number
     return true;
   });
 }
+
+/** Remove only the provider-token claim while keeping the authenticated installation active. */
+export async function unbindNativeFcmToken(
+  sessionId: string,
+  userId: number,
+  authorize: (tx: RefreshTransaction, boundHash: string | null) => Promise<boolean>,
+) {
+  const db = await getDb();
+  return db.transaction(async tx => {
+    const [session] = await tx.select({
+      id: authSessions.id, revokedAt: authSessions.revokedAt, expiresAt: authSessions.expiresAt,
+    }).from(authSessions)
+      .where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, userId)))
+      .for("update");
+    if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) return "denied" as const;
+    const [credential] = await tx.select({ deviceHash: nativeRefreshTokens.deviceHash })
+      .from(nativeRefreshTokens)
+      .where(and(eq(nativeRefreshTokens.sessionId, sessionId), isNull(nativeRefreshTokens.consumedAt)))
+      .limit(1);
+    if (!credential || !(await authorize(tx, credential.deviceHash))) return "denied" as const;
+    const [installation] = await tx.select({ id: nativeInstallations.id, revokedAt: nativeInstallations.revokedAt })
+      .from(nativeInstallations).where(eq(nativeInstallations.sessionId, sessionId)).for("update");
+    if (!installation || installation.revokedAt) return "denied" as const;
+    await tx.delete(nativeFcmTokens).where(eq(nativeFcmTokens.installationId, installation.id));
+    return "unbound" as const;
+  });
+}
