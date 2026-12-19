@@ -437,16 +437,35 @@ internal fun NativeImageStudioDialog(
                         modifier = Modifier.fillMaxWidth().background(Pwa.Card).padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Estúdio Visual", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (maxWidth < 540.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Estúdio Visual", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                TextButton(onClick = onDismiss, enabled = busyMessage == null) { Text("Fechar") }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 PwaOutlineButton("Desfazer", onClick = { history = history.undo() }, enabled = history.canUndo && busyMessage == null)
                                 PwaOutlineButton("Refazer", onClick = { history = history.redo() }, enabled = history.canRedo && busyMessage == null)
-                                TextButton(onClick = onDismiss, enabled = busyMessage == null) { Text("Fechar") }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Estúdio Visual", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    PwaOutlineButton("Desfazer", onClick = { history = history.undo() }, enabled = history.canUndo && busyMessage == null)
+                                    PwaOutlineButton("Refazer", onClick = { history = history.redo() }, enabled = history.canRedo && busyMessage == null)
+                                    TextButton(onClick = onDismiss, enabled = busyMessage == null) { Text("Fechar") }
+                                }
                             }
                         }
                         Row(

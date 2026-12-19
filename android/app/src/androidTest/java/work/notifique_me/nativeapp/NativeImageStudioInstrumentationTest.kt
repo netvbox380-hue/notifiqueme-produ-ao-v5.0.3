@@ -130,13 +130,21 @@ class NativeImageStudioInstrumentationTest {
         compose.onNodeWithText("Editar").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
+        val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
+        listOf("Estúdio Visual", "Fechar", "Desfazer", "Refazer", "Prévia", "Anexar").forEach { label ->
+            val headerNode = compose.onNodeWithText(label)
+            headerNode.assertIsDisplayed()
+            val bounds = headerNode.fetchSemanticsNode().boundsInRoot
+            assertTrue("$label deve ter bounds úteis", bounds.width > 0f && bounds.height > 0f)
+            assertTrue("$label deve estar dentro da janela", bounds.left >= dialogBounds.left && bounds.right <= dialogBounds.right)
+            assertTrue("$label deve estar dentro da janela", bounds.top >= dialogBounds.top && bounds.bottom <= dialogBounds.bottom)
+        }
         compose.onNodeWithTag("studio-tab-text").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("studio-canvas-stage").assertExists()
         compose.onNodeWithTag("studio-tool-panel").assertExists()
         val addTextButton = compose.onNodeWithText("Adicionar")
         addTextButton.performScrollTo().assertIsDisplayed()
-        val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
         val scrollBounds = compose.onNodeWithTag("studio-content-scroll").fetchSemanticsNode().boundsInRoot
         val addBounds = addTextButton.fetchSemanticsNode().boundsInRoot
         assertTrue("Adicionar deve ter área clicável", addBounds.width > 0f && addBounds.height > 0f)
