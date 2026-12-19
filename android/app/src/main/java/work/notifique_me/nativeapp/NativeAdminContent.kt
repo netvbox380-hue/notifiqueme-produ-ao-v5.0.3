@@ -514,6 +514,7 @@ private fun SendPanel(
     var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var studioInput by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
+    var mediaPickerOpen by remember { mutableStateOf(false) }
     var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     var previewVideoAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     val context = LocalContext.current
@@ -718,22 +719,11 @@ private fun SendPanel(
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
             PwaFlowRow {
-                PwaOutlineButton(
-                    "Adicionar arquivos",
-                    onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) },
-                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
-                )
-                PwaOutlineButton(
-                    "Estúdio visual",
-                    onClick = { studioInput = NativeStudioInitialInput(initialMode = StudioMode.Photo) },
+                PwaPrimaryButton(
+                    "Adicionar mídia",
+                    onClick = { mediaPickerOpen = true },
                     enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
                     modifier = Modifier.testTag("composer-open-studio"),
-                )
-                PwaOutlineButton(
-                    "Figurinhas",
-                    onClick = { studioInput = NativeStudioInitialInput(initialMode = StudioMode.Sticker) },
-                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
-                    modifier = Modifier.testTag("composer-open-stickers"),
                 )
             }
         }
@@ -878,6 +868,33 @@ private fun SendPanel(
             enabled = !sending && !data.uploadPending && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (sending) "Enviando…" else "Enviar mensagem") }
+    }
+
+    if (mediaPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { mediaPickerOpen = false },
+            title = { Text("Adicionar mídia") },
+            text = { Text("Escolha como deseja incluir conteúdo na mensagem.") },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            mediaPickerOpen = false
+                            studioInput = NativeStudioInitialInput(initialMode = StudioMode.Photo)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Imagem, edição ou figurinha") }
+                    OutlinedButton(
+                        onClick = {
+                            mediaPickerOpen = false
+                            picker.launch(arrayOf("video/*", "audio/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Vídeo ou áudio") }
+                    TextButton(onClick = { mediaPickerOpen = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancelar") }
+                }
+            },
+        )
     }
 
     // Integrated Native Image, Sticker & Composition Studio
