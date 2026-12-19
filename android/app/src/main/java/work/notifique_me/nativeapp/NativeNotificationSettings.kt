@@ -113,7 +113,7 @@ internal object NativeNotificationChannels {
             .setNumber(unreadCount.coerceAtLeast(1))
             .setGroup(GROUP_MESSAGES)
         if (displayBody.length > 48) {
-            builder.setStyle(Notification.BigTextStyle().bigText(displayBody))
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
         }
         if (deliveryId != null) {
             require(deliveryId > 0)
