@@ -2,7 +2,7 @@ import { z } from "zod";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { files, deliveries, notifications, fileUploadLifecycle } from "../../drizzle/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { storageCreatePutUrl, storagePut, storageHead, storageDelete } from "../storage";
 import { getTenantPlanLimits } from "../_core/credits";
@@ -204,7 +204,15 @@ export const uploadRouter = router({
     }),
 
   confirmPutUpload: protectedProcedure
-    .input(z.object({ fileId: z.number().int().positive() }))
+    .input(z.object({
+      fileId: z.number().int().positive().optional(),
+      fileKey: z.string().min(1).max(500).optional(),
+      filename: z.string().min(1).max(180).optional(),
+      mimeType: z.string().min(1).optional(),
+      fileSize: z.number().int().positive().optional(),
+    }).refine((value) => value.fileId !== undefined || value.fileKey !== undefined, {
+      message: "Informe fileId ou fileKey",
+    }))
     .mutation(async ({ ctx, input }) => {
       if (ctx.user.role !== "admin" && ctx.user.role !== "owner") {
         throw new TRPCError({ code: "FORBIDDEN", message: "Apenas admin/owner podem confirmar uploads" });
@@ -213,8 +221,77 @@ export const uploadRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco indisponível" });
 
-      const [row] = await db.select().from(files).where(eq(files.id, input.fileId)).limit(1);
+      let [row] = input.fileId
+        ? await db.select().from(files).where(eq(files.id, input.fileId)).limit(1)
+        : [];
+      if (!row && input.fileKey) {
+        [row] = await db.select().from(files).where(eq(files.fileKey, input.fileKey)).limit(1);
+      }
+
+      // A presigned PUT can finish even if its metadata row was removed by an
+      // interrupted deployment/cleanup race. Recover only when the caller can
+      // prove ownership of the exact tenant/user key and S3 confirms the bytes.
+      if (!row && input.fileKey && input.filename && input.mimeType && input.fileSize) {
+        const match = /^uploads\/(\d+)\/(\d+)\/([^/]+)$/.exec(input.fileKey);
+        const tenantId = match ? Number(match[1]) : 0;
+        const uploaderId = match ? Number(match[2]) : 0;
+        const expectedPrefix = tenantId > 0 && uploaderId === Number(ctx.user.id)
+          ? `uploads/${tenantId}/${ctx.user.id}/`
+          : "";
+        if (!expectedPrefix || !input.fileKey.startsWith(expectedPrefix) ||
+            input.fileKey.includes("..") || input.fileKey.includes("\\\\") ||
+            !allowedTypes.has(input.mimeType)) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Chave de upload fora do escopo autorizado" });
+        }
+        await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
+        let recoveredObject: Awaited<ReturnType<typeof storageHead>>;
+        try {
+          recoveredObject = await storageHead(input.fileKey);
+        } catch (error: any) {
+          const missing = error?.name === "NotFound" || error?.name === "NoSuchKey" ||
+            error?.$metadata?.httpStatusCode === 404;
+          if (missing) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O arquivo ainda não foi recebido pelo armazenamento" });
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível verificar o arquivo no armazenamento" });
+        }
+        const expectedMime = input.mimeType.split(";")[0].trim().toLowerCase();
+        const actualMime = String(recoveredObject.contentType || "").split(";")[0].trim().toLowerCase();
+        if (recoveredObject.size !== input.fileSize || actualMime !== expectedMime) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "O tamanho ou tipo do arquivo enviado não corresponde ao solicitado" });
+        }
+        const recovered = await db.transaction(async (tx: any) => {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${input.fileKey!}, 0))`);
+          const [existing] = await tx.select().from(files).where(eq(files.fileKey, input.fileKey!)).limit(1);
+          if (existing) return existing;
+          const now = new Date();
+          const [created] = await tx.insert(files).values({
+            tenantId,
+            filename: sanitizeFilename(input.filename!),
+            fileKey: input.fileKey!,
+            url: "",
+            mimeType: input.mimeType!,
+            fileSize: input.fileSize!,
+            uploadedBy: ctx.user.id,
+            uploadedAt: now,
+            relatedNotificationId: null,
+            isPublic: false,
+          } as any).returning();
+          if (!created) throw new Error("Upload metadata recovery returned no row");
+          await tx.insert(fileUploadLifecycle).values({
+            fileId: created.id,
+            state: "CONFIRMED",
+            createdAt: now,
+            expiresAt: now,
+            confirmedAt: now,
+            updatedAt: now,
+          });
+          return created;
+        });
+        row = recovered;
+      }
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Upload não encontrado" });
+      if (input.fileKey && row.fileKey !== input.fileKey) {
+        throw new TRPCError({ code: "CONFLICT", message: "O identificador e a chave do upload não correspondem" });
+      }
 
       await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));
       if (Number(row.uploadedBy) !== Number(ctx.user.id)) {
