@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadRouter } from "./upload";
-import { files, fileUploadLifecycle } from "../../drizzle/schema";
+import { files, fileUploadLifecycle, notifications } from "../../drizzle/schema";
 import type { TrpcContext } from "../_core/context";
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   find: vi.fn(),
   scope: vi.fn(),
   lifecycle: vi.fn(),
+  notification: vi.fn(),
   transition: vi.fn(),
   set: vi.fn(),
 }));
@@ -63,12 +64,13 @@ describe("confirmPutUpload authorization and storage verification", () => {
     mocks.head.mockResolvedValue({ size: 4096, contentType: "image/png", key: record.fileKey });
     mocks.scope.mockResolvedValue(undefined);
     mocks.lifecycle.mockResolvedValue([]);
+    mocks.notification.mockResolvedValue([{ id: 77 }]);
     mocks.transition.mockResolvedValue([{ fileId: 12 }]);
     mocks.set.mockReturnValue({ where: () => ({ returning: mocks.transition }) });
     mocks.remove.mockResolvedValue(undefined);
     mocks.removeRow.mockResolvedValue(undefined);
     mocks.getDb.mockResolvedValue({
-      select: () => ({ from: (table: unknown) => ({ where: () => ({ limit: table === files ? mocks.find : mocks.lifecycle }) }) }),
+      select: () => ({ from: (table: unknown) => ({ where: () => ({ limit: table === files ? mocks.find : table === notifications ? mocks.notification : mocks.lifecycle }) }) }),
       update: (table: unknown) => { expect(table).toBe(fileUploadLifecycle); return { set: mocks.set }; },
       delete: () => ({ where: mocks.removeRow }),
     });
@@ -160,6 +162,7 @@ describe("confirmPutUpload authorization and storage verification", () => {
     };
     mocks.find.mockResolvedValue([]);
     mocks.lifecycle.mockResolvedValue([{ state: "CONFIRMED" }]);
+    let recoveredValues: Record<string, unknown> | null = null;
     const tx = {
       execute: vi.fn().mockResolvedValue(undefined),
       select: () => ({
@@ -168,8 +171,9 @@ describe("confirmPutUpload authorization and storage verification", () => {
         }),
       }),
       insert: (table: unknown) => ({
-        values: vi.fn().mockReturnValue({
-          returning: vi.fn().mockResolvedValue(table === files ? [recoveredRecord] : []),
+        values: vi.fn((values: Record<string, unknown>) => {
+          if (table === files) recoveredValues = values;
+          return { returning: vi.fn().mockResolvedValue(table === files ? [recoveredRecord] : []) };
         }),
       }),
     };
@@ -198,8 +202,10 @@ describe("confirmPutUpload authorization and storage verification", () => {
       filename: "image.png",
       mimeType: "image/png",
       fileSize: 4096,
+      relatedNotificationId: 77,
     })).resolves.toMatchObject({ success: true, fileId: 99, fileKey: record.fileKey });
 
+    expect(recoveredValues).toMatchObject({ relatedNotificationId: 77 });
     expect(tx.execute).toHaveBeenCalledOnce();
     expect(mocks.head).toHaveBeenCalledTimes(2);
     expect(mocks.scope).toHaveBeenCalledWith(db, expect.anything(), 41);
