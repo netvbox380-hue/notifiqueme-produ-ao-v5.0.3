@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -95,7 +95,7 @@ class NativeNotificationsAndComposerTest {
             }
         }
 
-        compose.onNodeWithText("Título").assertDoesNotExist()
+        assertEquals(0, compose.onAllNodesWithText("Título").fetchSemanticsNodes().size)
 
         // 1. Default target "Todos (3)" reflects scoped recipients clearly.
         compose.onNodeWithText("Todos (3)").performScrollTo().assertIsDisplayed()
