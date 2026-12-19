@@ -198,6 +198,31 @@ describe("confirmPutUpload authorization and storage verification", () => {
     expect(mocks.scope).toHaveBeenCalledWith(db, expect.anything(), 41);
   });
 
+  it("refuses metadata recovery for another uploader's key before storage access", async () => {
+    mocks.find.mockResolvedValue([]);
+    await expect(caller("admin", 903).confirmPutUpload({
+      fileId: 12,
+      fileKey: record.fileKey,
+      filename: "image.png",
+      mimeType: "image/png",
+      fileSize: 4096,
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mocks.head).not.toHaveBeenCalled();
+  });
+
+  it("does not recreate metadata until the object exists in storage", async () => {
+    mocks.find.mockResolvedValue([]);
+    mocks.head.mockRejectedValueOnce({ name: "NotFound", $metadata: { httpStatusCode: 404 } });
+    await expect(caller().confirmPutUpload({
+      fileId: 12,
+      fileKey: record.fileKey,
+      filename: "image.png",
+      mimeType: "image/png",
+      fileSize: 4096,
+    })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mocks.head).toHaveBeenCalledOnce();
+  });
+
   it("rejects nonexistent metadata without querying storage", async () => {
     mocks.find.mockResolvedValueOnce([]);
     await expect(caller().confirmPutUpload({ fileId: 12 })).rejects.toMatchObject({ code: "NOT_FOUND" });
