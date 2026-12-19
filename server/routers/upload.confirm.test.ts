@@ -180,7 +180,7 @@ describe("confirmPutUpload authorization and storage verification", () => {
           }),
         }),
       }),
-      transaction: async (work: (tx: typeof tx) => Promise<unknown>) => work(tx),
+      transaction: async (work: (transaction: any) => Promise<unknown>) => work(tx),
     };
     mocks.getDb.mockResolvedValue(db);
 
