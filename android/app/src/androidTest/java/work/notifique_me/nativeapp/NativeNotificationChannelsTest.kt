@@ -33,6 +33,9 @@ class NativeNotificationChannelsTest {
         assertTrue(summary.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
         assertTrue(summary.flags and Notification.FLAG_INSISTENT == 0)
         assertTrue(summary.silent)
+        val individual = NativeNotificationChannels.buildMessageAlert(context, deliveryId = 42L)
+        assertEquals(NativeNotificationChannels.MESSAGES, individual.channelId)
+        assertFalse(individual.silent)
     }
 
     @Test fun actualAlertIsPrivateAndPublicVersionContainsOnlyGenericText() {
