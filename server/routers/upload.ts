@@ -228,9 +228,9 @@ export const uploadRouter = router({
         [row] = await db.select().from(files).where(eq(files.fileKey, input.fileKey)).limit(1);
       }
 
-      // A presigned PUT can finish even if its metadata row was removed by an
-      // interrupted deployment/cleanup race. Recover only when the caller can
-      // prove ownership of the exact tenant/user key and S3 confirms the bytes.
+      // A presigned PUT may reach storage while its metadata row is absent at
+      // confirmation time. Recover only when the caller proves ownership of
+      // the exact tenant/user key and S3 confirms the uploaded bytes.
       if (!row && input.fileKey && input.filename && input.mimeType && input.fileSize) {
         const match = /^uploads\/(\d+)\/(\d+)\/([^/]+)$/.exec(input.fileKey);
         const tenantId = match ? Number(match[1]) : 0;
