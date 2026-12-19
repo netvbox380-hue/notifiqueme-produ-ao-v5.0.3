@@ -32,6 +32,7 @@ class NativeNotificationsAndComposerAndroidTest {
             NativeAdminUser(12L, "Nubia Santos", "nubia", "nubia@test.com", null, emptyList(), 100, 1, 1, 0),
             NativeAdminUser(13L, "Gabriel Silva", "gabriel", "gabriel@test.com", null, emptyList(), 100, 1, 1, 0),
         )
+        var capturedTitle: String? = null
         var capturedType: String? = null
         var capturedIds: Set<Long>? = null
 
@@ -40,7 +41,8 @@ class NativeNotificationsAndComposerAndroidTest {
                 NativeComposerPage(
                     state = NativeAdminUiState.Loaded(NativeAdminUiData(users = users)),
                     onRefresh = {},
-                    onSend = { _, _, targetType, ids, _, _, _ ->
+                    onSend = { title, _, targetType, ids, _, _, _ ->
+                        capturedTitle = title
                         capturedType = targetType
                         capturedIds = ids
                     },
@@ -70,6 +72,7 @@ class NativeNotificationsAndComposerAndroidTest {
         compose.onNodeWithText("Enviar").performClick()
 
         compose.runOnIdle {
+            assertEquals("Corpo da mensagem", capturedTitle)
             assertEquals("users", capturedType)
             assertEquals(setOf(11L, 12L), capturedIds)
         }
