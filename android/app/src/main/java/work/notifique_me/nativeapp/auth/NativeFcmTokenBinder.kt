@@ -26,4 +26,17 @@ internal object NativeFcmTokenBinder {
             api.bindFcmToken(manager.refreshIfNeeded(activeSession.accessToken), token)
         }
     }
+    /** Removes the remote token claim without revoking the device installation. */
+    fun unbind(context: Context) {
+        val api = BuildConfig.API_ORIGIN.takeIf { it.isNotBlank() }?.let(::NativeAuthApi) ?: return
+        val manager = NativeSessionManager(api, KeystoreSessionStore(context.applicationContext))
+        val session = manager.current() ?: return
+        if (session.installationId == null || session.installationRevoked || session.logoutPending) return
+        try {
+            api.unbindFcmToken(manager.refreshIfNeeded())
+        } catch (error: NativeAuthException) {
+            if (!error.isUnauthorized) throw error
+            api.unbindFcmToken(manager.refreshIfNeeded(session.accessToken))
+        }
+    }
 }
