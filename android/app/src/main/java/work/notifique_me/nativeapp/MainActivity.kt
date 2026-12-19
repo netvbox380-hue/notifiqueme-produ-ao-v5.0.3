@@ -409,8 +409,6 @@ private fun NotifiqueMeApp(
         },
         notificationSettings = { canRegister, isRegistered ->
             NativeNotificationSettings(
-                onRegister = model::registerInstallation,
-                onRevoke = model::revokeInstallation,
                 canRegister = canRegister,
                 isRegistered = isRegistered,
                 onPermissionGranted = { model.ensureInstallationRegistered(forceTokenSync = true) },
