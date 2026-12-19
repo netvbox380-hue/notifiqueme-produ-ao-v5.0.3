@@ -2,6 +2,7 @@ package work.notifique_me.nativeapp.studio
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
