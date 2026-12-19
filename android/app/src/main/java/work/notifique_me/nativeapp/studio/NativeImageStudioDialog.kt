@@ -188,7 +188,7 @@ internal fun NativeImageStudioDialog(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val studioStageMaxHeight = (configuration.screenHeightDp.dp * 0.46f).coerceIn(180.dp, 420.dp)
+    val studioStageMaxHeight = (configuration.screenHeightDp.dp * 0.52f).coerceIn(220.dp, 520.dp)
     val scope = rememberCoroutineScope()
 
     val bitmapCache = remember { mutableStateMapOf<String, Bitmap>() }
