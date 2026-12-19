@@ -427,7 +427,7 @@ internal fun NativeImageStudioDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize().testTag("native-image-studio"),
+            modifier = Modifier.fillMaxSize().testTag("native-image-studio").onSizeChanged { android.util.Log.i("StudioDiag", "dialog-size=${it.width}x${it.height}") },
             color = Pwa.Background,
             contentColor = Pwa.Foreground,
         ) {
@@ -519,8 +519,9 @@ internal fun NativeImageStudioDialog(
                     CheckerboardBox(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 180.dp, max = studioStageMaxHeight)
+                             .heightIn(min = 180.dp, max = studioStageMaxHeight)
                             .aspectRatio(stageRatio, matchHeightConstraintsFirst = true)
+                            .testTag("studio-canvas-stage")
                             .border(1.dp, Pwa.Border)
                             .onSizeChanged { canvasBoxSize = it }
                             .pointerInput(eyedropperActive, previewBitmap) {
@@ -697,6 +698,8 @@ internal fun NativeImageStudioDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .testTag("studio-tool-panel")
+                        .onSizeChanged { android.util.Log.i("StudioDiag", "tool-panel-size=${it.width}x${it.height}") }
                         .verticalScroll(rememberScrollState())
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
