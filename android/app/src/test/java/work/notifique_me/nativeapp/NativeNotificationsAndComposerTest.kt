@@ -72,6 +72,7 @@ class NativeNotificationsAndComposerTest {
             NativeAdminUser(2L, "Nubia Silva", "nubia", "nubia@test.com", null, emptyList(), 100, 1, 1, 0),
             NativeAdminUser(3L, "Gabriel Souza", "gabriel", "gabriel@test.com", null, emptyList(), 100, 1, 1, 0),
         )
+        var sentTitle: String? = null
         var sentTargetType: String? = null
         var sentIds: Set<Long>? = null
 
@@ -80,7 +81,8 @@ class NativeNotificationsAndComposerTest {
                 NativeComposerPage(
                     state = NativeAdminUiState.Loaded(NativeAdminUiData(users = users)),
                     onRefresh = {},
-                    onSend = { _, _, targetType, ids, _, _, _ ->
+                    onSend = { title, _, targetType, ids, _, _, _ ->
+                        sentTitle = title
                         sentTargetType = targetType
                         sentIds = ids
                     },
@@ -120,6 +122,7 @@ class NativeNotificationsAndComposerTest {
         compose.onNodeWithText("Enviar").performClick()
 
         compose.runOnIdle {
+            assertEquals("Mensagem enviada para todos", sentTitle)
             assertEquals("all", sentTargetType)
             assertEquals(emptySet<Long>(), sentIds)
         }
