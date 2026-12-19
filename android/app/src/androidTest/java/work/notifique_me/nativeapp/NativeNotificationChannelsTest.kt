@@ -26,6 +26,15 @@ class NativeNotificationChannelsTest {
         assertEquals(1, manager.notificationChannels.count { it.id == NativeNotificationChannels.MESSAGES })
     }
 
+    @Test fun groupSummaryIsExplicitlySilentWhileIndividualAlertsRemainAudible() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val summary = NativeNotificationChannels.buildSummaryNotification(context, 2)
+        assertEquals(NativeNotificationChannels.MESSAGES, summary.channelId)
+        assertTrue(summary.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertTrue(summary.flags and Notification.FLAG_INSISTENT == 0)
+        assertTrue(summary.silent)
+    }
+
     @Test fun actualAlertIsPrivateAndPublicVersionContainsOnlyGenericText() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val alert = NativeNotificationChannels.buildMessageAlert(context)
