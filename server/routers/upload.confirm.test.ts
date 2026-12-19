@@ -149,6 +149,54 @@ describe("confirmPutUpload authorization and storage verification", () => {
     expect(mocks.removeRow).not.toHaveBeenCalled();
   });
 
+  it("recovers missing upload metadata only after verifying the scoped S3 object", async () => {
+    const recoveredRecord = {
+      ...record,
+      filename: "image.png",
+      url: "",
+      relatedNotificationId: null,
+      isPublic: false,
+    };
+    mocks.find.mockResolvedValue([]);
+    mocks.lifecycle.mockResolvedValue([{ state: "CONFIRMED" }]);
+    const tx = {
+      execute: vi.fn().mockResolvedValue(undefined),
+      select: () => ({
+        from: () => ({
+          where: () => ({ limit: vi.fn().mockResolvedValue([]) }),
+        }),
+      }),
+      insert: (table: unknown) => ({
+        values: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue(table === files ? [recoveredRecord] : []),
+        }),
+      }),
+    };
+    const db = {
+      select: () => ({
+        from: (table: unknown) => ({
+          where: () => ({
+            limit: table === files ? mocks.find : mocks.lifecycle,
+          }),
+        }),
+      }),
+      transaction: async (work: (tx: typeof tx) => Promise<unknown>) => work(tx),
+    };
+    mocks.getDb.mockResolvedValue(db);
+
+    await expect(caller().confirmPutUpload({
+      fileId: 12,
+      fileKey: record.fileKey,
+      filename: "image.png",
+      mimeType: "image/png",
+      fileSize: 4096,
+    })).resolves.toMatchObject({ success: true, fileId: 12, fileKey: record.fileKey });
+
+    expect(tx.execute).toHaveBeenCalledOnce();
+    expect(mocks.head).toHaveBeenCalledTimes(2);
+    expect(mocks.scope).toHaveBeenCalledWith(db, expect.anything(), 41);
+  });
+
   it("rejects nonexistent metadata without querying storage", async () => {
     mocks.find.mockResolvedValueOnce([]);
     await expect(caller().confirmPutUpload({ fileId: 12 })).rejects.toMatchObject({ code: "NOT_FOUND" });
