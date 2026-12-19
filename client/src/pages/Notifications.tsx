@@ -229,7 +229,6 @@ export default function Notifications() {
     onError: (err) => toast(err.message || "Falha ao limpar"),
   });
 
-  const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [targetType, setTargetType] = useState<"all" | "users" | "groups">("all");
   const [targetIds, setTargetIds] = useState<number[]>([]);
@@ -251,7 +250,6 @@ export default function Notifications() {
   }, [templatesQuery.data, templateSearch]);
 
   const applyTemplate = (template: any) => {
-    setTitle(String(template.title || ""));
     setContent(String(template.body || ""));
     if (!isOwner && template.segment) setFeedbackSegment(String(template.segment));
     setTemplatePickerOpen(false);
@@ -525,7 +523,6 @@ export default function Notifications() {
       );
       setOpen(false);
       if (pageLocation === "/messages") navigate("/conversations");
-      setTitle("");
       setContent("");
       setTargetType("all");
       setTargetIds([]);
@@ -549,14 +546,14 @@ export default function Notifications() {
   }
 
   function canSend() {
-    if (!title.trim() || !content.trim()) return false;
+    if (!content.trim()) return false;
     if (targetType === "all") return true;
     return targetIds.length > 0;
   }
 
   function handleSend() {
     if (!canSend()) {
-      toast(targetType === "all" ? "Preencha título e mensagem" : "Selecione pelo menos um destino");
+      toast(targetType === "all" ? "Escreva a mensagem" : "Selecione pelo menos um destino");
       return;
     }
 
@@ -570,7 +567,7 @@ export default function Notifications() {
 
     send.mutate({
       tenantId: isOwner ? (tenantIdNum ?? undefined) : undefined,
-      title: title.trim(),
+      title: content.trim().split(/\r?\n/)[0].slice(0, 120) || "Nova mensagem",
       content: content.trim(),
       targetType,
       audience: isOwner ? "admins" : "users",
@@ -1283,17 +1280,6 @@ export default function Notifications() {
                         ) : null}
                       </div>
 
-                      {/* Assunto aparece como uma mensagem de preparação, sem alterar o payload */}
-                      <div className="ml-auto w-[92%] max-w-xl rounded-2xl rounded-br-md border bg-card p-3 shadow-sm">
-                        <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Título</div>
-                        <Input
-                          placeholder="Título da mensagem"
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                          className="border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
-                        />
-                      </div>
-
                       {attachments.length ? (
                         <div className="ml-auto w-[92%] max-w-xl rounded-2xl rounded-br-md border bg-card p-3 shadow-sm" onClick={(e) => e.stopPropagation()}>
                           <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
@@ -1323,7 +1309,7 @@ export default function Notifications() {
                                     >
                                       <img
                                         src={thumbSrc}
-                                        alt={a.filename || title || "Anexo"}
+                                        alt={a.filename || "Anexo"}
                                         className="h-full w-full object-contain"
                                       />
                                       {a.isEdited || a.isSticker ? (
@@ -1364,7 +1350,7 @@ export default function Notifications() {
                                       ) : null}
                                     </button>
                                   ) : (
-                                    <MediaViewer url={String(a.fileKey || a.url)} title={a.filename || title || "Anexo"} />
+                                    <MediaViewer url={String(a.fileKey || a.url)} title={a.filename || "Anexo"} />
                                   )}
                                   {a.filename ? (
                                     <div className="mt-1 truncate text-[11px] font-medium" title={a.filename}>
@@ -1895,7 +1881,7 @@ export default function Notifications() {
           >
             <div className="mb-3 flex w-full max-w-4xl items-center justify-between" onClick={(e) => e.stopPropagation()}>
               <div className="truncate text-sm font-medium">
-                {lightboxAttachment.filename || title || "Prévia do vídeo"}
+                {lightboxAttachment.filename || "Prévia do vídeo"}
               </div>
               <Button
                 type="button"
@@ -1934,7 +1920,7 @@ export default function Notifications() {
                 ? `/api/media?fileKey=${encodeURIComponent(lightboxAttachment.fileKey)}`
                 : lightboxAttachment.url)
             }
-            title={lightboxAttachment.filename || title || "Pré-visualização do anexo"}
+            title={lightboxAttachment.filename || "Pré-visualização do anexo"}
             onClose={() => setLightboxAttachment(null)}
           />
         )
