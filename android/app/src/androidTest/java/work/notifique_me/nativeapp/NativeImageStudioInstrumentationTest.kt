@@ -103,7 +103,7 @@ class NativeImageStudioInstrumentationTest {
         android.util.Log.i("StudioDiag", "S02 before-setContent")
         compose.setContent {
             NotifiqueMePwaTheme {
-                PwaPage(PwaWindowInfo(360.dp)) {
+                PwaPage(PwaWindowInfo(320.dp)) {
                     NativeComposerPage(
                         state = adminState,
                         onRefresh = {},
