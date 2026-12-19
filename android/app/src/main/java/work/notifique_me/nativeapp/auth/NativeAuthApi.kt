@@ -40,7 +40,6 @@ internal interface NativeAuthRemote : SessionRemote {
     fun me(session: NativeSession): JSONObject
     fun registerInstallation(session: NativeSession): NativeInstallationRegistration
     fun revokeInstallation(session: NativeSession)
-    fun unbindFcmToken(session: NativeSession)
 }
 
 internal class NativeAuthApi(baseUrl: String) : NativeAuthRemote, NativeInboxRemote {
@@ -107,7 +106,7 @@ internal class NativeAuthApi(baseUrl: String) : NativeAuthRemote, NativeInboxRem
     }
 
 
-    override fun unbindFcmToken(session: NativeSession) {
+    fun unbindFcmToken(session: NativeSession) {
         val json = request("POST", "/api/native/auth/installation/fcm-token/unbind",
             JSONObject(), session.deviceToken, session.accessToken)
         require(json.getBoolean("success"))
