@@ -197,8 +197,6 @@ internal object NativeNotificationChannels {
 
 @Composable
 internal fun NativeNotificationSettings(
-    onRegister: () -> Unit,
-    onRevoke: () -> Unit,
     canRegister: Boolean = true,
     isRegistered: Boolean = false,
     onPermissionGranted: () -> Unit = {},
@@ -267,12 +265,6 @@ internal fun NativeNotificationSettings(
     }
     if (!canRegister) {
         Text("Este registro foi revogado. Saia da conta e entre novamente antes de registrar o aparelho.")
-    }
-    Button(onClick = onRegister, enabled = canRegister && status == NotificationPermissionState.GRANTED && channelEnabled) {
-        Text(if (isRegistered) "Atualizar registro" else "Registrar instalação")
-    }
-    if (isRegistered) {
-        Button(onClick = onRevoke) { Text("Revogar registro") }
     }
     if (status == NotificationPermissionState.REQUEST_REQUIRED && Build.VERSION.SDK_INT >= 33) {
         Button(onClick = {
