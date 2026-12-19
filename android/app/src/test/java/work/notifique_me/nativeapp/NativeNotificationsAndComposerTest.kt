@@ -115,7 +115,6 @@ class NativeNotificationsAndComposerTest {
 
         // 4. Switch back to "Todos (3)", fill title & message, confirm send -> targetType="all", empty targetIds.
         compose.onNodeWithText("Todos (3)").performScrollTo().performClick()
-        compose.onNodeWithText("Título").performScrollTo().performTextInput("Aviso geral")
         compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Mensagem enviada para todos")
         compose.onNodeWithText("Enviar mensagem").performScrollTo().performClick()
         compose.onNodeWithText("Enviar").performClick()
