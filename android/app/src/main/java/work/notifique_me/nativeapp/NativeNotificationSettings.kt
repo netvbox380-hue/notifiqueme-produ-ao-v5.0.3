@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -92,14 +93,14 @@ internal object NativeNotificationChannels {
         ensure(context)
         val displayTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "Notifique-me"
         val displayBody = body?.trim()?.takeIf { it.isNotEmpty() } ?: "Você tem um novo aviso."
-        val redacted = Notification.Builder(context, MESSAGES)
+        val redacted = NotificationCompat.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
             .setColor(BRAND_NAVY)
             .setContentTitle("Notifique-me")
             .setContentText("Abra o aplicativo para consultar seus avisos.")
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .build()
-        val builder = Notification.Builder(context, MESSAGES)
+        val builder = NotificationCompat.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
             .setColor(BRAND_NAVY)
             .setContentTitle(displayTitle)
@@ -149,14 +150,14 @@ internal object NativeNotificationChannels {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val label = if (count == 1) "1 mensagem não lida" else "$count mensagens não lidas"
-        val redacted = Notification.Builder(context, MESSAGES)
+        val redacted = NotificationCompat.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
             .setColor(BRAND_NAVY)
             .setContentTitle("Notifique-me")
             .setContentText("Abra o aplicativo para consultar seus avisos.")
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .build()
-        return Notification.Builder(context, MESSAGES)
+        return NotificationCompat.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_n)
             .setColor(BRAND_NAVY)
             .setContentTitle("Notifique-me")
