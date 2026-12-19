@@ -80,6 +80,7 @@ class NativeImageStudioInstrumentationTest {
 
     @Test
     fun composerThumbnailPreviewAndIntegratedStudioWorkOnDevice() {
+        android.util.Log.i("StudioDiag", "S01 test-enter")
         val bytes = makeSamplePng()
         val adminState = NativeAdminUiState.Loaded(
             NativeAdminUiData(
@@ -99,6 +100,7 @@ class NativeImageStudioInstrumentationTest {
 
         var exportedBytes: ByteArray? = null
         var exportedMime: String? = null
+        android.util.Log.i("StudioDiag", "S02 before-setContent")
         compose.setContent {
             NotifiqueMePwaTheme {
                 PwaPage(PwaWindowInfo(360.dp)) {
@@ -116,28 +118,39 @@ class NativeImageStudioInstrumentationTest {
                 }
             }
         }
+        android.util.Log.i("StudioDiag", "S03 after-setContent-before-idle")
         compose.waitForIdle()
+        android.util.Log.i("StudioDiag", "S04 after-initial-idle")
 
         // Thumbnail exists and is displayed
+        android.util.Log.i("StudioDiag", "S05 before-thumbnail")
         compose.onNodeWithTag("composer-attachment-thumb-55").performScrollTo().assertIsDisplayed()
+        android.util.Log.i("StudioDiag", "S06 after-thumbnail")
 
         // Open fullscreen photo preview
+        android.util.Log.i("StudioDiag", "S07 before-preview-open")
         compose.onNodeWithText("Visualizar").performScrollTo().performClick()
         compose.waitForIdle()
+        android.util.Log.i("StudioDiag", "S08 after-preview-open-idle")
         compose.onNodeWithTag("composer-photo-fullscreen").assertIsDisplayed()
         compose.onNodeWithText("Fechar").performClick()
         compose.waitForIdle()
+        android.util.Log.i("StudioDiag", "S09 after-preview-close-idle")
 
         // Open integrated studio, add text, and attach exported PNG
+        android.util.Log.i("StudioDiag", "S10 before-studio-open")
         compose.onNodeWithText("Editar").performScrollTo().performClick()
         compose.waitForIdle()
+        android.util.Log.i("StudioDiag", "S11 after-studio-open-idle")
         compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
         compose.onNodeWithTag("studio-tab-text").performScrollTo().performClick()
         compose.waitForIdle()
+        android.util.Log.i("StudioDiag", "S12 after-text-tab-idle")
         compose.onNodeWithText("Adicionar").performScrollTo().performClick()
         compose.waitForIdle()
+        android.util.Log.i("StudioDiag", "S13 after-add-text-idle")
         compose.onNodeWithText("Anexar").performScrollTo().performClick()
-        compose.waitUntil(timeoutMillis = 10_000) { exportedBytes != null }
+        android.util.Log.i("StudioDiag", "S14 after-attach-click")        compose.waitUntil(timeoutMillis = 10_000) { exportedBytes != null }
 
         assertEquals("image/png", exportedMime)
         assertTrue((exportedBytes?.size ?: 0) > 100)
