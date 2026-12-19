@@ -173,6 +173,7 @@ export default function Notifications() {
     setTargetPickerOpen(false);
     setTemplatePickerOpen(false);
     setTemplateSearch("");
+    setMediaMenuOpen(false);
     if (pageLocation === "/messages") navigate("/conversations");
   };
 
@@ -230,6 +231,7 @@ export default function Notifications() {
   });
 
   const [content, setContent] = useState("");
+  const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
   const [targetType, setTargetType] = useState<"all" | "users" | "groups">("all");
   const [targetIds, setTargetIds] = useState<number[]>([]);
   const [targetMultiSelect, setTargetMultiSelect] = useState(false);
@@ -1409,7 +1411,7 @@ export default function Notifications() {
                   <DialogFooterSticky className="m-0 shrink-0 border-t bg-background p-3 sm:p-4">
                     <div className="mx-auto flex w-full max-w-2xl items-end gap-2">
                       <div className="relative shrink-0">
-                        <details className="group relative">
+                        <details className="group relative" open={mediaMenuOpen} onToggle={(event) => setMediaMenuOpen(event.currentTarget.open)}>
                           <summary
                             className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-full border bg-background text-foreground transition hover:bg-muted [&::-webkit-details-marker]:hidden"
                             aria-label="Adicionar mídia"
@@ -1443,13 +1445,14 @@ export default function Notifications() {
                                     fileSize: meta?.fileSize,
                                   }];
                                 });
+                                setMediaMenuOpen(false);
                                 toast("Mídia enviada");
                               }}
                             />
-                            <Button type="button" variant="outline" className="w-full justify-start" onClick={() => openStudioForNew("photo")}>
+                            <Button type="button" variant="outline" className="w-full justify-start" onClick={() => { setMediaMenuOpen(false); openStudioForNew("photo"); }}>
                               <Sparkles className="mr-2 h-4 w-4" /> Imagem e edição
                             </Button>
-                            <Button type="button" variant="outline" className="w-full justify-start" onClick={() => openStudioForNew("sticker")}>
+                            <Button type="button" variant="outline" className="w-full justify-start" onClick={() => { setMediaMenuOpen(false); openStudioForNew("sticker"); }}>
                               <Sticker className="mr-2 h-4 w-4" /> Figurinhas
                             </Button>
                           </div>
