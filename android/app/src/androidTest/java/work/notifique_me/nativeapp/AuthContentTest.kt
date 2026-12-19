@@ -53,6 +53,19 @@ class AuthContentTest {
         compose.waitForIdle()
     }
 
+    @Test fun commonUserNotificationSettingsDoNotExposeRegistrationOrRevocationActions() {
+        compose.setContent {
+            NativeNotificationSettings(
+                canRegister = true,
+                isRegistered = true,
+                onPermissionGranted = {},
+            )
+        }
+        compose.onNodeWithText("Atualizar registro").assertDoesNotExist()
+        compose.onNodeWithText("Registrar instalação").assertDoesNotExist()
+        compose.onNodeWithText("Revogar registro").assertDoesNotExist()
+    }
+
     @Test fun loginSubmitsEmptyFieldsLikeThePwaAndClearsPassword() {
         var received: Pair<String, String>? = null
         compose.setContent { AuthContent(AuthScreenState.Login(), { id, password -> received = id to password },
