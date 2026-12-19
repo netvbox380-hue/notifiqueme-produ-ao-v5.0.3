@@ -69,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -186,6 +187,8 @@ internal fun NativeImageStudioDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val studioStageMaxHeight = (configuration.screenHeightDp.dp * 0.46f).coerceIn(180.dp, 420.dp)
     val scope = rememberCoroutineScope()
 
     val bitmapCache = remember { mutableStateMapOf<String, Bitmap>() }
@@ -509,7 +512,7 @@ internal fun NativeImageStudioDialog(
                     CheckerboardBox(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 180.dp, max = 250.dp)
+                            .heightIn(min = 180.dp, max = studioStageMaxHeight)
                             .aspectRatio(stageRatio, matchHeightConstraintsFirst = true)
                             .border(1.dp, Pwa.Border)
                             .onSizeChanged { canvasBoxSize = it }
