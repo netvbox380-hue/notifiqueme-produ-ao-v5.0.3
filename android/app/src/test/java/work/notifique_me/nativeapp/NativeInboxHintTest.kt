@@ -12,7 +12,7 @@ class NativeInboxHintTest {
     private val hint = mapOf("kind" to "inbox_changed", "installationId" to id)
 
     @Test fun acceptsOnlyExactDataContract() {
-        assertEquals(id, NativeInboxHint.parse(hint))
+        // Transport presentation (data-only or notification+data) does not change the hint contract.
         assertEquals(id, NativeInboxHint.parse(hint))
         assertNull(NativeInboxHint.parse(hint + ("title" to "unexpected")))
         assertNull(NativeInboxHint.parse(hint + ("kind" to "unknown")))
@@ -24,7 +24,6 @@ class NativeInboxHintTest {
     @Test fun requiresMatchingAuthenticatedInstallation() {
         assertFalse(NativeInboxHint.admits(hint, null))
         assertFalse(NativeInboxHint.admits(hint, other))
-        assertTrue(NativeInboxHint.admits(hint, id))
         assertTrue(NativeInboxHint.admits(hint, id))
     }
 }
