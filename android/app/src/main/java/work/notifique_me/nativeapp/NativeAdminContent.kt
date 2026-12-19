@@ -632,20 +632,6 @@ private fun SendPanel(
                 }
             }
         }
-        OutlinedTextField(
-            value = content,
-            onValueChange = { content = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Mensagem") },
-            minLines = 5,
-        )
-        Text("Prioridade", style = MaterialTheme.typography.titleMedium)
-        PwaFlowRow {
-            listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
-                if (priority == id) PwaPrimaryButton(label, onClick = { priority = id })
-                else PwaOutlineButton(label, onClick = { priority = id })
-            }
-        }
         Text("Destinatários", style = MaterialTheme.typography.titleMedium)
         val allCountLabel = if (data.users.isNotEmpty()) "Todos (${data.users.size})" else "Todos"
         PwaFlowRow {
@@ -693,6 +679,29 @@ private fun SendPanel(
             data.feedbackSegments.forEach { segment ->
                 if (feedbackSegment == segment) PwaPrimaryButton(segment, onClick = { feedbackSegment = segment })
                 else PwaOutlineButton(segment, onClick = { feedbackSegment = segment })
+            }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
+        ) {
+            OutlinedTextField(
+                value = content,
+                onValueChange = { content = it },
+                modifier = Modifier.fillMaxWidth().padding(4.dp),
+                label = { Text("Mensagem") },
+                placeholder = { Text("Escreva sua mensagem…") },
+                minLines = 4,
+                maxLines = 8,
+                shape = RoundedCornerShape(16.dp),
+            )
+        }
+        Text("Prioridade", style = MaterialTheme.typography.titleMedium)
+        PwaFlowRow {
+            listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
+                if (priority == id) PwaPrimaryButton(label, onClick = { priority = id })
+                else PwaOutlineButton(label, onClick = { priority = id })
             }
         }
         if (targetType != "all") {
