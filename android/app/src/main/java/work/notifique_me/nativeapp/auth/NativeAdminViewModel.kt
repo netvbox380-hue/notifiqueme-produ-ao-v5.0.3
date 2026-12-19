@@ -420,8 +420,9 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                 .put("filename", filename)
                 .put("mimeType", mimeType)
                 .put("fileSize", bytes.size)
-            if (created.has("fileId") && !created.isNull("fileId")) {
-                confirmationInput.put("fileId", created.getLong("fileId"))
+            val createdFileId = created.optLong("fileId", 0L)
+            if (createdFileId > 0L) {
+                confirmationInput.put("fileId", createdFileId)
             }
             val confirmed = client.mutation("upload.confirmPutUpload", confirmationInput) as JSONObject
             val confirmedFileId = confirmed.optLong("fileId", 0L)
