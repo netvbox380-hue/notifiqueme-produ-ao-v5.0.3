@@ -2,6 +2,7 @@ package work.notifique_me.nativeapp
 
 import android.app.Notification
 import android.app.NotificationManager
+import androidx.core.app.NotificationCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -32,10 +33,10 @@ class NativeNotificationChannelsTest {
         assertEquals(NativeNotificationChannels.MESSAGES, summary.channelId)
         assertTrue(summary.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
         assertTrue(summary.flags and Notification.FLAG_INSISTENT == 0)
-        assertTrue(summary.silent)
+        assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, NotificationCompat.getGroupAlertBehavior(summary))
         val individual = NativeNotificationChannels.buildMessageAlert(context, deliveryId = 42L)
         assertEquals(NativeNotificationChannels.MESSAGES, individual.channelId)
-        assertFalse(individual.silent)
+        assertEquals(NotificationCompat.GROUP_ALERT_ALL, NotificationCompat.getGroupAlertBehavior(individual))
     }
 
     @Test fun actualAlertIsPrivateAndPublicVersionContainsOnlyGenericText() {
