@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -92,6 +93,8 @@ class NativeNotificationsAndComposerTest {
             }
         }
 
+        compose.onNodeWithText("Título").assertDoesNotExist()
+
         // 1. Default target "Todos (3)" reflects scoped recipients clearly.
         compose.onNodeWithText("Todos (3)").performScrollTo().assertIsDisplayed()
 
@@ -115,7 +118,7 @@ class NativeNotificationsAndComposerTest {
         compose.onNodeWithTag("composer-recipient-picker-chip-1").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("composer-recipient-picker-chip-2").performScrollTo().assertIsDisplayed()
 
-        // 4. Switch back to "Todos (3)", fill title & message, confirm send -> targetType="all", empty targetIds.
+        // 4. Switch back to "Todos (3)", fill message only, confirm send -> targetType="all", empty targetIds.
         compose.onNodeWithText("Todos (3)").performScrollTo().performClick()
         compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Mensagem enviada para todos")
         compose.onNodeWithText("Enviar mensagem").performScrollTo().performClick()
