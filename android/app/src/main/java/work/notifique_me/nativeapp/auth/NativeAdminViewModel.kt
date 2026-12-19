@@ -415,13 +415,17 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             created.optJSONObject("requiredHeaders")?.keys()?.forEach { key -> headers[key] = created.optJSONObject("requiredHeaders")!!.optString(key) }
             client.putBytes(created.getString("putUrl"), bytes, headers)
             directPutCompleted = true
-            val confirmed = client.mutation("upload.confirmPutUpload", JSONObject()
-                .put("fileId", created.getLong("fileId"))
+            val confirmationInput = JSONObject()
                 .put("fileKey", created.getString("fileKey"))
                 .put("filename", filename)
                 .put("mimeType", mimeType)
-                .put("fileSize", bytes.size)) as JSONObject
-            val confirmedFileId = confirmed.optLong("fileId", created.getLong("fileId"))
+                .put("fileSize", bytes.size)
+            if (created.has("fileId") && !created.isNull("fileId")) {
+                confirmationInput.put("fileId", created.getLong("fileId"))
+            }
+            val confirmed = client.mutation("upload.confirmPutUpload", confirmationInput) as JSONObject
+            val confirmedFileId = confirmed.optLong("fileId", 0L)
+            if (confirmedFileId <= 0L) throw IOException("O servidor não confirmou o identificador do arquivo")
             return NativeAdminAttachment(confirmedFileId, created.getString("fileKey"), filename, mimeType, bytes.size.toLong())
         } catch (error: Exception) {
             val canFallback = !directPutCompleted &&
