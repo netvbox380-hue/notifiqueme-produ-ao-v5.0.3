@@ -210,6 +210,7 @@ export const uploadRouter = router({
       filename: z.string().min(1).max(180).optional(),
       mimeType: z.string().min(1).optional(),
       fileSize: z.number().int().positive().optional(),
+      relatedNotificationId: z.number().int().positive().optional(),
     }).refine((value) => value.fileId !== undefined || value.fileKey !== undefined, {
       message: "Informe fileId ou fileKey",
     }))
@@ -244,6 +245,7 @@ export const uploadRouter = router({
           throw new TRPCError({ code: "FORBIDDEN", message: "Chave de upload fora do escopo autorizado" });
         }
         await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
+        await assertRelatedNotificationScope(db, ctx, tenantId, input.relatedNotificationId);
         let recoveredObject: Awaited<ReturnType<typeof storageHead>>;
         try {
           recoveredObject = await storageHead(input.fileKey);
@@ -272,7 +274,7 @@ export const uploadRouter = router({
             fileSize: input.fileSize!,
             uploadedBy: ctx.user.id,
             uploadedAt: now,
-            relatedNotificationId: null,
+            relatedNotificationId: input.relatedNotificationId ?? null,
             isPublic: false,
           } as any).returning();
           if (!created) throw new Error("Upload metadata recovery returned no row");
