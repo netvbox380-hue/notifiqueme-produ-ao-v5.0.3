@@ -200,11 +200,12 @@ export async function unbindNativeFcmToken(
   const db = await getDb();
   return db.transaction(async tx => {
     const [session] = await tx.select({
-      id: authSessions.id, revokedAt: authSessions.revokedAt, expiresAt: authSessions.expiresAt,
+      id: authSessions.id, revokedAt: authSessions.revokedAt,
+      active: sql<boolean>`${authSessions.expiresAt} > clock_timestamp()`,
     }).from(authSessions)
       .where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, userId)))
       .for("update");
-    if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) return "denied" as const;
+    if (!session || session.revokedAt || !session.active) return "denied" as const;
     const [credential] = await tx.select({ deviceHash: nativeRefreshTokens.deviceHash })
       .from(nativeRefreshTokens)
       .where(and(eq(nativeRefreshTokens.sessionId, sessionId), isNull(nativeRefreshTokens.consumedAt)))
