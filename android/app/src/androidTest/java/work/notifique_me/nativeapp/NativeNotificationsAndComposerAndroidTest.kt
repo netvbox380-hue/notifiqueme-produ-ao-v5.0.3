@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -61,7 +62,7 @@ class NativeNotificationsAndComposerAndroidTest {
         compose.onNodeWithText("Usuários").performScrollTo().performClick()
         compose.onNodeWithTag("composer-recipient-picker-list").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("composer-recipient-picker-row-11").performScrollTo().performClick()
-        compose.onNodeWithTag("composer-recipient-picker-list").assertDoesNotExist()
+        compose.onAllNodesWithTag("composer-recipient-picker-list").assertCountEquals(0)
         compose.onNodeWithTag("composer-recipient-picker-chip-11").performScrollTo().assertIsDisplayed()
 
         // Reopen picker -> previous selection preserved -> pick Nubia -> both chips visible & collapsed.
