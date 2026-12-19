@@ -21,6 +21,14 @@ internal object NativeInboxLiveEvents {
     }
 }
 
+/** Connects foreground FCM wake-ups to the authenticated Inbox refresh lifecycle. */
+internal fun observeNativeInboxChanges(
+    scope: kotlinx.coroutines.CoroutineScope,
+    onInboxChanged: () -> Unit,
+): kotlinx.coroutines.Job = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+    NativeInboxLiveEvents.events.collect { onInboxChanged() }
+}
+
 internal interface NativeInboxNotificationLedger {
     fun hasPosted(deliveryId: Long): Boolean
     fun markPosted(deliveryId: Long)
