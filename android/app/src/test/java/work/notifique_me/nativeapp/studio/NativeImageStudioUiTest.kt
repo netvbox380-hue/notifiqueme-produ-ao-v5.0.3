@@ -107,7 +107,11 @@ class NativeImageStudioUiTest {
         compose.onNodeWithText("Visualizar").assertExists()
         compose.onNodeWithText("Editar").assertExists()
         compose.onNodeWithTag("composer-open-studio").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("composer-open-stickers").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Título").assertDoesNotExist()
+        compose.onNodeWithTag("composer-open-studio").performScrollTo().performClick()
+        compose.onNodeWithText("Imagem, edição ou figurinha").assertIsDisplayed()
+        compose.onNodeWithText("Vídeo ou áudio").assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performClick()
 
         // Open integrated studio by clicking "Editar" on the attached photo
         compose.onNodeWithText("Editar").performScrollTo().performClick()
