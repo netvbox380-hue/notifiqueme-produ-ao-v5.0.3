@@ -197,7 +197,7 @@ export function useFileUpload() {
 
           directPutCompleted = true;
           if (!fileId) throw new Error("O servidor não retornou o identificador do upload");
-          await confirmPutUploadMutation.mutateAsync({ fileId });
+          await confirmPutUploadMutation.mutateAsync({ fileId, fileKey, filename: file.name, mimeType: file.type, fileSize: file.size });
 
           // preview (signed GET) com o fileKey
           const urlRes = await utils.upload.getFileUrl.fetch({ fileKey });
