@@ -515,9 +515,10 @@ internal class AuthViewModel internal constructor(
                         }
                         if (NativeMessagingAvailability.hasDefaultApp(app)) {
                             FirebaseMessaging.getInstance().isAutoInitEnabled = registration.transportEnabled
+                            val notificationsReady = work.notifique_me.nativeapp.NativeNotificationChannels.isPermissionAndChannelReady(app)
                             val needsTokenBind = forceTokenSync ||
                                 !signedIn.installationRegistered ||
-                                boundFcmInstallationId != registration.installationId
+                                boundFcmInstallationId != registration.installationId || !notificationsReady
                             if (registration.transportEnabled && needsTokenBind) {
                                 when (work.notifique_me.nativeapp.NativeFcmDirectBinder.bindNow(app)) {
                                     work.notifique_me.nativeapp.NativeFcmBindOutcome.BOUND -> {
