@@ -186,11 +186,12 @@ internal object NativeNotificationChannels {
 
     fun isPermissionAndChannelReady(context: Context): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return false
         ensure(context)
-        return manager.areNotificationsEnabled() && channelEnabled(context)
+        val runtimeGranted = Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        return notificationTransportAllowed(
+            Build.VERSION.SDK_INT, manager.areNotificationsEnabled(), runtimeGranted, channelEnabled(context),
+        )
     }
 }
 
@@ -210,6 +211,7 @@ internal fun NativeNotificationSettings(
     var channelEnabled by remember { mutableStateOf(false) }
     var channelImportance by remember { mutableStateOf(NotificationManager.IMPORTANCE_HIGH) }
     var messagingAvailable by remember { mutableStateOf(false) }
+    var deliveryReady by remember { mutableStateOf(false) }
 
     fun update() {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -226,9 +228,12 @@ internal fun NativeNotificationSettings(
         channelImportance = manager.getNotificationChannel(NativeNotificationChannels.MESSAGES)?.importance
             ?: NotificationManager.IMPORTANCE_NONE
         messagingAvailable = NativeMessagingAvailability.hasDefaultApp(context)
-        if (becameGranted && channelEnabled && canRegister) {
-            onPermissionGranted()
-        }
+        val readyNow = notificationTransportAllowed(
+            Build.VERSION.SDK_INT, manager.areNotificationsEnabled(), granted, channelEnabled,
+        )
+        val becameReady = !deliveryReady && readyNow
+        deliveryReady = readyNow
+        if ((becameGranted || becameReady) && canRegister) onPermissionGranted()
     }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
