@@ -34,6 +34,7 @@ class NativeNotificationsAndComposerAndroidTest {
             NativeAdminUser(13L, "Gabriel Silva", "gabriel", "gabriel@test.com", null, emptyList(), 100, 1, 1, 0),
         )
         var capturedTitle: String? = null
+        var capturedContent: String? = null
         var capturedType: String? = null
         var capturedIds: Set<Long>? = null
 
@@ -42,8 +43,9 @@ class NativeNotificationsAndComposerAndroidTest {
                 NativeComposerPage(
                     state = NativeAdminUiState.Loaded(NativeAdminUiData(users = users)),
                     onRefresh = {},
-                    onSend = { title, _, targetType, ids, _, _, _ ->
+                    onSend = { title, body, targetType, ids, _, _, _ ->
                         capturedTitle = title
+                        capturedContent = body
                         capturedType = targetType
                         capturedIds = ids
                     },
@@ -70,12 +72,13 @@ class NativeNotificationsAndComposerAndroidTest {
         compose.onNodeWithTag("composer-recipient-picker-chip-12").performScrollTo().assertIsDisplayed()
 
         // Send to those 2 selected users.
-        compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Corpo da mensagem")
+        compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Corpo da mensagem\nSegunda linha")
         compose.onNodeWithText("Enviar mensagem").performScrollTo().performClick()
         compose.onNodeWithText("Enviar").performClick()
 
         compose.runOnIdle {
             assertEquals("Corpo da mensagem", capturedTitle)
+            assertEquals("Corpo da mensagem\nSegunda linha", capturedContent)
             assertEquals("users", capturedType)
             assertEquals(setOf(11L, 12L), capturedIds)
         }
