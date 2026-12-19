@@ -5,10 +5,10 @@ import com.google.firebase.messaging.RemoteMessage
 import work.notifique_me.nativeapp.auth.KeystoreSessionStore
 
 /**
- * FCM carries an untrusted wake-up hint only; inbox data is fetched over an authenticated
- * connection. When woken in background/killed/locked states, runs an immediate bounded
- * sync inside FCM's high-priority wake window and falls back to expedited WorkManager on
- * transient failures. When foregrounded, wakes the live Inbox immediately.
+ * FCM carries a generic, non-sensitive notification plus an untrusted installation-bound
+ * wake-up hint. Legacy AndroidConfig lets the system display the generic alert in background;
+ * foreground callbacks wake the live Inbox. All message content is fetched only through the
+ * authenticated Inbox API and reconciled by expedited WorkManager.
  */
 class NativeMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
@@ -21,11 +21,9 @@ class NativeMessagingService : FirebaseMessagingService() {
         // Always wake any live foreground Inbox so open screens refresh and alert immediately.
         NativeInboxLiveEvents.emitInboxChanged()
 
-        // Firebase gives onMessageReceived a short execution window. This payload is only
-        // an authenticated-installation-bound wake-up hint, not message content, so the service
-        // must not perform network reconciliation here. Hand off the authenticated Inbox fetch
-        // to expedited WorkManager and return; WorkManager owns the longer process lifecycle.
-        // In the foreground, the live Inbox also refreshes from NativeInboxLiveEvents.
+        // Never fetch message content or perform network I/O in this callback. Android renders
+        // the generic notification in background; foreground Inbox refresh and authenticated
+        // reconciliation are handed to the live UI / expedited WorkManager.
         runCatching { NativeInboxSyncScheduler.enqueue(applicationContext) }
     }
 
