@@ -836,7 +836,7 @@ export function ImageStudioModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[94dvh] w-[98vw] max-w-6xl flex-col gap-0 overflow-hidden p-0">
+      <DialogContent className="flex h-[100dvh] w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[96dvh] sm:w-[96vw] sm:max-w-[1600px] sm:rounded-xl">
         {/* Top bar */}
         <DialogHeader className="shrink-0 border-b px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
@@ -912,9 +912,9 @@ export function ImageStudioModal({
         </DialogHeader>
 
         {/* Main workspace: Canvas + Tool Panel */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[1fr_370px]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1.1fr)_minmax(0,0.9fr)] overflow-hidden lg:grid-rows-1 lg:grid-cols-[minmax(0,1fr)_400px]">
           {/* Stage */}
-          <div className="relative flex min-h-[260px] flex-col items-center justify-center overflow-hidden bg-zinc-950/90 p-3">
+          <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden bg-zinc-950/90 p-2 sm:p-3">
             <div
               className="relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-xl border border-white/15 shadow-2xl"
               style={CHECKERBOARD_STYLE}
@@ -925,7 +925,7 @@ export function ImageStudioModal({
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
                 onPointerCancel={handleCanvasPointerUp}
-                className={`max-h-[42dvh] max-w-full touch-none object-contain lg:max-h-[72dvh] ${
+                className={`max-h-[52dvh] max-w-full touch-none object-contain sm:max-h-[64dvh] lg:max-h-[78dvh] ${
                   eyedropperActive
                     ? "cursor-crosshair"
                     : drawActive
