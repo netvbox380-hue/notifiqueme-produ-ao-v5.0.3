@@ -65,7 +65,6 @@ class NativeNotificationsAndComposerAndroidTest {
         compose.onNodeWithTag("composer-recipient-picker-chip-12").performScrollTo().assertIsDisplayed()
 
         // Send to those 2 selected users.
-        compose.onNodeWithText("Título").performScrollTo().performTextInput("Teste multi")
         compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Corpo da mensagem")
         compose.onNodeWithText("Enviar mensagem").performScrollTo().performClick()
         compose.onNodeWithText("Enviar").performClick()
