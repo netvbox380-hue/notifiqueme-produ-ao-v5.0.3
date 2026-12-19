@@ -477,7 +477,6 @@ export function registerNativeAuthRoutes(app: Express) {
         const device = req.headers["x-native-device"];
         if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) {
           authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
-          authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
           return false;
         }
         const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash), (reason) => { authzReason = reason; });
