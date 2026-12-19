@@ -431,13 +431,14 @@ internal fun NativeImageStudioDialog(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val studioStageMaxHeight = (maxHeight * 0.40f).coerceIn(112.dp, 320.dp)
                 val studioStageMinHeight = minOf(180.dp, studioStageMaxHeight * 0.65f)
+                val isCompactWidth = maxWidth < 540.dp
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Top Studio Header Bar
                     Column(
                         modifier = Modifier.fillMaxWidth().background(Pwa.Card).padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (maxWidth < 540.dp) {
+                        if (isCompactWidth) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
