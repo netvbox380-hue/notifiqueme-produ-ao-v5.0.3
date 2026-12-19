@@ -158,10 +158,17 @@ jobs:
             cd android &&
             set +e &&
             timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain -PnotifiqueMeApiOrigin=https://notifique-me.work :app:connectedDebugAndroidTest;
-            test_status=$?;
+            portrait_status=$?;
+            adb shell settings put system accelerometer_rotation 0;
+            adb shell settings put system user_rotation 1;
+            adb shell wm size 640x320;
+            timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain -PnotifiqueMeApiOrigin=https://notifique-me.work -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeImageStudioInstrumentationTest :app:connectedDebugAndroidTest;
+            landscape_status=$?;
+            adb shell wm size reset;
+            adb shell settings put system accelerometer_rotation 1;
             bash scripts/capture-device-screenshots.sh "${{ matrix.api-level }}";
-            { echo "=== emulator serial ==="; echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"; echo "=== adb devices ==="; adb devices -l; echo "=== boot state ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed; echo "=== recent emulator logcat ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000; echo "=== gradle processes ==="; ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true; } > ../android-emulator-diagnostics.txt 2>&1;
-            exit "$test_status"
+            { echo "=== portrait instrumentation status ==="; echo "$portrait_status"; echo "=== landscape/short-viewport instrumentation status ==="; echo "$landscape_status"; echo "=== emulator serial ==="; echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"; echo "=== adb devices ==="; adb devices -l; echo "=== boot state ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed; echo "=== recent emulator logcat ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000; echo "=== gradle processes ==="; ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true; } > ../android-emulator-diagnostics.txt 2>&1;
+            if [ "$portrait_status" -ne 0 ]; then exit "$portrait_status"; else exit "$landscape_status"; fi
       - name: Publish instrumentation reports
         if: always()
         uses: actions/upload-artifact@v4

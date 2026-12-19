@@ -7,12 +7,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.printToLog
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -81,7 +81,6 @@ class NativeImageStudioInstrumentationTest {
 
     @Test
     fun composerThumbnailPreviewAndIntegratedStudioWorkOnDevice() {
-        android.util.Log.i("StudioDiag", "S01 test-enter")
         val bytes = makeSamplePng()
         val adminState = NativeAdminUiState.Loaded(
             NativeAdminUiData(
@@ -101,7 +100,6 @@ class NativeImageStudioInstrumentationTest {
 
         var exportedBytes: ByteArray? = null
         var exportedMime: String? = null
-        android.util.Log.i("StudioDiag", "S02 before-setContent")
         compose.setContent {
             NotifiqueMePwaTheme {
                 PwaPage(PwaWindowInfo(320.dp)) {
@@ -119,61 +117,43 @@ class NativeImageStudioInstrumentationTest {
                 }
             }
         }
-        android.util.Log.i("StudioDiag", "S03 after-setContent-before-idle")
         compose.waitForIdle()
-        android.util.Log.i("StudioDiag", "S04 after-initial-idle")
-
         // Thumbnail exists and is displayed
-        android.util.Log.i("StudioDiag", "S05 before-thumbnail")
         compose.onNodeWithTag("composer-attachment-thumb-55").performScrollTo().assertIsDisplayed()
-        android.util.Log.i("StudioDiag", "S06 after-thumbnail")
-
         // Open fullscreen photo preview
-        android.util.Log.i("StudioDiag", "S07 before-preview-open")
         compose.onNodeWithText("Visualizar").performScrollTo().performClick()
         compose.waitForIdle()
-        android.util.Log.i("StudioDiag", "S08 after-preview-open-idle")
         compose.onNodeWithTag("composer-photo-fullscreen").assertIsDisplayed()
         compose.onNodeWithText("Fechar").performClick()
         compose.waitForIdle()
-        android.util.Log.i("StudioDiag", "S09 after-preview-close-idle")
-
         // Open integrated studio, add text, and attach exported PNG
-        android.util.Log.i("StudioDiag", "S10 before-studio-open")
         compose.onNodeWithText("Editar").performScrollTo().performClick()
         compose.waitForIdle()
-        android.util.Log.i("StudioDiag", "S11 after-studio-open-idle")
         compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
         compose.onNodeWithTag("studio-tab-text").performScrollTo().performClick()
         compose.waitForIdle()
-        android.util.Log.i("StudioDiag", "S12 after-text-tab-idle")
         compose.onNodeWithTag("studio-canvas-stage").assertExists()
         compose.onNodeWithTag("studio-tool-panel").assertExists()
-        android.util.Log.i("StudioDiag", "S12a before-add-text-query")
         val addTextButton = compose.onNodeWithText("Adicionar")
-        val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
-        val panelBounds = compose.onNodeWithTag("studio-tool-panel").fetchSemanticsNode().boundsInRoot
-        val canvasBounds = compose.onNodeWithTag("studio-canvas-stage").fetchSemanticsNode().boundsInRoot
-        val addBounds = addTextButton.fetchSemanticsNode().boundsInRoot
-        android.util.Log.i(
-            "StudioDiag",
-            "pre-scroll-bounds dialog=$dialogBounds panel=$panelBounds canvas=$canvasBounds add=$addBounds",
-        )
-        compose.onNodeWithTag("native-image-studio").printToLog("StudioDialogSemantics")
-        compose.onNodeWithTag("studio-tool-panel").printToLog("StudioToolPanelSemantics")
         addTextButton.performScrollTo().assertIsDisplayed()
-        android.util.Log.i("StudioDiag", "S12b add-text-button-displayed")
+        val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
+        val scrollBounds = compose.onNodeWithTag("studio-content-scroll").fetchSemanticsNode().boundsInRoot
+        val addBounds = addTextButton.fetchSemanticsNode().boundsInRoot
+        assertTrue("Adicionar deve ter área clicável", addBounds.width > 0f && addBounds.height > 0f)
+        assertTrue("Adicionar deve estar dentro da janela", addBounds.left >= dialogBounds.left && addBounds.right <= dialogBounds.right)
+        assertTrue("Adicionar deve estar dentro da janela", addBounds.top >= dialogBounds.top && addBounds.bottom <= dialogBounds.bottom)
+        assertTrue("Adicionar deve estar integralmente dentro da viewport rolável", addBounds.top >= scrollBounds.top && addBounds.bottom <= scrollBounds.bottom)
         addTextButton.performClick()
-        android.util.Log.i("StudioDiag", "S12c add-text-click-returned")
         compose.waitForIdle()
-        android.util.Log.i("StudioDiag", "S13 after-add-text-idle")
+        compose.onNodeWithText("Editar texto selecionado").assertExists()
 
-        android.util.Log.i("StudioDiag", "S13a before-attach-query")
         val attachButton = compose.onNodeWithText("Anexar")
         attachButton.assertIsDisplayed()
-        android.util.Log.i("StudioDiag", "S13b attach-button-displayed")
+        val attachBounds = attachButton.fetchSemanticsNode().boundsInRoot
+        val overlapsAttach = addBounds.left < attachBounds.right && addBounds.right > attachBounds.left &&
+            addBounds.top < attachBounds.bottom && addBounds.bottom > attachBounds.top
+        assertFalse("Adicionar não deve sobrepor a ação fixa Anexar", overlapsAttach)
         attachButton.performClick()
-        android.util.Log.i("StudioDiag", "S14 after-attach-click")
         compose.waitUntil(timeoutMillis = 10_000) { exportedBytes != null }
 
         assertEquals("image/png", exportedMime)
