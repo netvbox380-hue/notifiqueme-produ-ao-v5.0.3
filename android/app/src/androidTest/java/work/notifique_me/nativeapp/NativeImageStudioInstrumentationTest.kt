@@ -150,7 +150,8 @@ class NativeImageStudioInstrumentationTest {
         compose.waitForIdle()
         android.util.Log.i("StudioDiag", "S13 after-add-text-idle")
         compose.onNodeWithText("Anexar").performScrollTo().performClick()
-        android.util.Log.i("StudioDiag", "S14 after-attach-click")        compose.waitUntil(timeoutMillis = 10_000) { exportedBytes != null }
+        android.util.Log.i("StudioDiag", "S14 after-attach-click")
+        compose.waitUntil(timeoutMillis = 10_000) { exportedBytes != null }
 
         assertEquals("image/png", exportedMime)
         assertTrue((exportedBytes?.size ?: 0) > 100)
