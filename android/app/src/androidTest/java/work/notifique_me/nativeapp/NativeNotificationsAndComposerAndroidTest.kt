@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,6 +52,8 @@ class NativeNotificationsAndComposerAndroidTest {
                 )
             }
         }
+
+        compose.onNodeWithText("Título").assertDoesNotExist()
 
         // Open users picker -> tap Caio -> list auto-collapses and chip remains visible.
         compose.onNodeWithText("Usuários").performScrollTo().performClick()
