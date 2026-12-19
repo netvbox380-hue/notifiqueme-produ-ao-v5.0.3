@@ -12,19 +12,19 @@ class NativeInboxHintTest {
     private val hint = mapOf("kind" to "inbox_changed", "installationId" to id)
 
     @Test fun acceptsOnlyExactDataContract() {
-        assertEquals(id, NativeInboxHint.parse(hint, false))
-        assertEquals(id, NativeInboxHint.parse(hint, true))
-        assertNull(NativeInboxHint.parse(hint + ("title" to "unexpected"), false))
-        assertNull(NativeInboxHint.parse(hint + ("kind" to "unknown"), false))
-        assertNull(NativeInboxHint.parse(hint + ("installationId" to id.uppercase()), false))
-        assertNull(NativeInboxHint.parse(hint + ("installationId" to "invalid"), false))
-        assertNull(NativeInboxHint.parse(emptyMap(), false))
+        assertEquals(id, NativeInboxHint.parse(hint))
+        assertEquals(id, NativeInboxHint.parse(hint))
+        assertNull(NativeInboxHint.parse(hint + ("title" to "unexpected")))
+        assertNull(NativeInboxHint.parse(hint + ("kind" to "unknown")))
+        assertNull(NativeInboxHint.parse(hint + ("installationId" to id.uppercase())))
+        assertNull(NativeInboxHint.parse(hint + ("installationId" to "invalid")))
+        assertNull(NativeInboxHint.parse(emptyMap()))
     }
 
     @Test fun requiresMatchingAuthenticatedInstallation() {
-        assertFalse(NativeInboxHint.admits(hint, false, null))
-        assertFalse(NativeInboxHint.admits(hint, false, other))
-        assertTrue(NativeInboxHint.admits(hint, true, id))
-        assertTrue(NativeInboxHint.admits(hint, false, id))
+        assertFalse(NativeInboxHint.admits(hint, null))
+        assertFalse(NativeInboxHint.admits(hint, other))
+        assertTrue(NativeInboxHint.admits(hint, id))
+        assertTrue(NativeInboxHint.admits(hint, id))
     }
 }
