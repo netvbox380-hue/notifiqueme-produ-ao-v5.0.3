@@ -168,6 +168,9 @@ internal object NativeNotificationChannels {
             .setGroup(GROUP_MESSAGES)
             .setGroupSummary(true)
             .setOnlyAlertOnce(true)
+            // The summary is a badge/grouping aid, not a second audible alert.
+            // setOnlyAlertOnce alone does not silence the notification itself.
+            .setSilent(true)
             .setAutoCancel(true)
             .setContentIntent(openInbox)
             .build()
