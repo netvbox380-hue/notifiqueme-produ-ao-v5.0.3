@@ -14,7 +14,7 @@ class NativeMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val session = runCatching { KeystoreSessionStore(applicationContext).read() }.getOrNull()
             ?.takeUnless { it.logoutPending || it.installationRevoked } ?: return
-        if (!NativeInboxHint.admits(message.data, message.notification != null, session.installationId)) return
+        if (!NativeInboxHint.admits(message.data, session.installationId)) return
 
         runCatching { NativeNotificationChannels.ensure(applicationContext) }
 
