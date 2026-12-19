@@ -146,10 +146,20 @@ class NativeImageStudioInstrumentationTest {
         compose.onNodeWithTag("studio-tab-text").performScrollTo().performClick()
         compose.waitForIdle()
         android.util.Log.i("StudioDiag", "S12 after-text-tab-idle")
-        compose.onNodeWithText("Adicionar").performScrollTo().performClick()
+        android.util.Log.i("StudioDiag", "S12a before-add-text-query")
+        val addTextButton = compose.onNodeWithText("Adicionar")
+        addTextButton.assertIsDisplayed()
+        android.util.Log.i("StudioDiag", "S12b add-text-button-displayed")
+        addTextButton.performClick()
+        android.util.Log.i("StudioDiag", "S12c add-text-click-returned")
         compose.waitForIdle()
         android.util.Log.i("StudioDiag", "S13 after-add-text-idle")
-        compose.onNodeWithText("Anexar").performScrollTo().performClick()
+
+        android.util.Log.i("StudioDiag", "S13a before-attach-query")
+        val attachButton = compose.onNodeWithText("Anexar")
+        attachButton.assertIsDisplayed()
+        android.util.Log.i("StudioDiag", "S13b attach-button-displayed")
+        attachButton.performClick()
         android.util.Log.i("StudioDiag", "S14 after-attach-click")
         compose.waitUntil(timeoutMillis = 10_000) { exportedBytes != null }
 
