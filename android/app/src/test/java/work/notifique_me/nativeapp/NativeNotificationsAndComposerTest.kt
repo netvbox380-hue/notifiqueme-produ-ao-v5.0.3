@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -104,7 +105,7 @@ class NativeNotificationsAndComposerTest {
         compose.onNodeWithText("Usuários").performScrollTo().performClick()
         compose.onNodeWithTag("composer-recipient-picker-list").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("composer-recipient-picker-row-1").performScrollTo().performClick()
-        compose.onNodeWithTag("composer-recipient-picker-list").assertDoesNotExist()
+        compose.onAllNodesWithTag("composer-recipient-picker-list").assertCountEquals(0)
         compose.onNodeWithTag("composer-recipient-picker-chip-1").performScrollTo().assertIsDisplayed()
 
         // 3. Reopen list, enable multi-select, filter for Nubia, select her (list stays open!), then Concluir.
