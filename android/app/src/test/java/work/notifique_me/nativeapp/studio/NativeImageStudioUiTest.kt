@@ -2,9 +2,9 @@ package work.notifique_me.nativeapp.studio
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -108,7 +108,7 @@ class NativeImageStudioUiTest {
         compose.onNodeWithText("Visualizar").assertExists()
         compose.onNodeWithText("Editar").assertExists()
         compose.onNodeWithTag("composer-open-studio").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Título").assertDoesNotExist()
+        assertEquals(0, compose.onAllNodesWithText("Título").fetchSemanticsNodes().size)
         compose.onNodeWithTag("composer-open-studio").performScrollTo().performClick()
         compose.onNodeWithText("Imagem, edição ou figurinha").assertIsDisplayed()
         compose.onNodeWithText("Vídeo ou áudio").assertIsDisplayed()
