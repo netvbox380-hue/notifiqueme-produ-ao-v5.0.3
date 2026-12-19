@@ -150,6 +150,16 @@ class NativeImageStudioInstrumentationTest {
         compose.onNodeWithTag("studio-tool-panel").assertExists()
         android.util.Log.i("StudioDiag", "S12a before-add-text-query")
         val addTextButton = compose.onNodeWithText("Adicionar")
+        val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
+        val panelBounds = compose.onNodeWithTag("studio-tool-panel").fetchSemanticsNode().boundsInRoot
+        val canvasBounds = compose.onNodeWithTag("studio-canvas-stage").fetchSemanticsNode().boundsInRoot
+        val addBounds = addTextButton.fetchSemanticsNode().boundsInRoot
+        android.util.Log.i(
+            "StudioDiag",
+            "pre-scroll-bounds dialog=$dialogBounds panel=$panelBounds canvas=$canvasBounds add=$addBounds",
+        )
+        compose.onNodeWithTag("native-image-studio").printToLog("StudioDialogSemantics")
+        compose.onNodeWithTag("studio-tool-panel").printToLog("StudioToolPanelSemantics")
         addTextButton.performScrollTo().assertIsDisplayed()
         android.util.Log.i("StudioDiag", "S12b add-text-button-displayed")
         addTextButton.performClick()
