@@ -450,7 +450,7 @@ internal fun NativeFullscreenImageDialog(
                     }
                 }
 
-                if (!isLoading && error == null && loadError == null && imageModel != null && scale <= 1.05f) {
+                if (bottomActions == null && !isLoading && error == null && loadError == null && imageModel != null && scale <= 1.05f) {
                     Text(
                         text = "Use pinça ou toque duplo para ampliar • Arraste para baixo para fechar",
                         style = MaterialTheme.typography.labelSmall,
