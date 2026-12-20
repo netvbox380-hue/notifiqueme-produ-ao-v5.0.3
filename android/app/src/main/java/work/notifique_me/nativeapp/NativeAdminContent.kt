@@ -81,12 +81,6 @@ import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
-import work.notifique_me.nativeapp.auth.NativePersonalSticker
-import work.notifique_me.nativeapp.auth.NativeStickersUiState
-import work.notifique_me.nativeapp.studio.CheckerboardBox
-import work.notifique_me.nativeapp.studio.NativeImageStudioDialog
-import work.notifique_me.nativeapp.studio.NativeStudioInitialInput
-import work.notifique_me.nativeapp.studio.StudioMode
 import java.io.ByteArrayOutputStream
 
 private const val MAX_ATTACHMENT_READ_BYTES = 64 * 1024 * 1024
@@ -354,17 +348,10 @@ internal fun NativeComposerPage(
     isOwner: Boolean = false,
     prefillUserId: Long? = null,
     onPrefillConsumed: () -> Unit = {},
-    stickersState: NativeStickersUiState = NativeStickersUiState(),
-    onRefreshStickers: () -> Unit = {},
-    onLoadStickerBytes: (String) -> Unit = {},
-    onCreateSticker: (String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
-    onRenameSticker: (Long, String) -> Unit = { _, _ -> },
-    onDeleteSticker: (Long) -> Unit = {},
-    onPrepareStickerAttachment: (NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
-    onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
+    onAttachImage: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
-    initialComposerImage: NativeStudioInitialInput? = null,
+    initialComposerImage: NativeComposerImage? = null,
 ) {
     when (state) {
         NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
@@ -383,14 +370,7 @@ internal fun NativeComposerPage(
                     isOwner = isOwner,
                     prefillUserId = prefillUserId,
                     onPrefillConsumed = onPrefillConsumed,
-                    stickersState = stickersState,
-                    onRefreshStickers = onRefreshStickers,
-                    onLoadStickerBytes = onLoadStickerBytes,
-                    onCreateSticker = onCreateSticker,
-                    onRenameSticker = onRenameSticker,
-                    onDeleteSticker = onDeleteSticker,
-                    onPrepareStickerAttachment = onPrepareStickerAttachment,
-                    onAttachStudioExport = onAttachStudioExport,
+                    onAttachImage = onAttachImage,
                     onRestoreOriginalAttachment = onRestoreOriginalAttachment,
                     onUploadWithMeta = onUploadWithMeta,
                     initialComposerImage = initialComposerImage,
@@ -498,17 +478,10 @@ private fun SendPanel(
     isOwner: Boolean,
     prefillUserId: Long? = null,
     onPrefillConsumed: () -> Unit = {},
-    stickersState: NativeStickersUiState = NativeStickersUiState(),
-    onRefreshStickers: () -> Unit = {},
-    onLoadStickerBytes: (String) -> Unit = {},
-    onCreateSticker: (String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
-    onRenameSticker: (Long, String) -> Unit = { _, _ -> },
-    onDeleteSticker: (Long) -> Unit = {},
-    onPrepareStickerAttachment: (NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
-    onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
+    onAttachImage: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
-    initialComposerImage: NativeStudioInitialInput? = null,
+    initialComposerImage: NativeComposerImage? = null,
 ) {
     var content by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("normal") }
@@ -521,7 +494,7 @@ private fun SendPanel(
     var templateSearch by remember { mutableStateOf("") }
     var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    var studioInput by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
+    var editingImage by remember { mutableStateOf<NativeComposerImage?>(null) }
     var pendingComposerImage by remember(initialComposerImage) { mutableStateOf(initialComposerImage) }
     var mediaPickerOpen by remember { mutableStateOf(false) }
     var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
@@ -611,13 +584,12 @@ private fun SendPanel(
                         ?: error("O arquivo selecionado não é uma imagem compatível.")
                     val bytes = readUriBounded(context, uri, 20 * 1024 * 1024)
                     if (bytes.isEmpty()) error("A imagem selecionada está vazia.")
-                    NativeStudioInitialInput(
+                    NativeComposerImage(
                         initialBytes = bytes,
                         originalBytes = bytes,
                         filename = name,
                         mimeType = mime,
-                        initialMode = StudioMode.Photo,
-                    )
+                                            )
                 }
             }
             selected.onSuccess { input ->
@@ -762,7 +734,7 @@ private fun SendPanel(
                 )
                 IconButton(
                     onClick = { mediaPickerOpen = true },
-                    modifier = Modifier.testTag("composer-open-studio"),
+                    modifier = Modifier.testTag("composer-open-media"),
                     enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
                 ) {
                     Icon(
@@ -825,7 +797,7 @@ private fun SendPanel(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (isImage) {
-                        CheckerboardBox(
+                        ComposerImageCheckerboard(
                             modifier = Modifier
                                 .size(64.dp)
                                 .clip(RoundedCornerShape(8.dp))
@@ -952,13 +924,6 @@ private fun SendPanel(
                     OutlinedButton(
                         onClick = {
                             mediaPickerOpen = false
-                            studioInput = NativeStudioInitialInput(initialMode = StudioMode.Photo)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Criar imagem ou figurinha") }
-                    OutlinedButton(
-                        onClick = {
-                            mediaPickerOpen = false
                             picker.launch(arrayOf("video/*", "audio/*"))
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -978,14 +943,14 @@ private fun SendPanel(
             ?: "image/jpeg"
         NativeFullscreenImageDialog(
             title = selectedComposerImageName,
-            subtitle = "Você pode usar a imagem original ou tocar no lápis para editar.",
+            subtitle = "Você pode usar a imagem original ou fazer ajustes simples.",
             imageModel = selectedComposerImageBytes,
             onDismiss = { pendingComposerImage = null },
             imageTestTag = "composer-selected-image-preview",
             extraActions = {
                 IconButton(
                     onClick = {
-                        studioInput = selectedComposerImage
+                        editingImage = selectedComposerImage
                         pendingComposerImage = null
                     },
                     modifier = Modifier.testTag("composer-selected-image-edit-pencil"),
@@ -1000,7 +965,7 @@ private fun SendPanel(
             bottomActions = {
                 TextButton(
                     onClick = {
-                        onAttachStudioExport(
+                        onAttachImage(
                             selectedComposerImageName,
                             selectedComposerImageMime,
                             selectedComposerImageBytes,
@@ -1017,20 +982,12 @@ private fun SendPanel(
         )
     }
 
-    // Integrated Native Image, Sticker & Composition Studio
-    val activeStudio = studioInput
-    if (activeStudio != null) {
-        NativeImageStudioDialog(
-            input = activeStudio,
-            stickersState = stickersState,
-            onRefreshStickers = onRefreshStickers,
-            onLoadStickerBytes = onLoadStickerBytes,
-            onCreateSticker = onCreateSticker,
-            onRenameSticker = onRenameSticker,
-            onDeleteSticker = onDeleteSticker,
-            onPrepareStickerAttachment = onPrepareStickerAttachment,
-            onAttachExported = onAttachStudioExport,
-            onDismiss = { studioInput = null },
+    val imageBeingEdited = editingImage
+    if (imageBeingEdited != null) {
+        NativeComposerImageEditor(
+            input = imageBeingEdited,
+            onConfirm = onAttachImage,
+            onDismiss = { editingImage = null },
         )
     }
 
@@ -1044,29 +1001,6 @@ private fun SendPanel(
             imageModel = fullBytes,
             onDismiss = { previewAttachment = null },
             imageTestTag = "composer-photo-fullscreen",
-            extraActions = {
-                IconButton(
-                    onClick = {
-                        val target = viewing
-                        previewAttachment = null
-                        studioInput = NativeStudioInitialInput(
-                            initialBytes = target.previewBytes ?: target.originalBytes,
-                            originalBytes = target.originalBytes ?: target.previewBytes,
-                            filename = target.filename,
-                            mimeType = target.mimeType,
-                            editingAttachmentFileId = target.fileId,
-                            initialMode = if (target.isSticker) StudioMode.Sticker else StudioMode.Photo,
-                        )
-                    },
-                    modifier = Modifier.testTag("composer-image-edit-pencil"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Editar imagem",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            },
         )
     }
 

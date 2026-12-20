@@ -48,7 +48,7 @@ done
 if [ "$rotation_ready" -eq 1 ]; then
   timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain \
     -PnotifiqueMeApiOrigin=https://notifique-me.work \
-    -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeImageStudioInstrumentationTest \
+    -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeComposerImageEditorInstrumentationTest \
     -Pandroid.testInstrumentationRunnerArguments.viewport=landscape \
     :app:connectedDebugAndroidTest || landscape_status=$?
 else
