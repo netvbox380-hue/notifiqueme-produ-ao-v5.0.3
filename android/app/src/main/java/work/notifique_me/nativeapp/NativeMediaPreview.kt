@@ -188,6 +188,7 @@ internal fun NativeFullscreenImageDialog(
     loadingTestTag: String = "native-image-loading",
     errorTestTag: String = "native-image-error",
     extraActions: (@Composable () -> Unit)? = null,
+    bottomActions: (@Composable () -> Unit)? = null,
 ) {
     var scale by remember(imageModel) { mutableFloatStateOf(1f) }
     var offset by remember(imageModel) { mutableStateOf(Offset.Zero) }
@@ -431,6 +432,21 @@ internal fun NativeFullscreenImageDialog(
                         )
                         Spacer(Modifier.size(4.dp))
                         Text("Fechar", color = Color.White)
+                    }
+                }
+
+                bottomActions?.let { actions ->
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        actions()
                     }
                 }
 
