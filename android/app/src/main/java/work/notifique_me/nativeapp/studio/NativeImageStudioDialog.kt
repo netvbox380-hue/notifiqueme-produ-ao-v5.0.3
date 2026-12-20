@@ -904,7 +904,7 @@ internal fun NativeImageStudioDialog(
                                         }
                                     }
                                     // A 320dp, o OutlinedTextField mantém uma largura intrínseca
-                                    // que empurrava "Adicionar" para fora da viewport quando ambos
+                                    // que empurrava "Upload" para fora da viewport quando ambos
                                     // eram colocados na mesma Row. O layout adapta-se à largura real
                                     // do diálogo, não à largura nominal da página hospedeira.
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth().testTag("studio-text-tools-panel")) {
@@ -913,7 +913,7 @@ internal fun NativeImageStudioDialog(
                                                 // Primary action comes first so it remains reachable without
                                                 // scrolling past the input on short-height devices.
                                                 PwaPrimaryButton(
-                                                    "Adicionar",
+                                                    "Upload",
                                                     onClick = addTextLayer,
                                                     modifier = Modifier.fillMaxWidth().testTag("studio-add-text-button"),
                                                 )
@@ -928,7 +928,7 @@ internal fun NativeImageStudioDialog(
                                         } else {
                                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 PwaPrimaryButton(
-                                                    "Adicionar",
+                                                    "Upload",
                                                     onClick = addTextLayer,
                                                     modifier = Modifier.testTag("studio-add-text-button"),
                                                 )
