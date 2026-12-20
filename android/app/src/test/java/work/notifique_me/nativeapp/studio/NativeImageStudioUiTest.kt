@@ -111,7 +111,8 @@ class NativeImageStudioUiTest {
         compose.onNodeWithTag("composer-open-studio").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Título").fetchSemanticsNodes().size)
         compose.onNodeWithTag("composer-open-studio").performScrollTo().performClick()
-        compose.onNodeWithText("Imagem, edição ou figurinha").assertIsDisplayed()
+        compose.onNodeWithText("Escolher foto na galeria").assertIsDisplayed()
+        compose.onNodeWithText("Criar imagem ou figurinha").assertIsDisplayed()
         compose.onNodeWithText("Vídeo ou áudio").assertIsDisplayed()
         compose.onNodeWithText("Cancelar").performClick()
 
