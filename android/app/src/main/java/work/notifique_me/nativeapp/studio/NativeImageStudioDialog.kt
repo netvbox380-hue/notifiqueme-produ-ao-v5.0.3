@@ -214,7 +214,7 @@ internal fun NativeImageStudioDialog(
     var drawActive by remember { mutableStateOf(false) }
     var eyedropperActive by remember { mutableStateOf(false) }
 
-    var newTextDraft by remember { mutableStateOf("Oferta especial") }
+    var newTextDraft by remember { mutableStateOf("") }
     var stickerName by remember(input) {
         mutableStateOf(input.filename?.substringBeforeLast('.')?.take(80)?.ifBlank { "Figurinha" } ?: "Minha figurinha")
     }
@@ -940,7 +940,7 @@ internal fun NativeImageStudioDialog(
                                         LabeledSlider("Tamanho (${textLayer.fontSize.roundToInt()}px)", textLayer.fontSize, 16f..96f) { s ->
                                             updateSelectedLayer { l -> if (l is StudioLayer.TextLayer) l.copy(fontSize = s) else l }
                                         }
-                                        Text("Cor do texto", style = MaterialTheme.typography.labelSmall)
+                                        Text("Cor do texto", style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("studio-selected-text-layer-tools"))
                                         ColorSwatchRow(textLayer.colorArgb) { col ->
                                             updateSelectedLayer { l -> if (l is StudioLayer.TextLayer) l.copy(colorArgb = col) else l }
                                         }
