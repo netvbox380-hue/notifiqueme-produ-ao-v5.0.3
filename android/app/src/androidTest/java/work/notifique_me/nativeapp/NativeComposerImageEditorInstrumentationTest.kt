@@ -5,7 +5,6 @@ import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -38,7 +37,10 @@ class NativeComposerImageEditorInstrumentationTest {
         }
     }
 
-    private fun openEditor(bytes: ByteArray, onAttach: (String, String, ByteArray, Long?, Boolean) -> Unit) {
+    private fun openEditor(
+        bytes: ByteArray,
+        onAttach: (String, String, ByteArray, Long?, Boolean) -> Unit,
+    ) {
         compose.setContent {
             NotifiqueMePwaTheme {
                 PwaPage(PwaWindowInfo(360.dp)) {
@@ -59,10 +61,6 @@ class NativeComposerImageEditorInstrumentationTest {
                 }
             }
         }
-        openImageEditorFromComposer()
-    }
-
-    private fun openImageEditorFromComposer() {
         compose.waitForIdle()
         compose.onNodeWithTag("composer-selected-image-edit-pencil").performClick()
         compose.waitForIdle()
@@ -70,36 +68,48 @@ class NativeComposerImageEditorInstrumentationTest {
     }
 
     @Test
-    fun imagePreviewSupportsUnchangedUseRotateCropAndTextExport() {
+    fun originalImageIsAttachedWithoutReencoding() {
         val original = samplePng()
         var result: ByteArray? = null
         var mime: String? = null
-        var edited = false
-        var transformed: ByteArray? = null
+        var edited = true
         openEditor(original) { _, outputMime, bytes, _, isEdited ->
             mime = outputMime
             result = bytes
-            transformed = bytes
             edited = isEdited
         }
-        assertTrue(compose.onAllNodesWithTag("composer-image-editor-preview").fetchSemanticsNodes().isNotEmpty())
+
         compose.onNodeWithTag("composer-image-use-original").performClick()
         compose.waitUntil(5_000) { result != null }
         assertEquals("image/png", mime)
         assertFalse(edited)
         assertTrue("Original bytes must be passed without re-encoding", result!!.contentEquals(original))
+    }
 
-        transformed = null
-        openImageEditorFromComposer()
+    @Test
+    fun rotatedCroppedImageWithTextIsExportedAsSquarePng() {
+        val original = samplePng()
+        var result: ByteArray? = null
+        var mime: String? = null
+        var edited = false
+        openEditor(original) { _, outputMime, bytes, _, isEdited ->
+            mime = outputMime
+            result = bytes
+            edited = isEdited
+        }
+
         compose.onNodeWithTag("composer-image-rotate").performClick()
         compose.onNodeWithTag("composer-image-crop").performClick()
         compose.onNodeWithTag("composer-image-text").performTextInput("Olá")
         compose.onNodeWithTag("composer-image-confirm").performClick()
-        compose.waitUntil(10_000) { transformed != null }
-        val output = android.graphics.BitmapFactory.decodeByteArray(transformed, 0, transformed!!.size)
+        compose.waitUntil(10_000) { result != null }
+
+        assertEquals("image/png", mime)
+        assertTrue("Edited image must be marked as edited", edited)
+        val output = android.graphics.BitmapFactory.decodeByteArray(result, 0, result!!.size)
         assertNotNull(output)
         assertEquals("Square crop must be exported", output!!.width, output.height)
-        assertTrue("Edited export must be non-empty", transformed!!.isNotEmpty())
+        assertTrue("Edited export must be non-empty", result!!.isNotEmpty())
         output.recycle()
     }
 }
