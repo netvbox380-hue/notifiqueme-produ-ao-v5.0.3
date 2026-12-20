@@ -193,7 +193,7 @@ class NativeImageStudioInstrumentationTest {
             compose.onNodeWithTag("studio-tool-panel").assertExists()
             compose.onNodeWithTag("studio-text-tools-panel").assertExists()
         }
-        val addTextButton = compose.onNodeWithText("Adicionar")
+        val addTextButton = compose.onNodeWithTag("studio-add-text-button")
         val addBounds = testStage("Adicionar bounds and visibility") {
             addTextButton.performScrollTo()
             val scrollBounds = compose.onNodeWithTag("studio-content-scroll").fetchSemanticsNode().boundsInRoot
