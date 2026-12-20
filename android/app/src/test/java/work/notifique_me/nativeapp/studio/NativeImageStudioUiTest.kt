@@ -104,10 +104,9 @@ class NativeImageStudioUiTest {
         }
         compose.waitForIdle()
 
-        // Composer shows real photo thumbnail and Edit / Visualizar / Studio buttons
+        // Composer shows the real photo thumbnail and the media entry point; editing is contextual.
         compose.onNodeWithTag("composer-attachment-thumb-10").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Visualizar").assertExists()
-        compose.onNodeWithText("Editar").assertExists()
         compose.onNodeWithTag("composer-open-studio").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Título").fetchSemanticsNodes().size)
         compose.onNodeWithTag("composer-open-studio").performScrollTo().performClick()
@@ -116,8 +115,10 @@ class NativeImageStudioUiTest {
         compose.onNodeWithText("Vídeo ou áudio").assertIsDisplayed()
         compose.onNodeWithText("Cancelar").performClick()
 
-        // Open integrated studio by clicking "Editar" on the attached photo
-        compose.onNodeWithText("Editar").performScrollTo().performClick()
+        // Open the photo preview, then enter the integrated studio through its contextual pencil.
+        compose.onNodeWithText("Visualizar").performScrollTo().performClick()
+        compose.onNodeWithTag("composer-photo-fullscreen").assertIsDisplayed()
+        compose.onNodeWithTag("composer-image-edit-pencil").assertIsDisplayed().performClick()
         compose.waitForIdle()
 
         assertTrue(refreshedStickers)
