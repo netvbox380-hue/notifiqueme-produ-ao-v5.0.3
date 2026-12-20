@@ -3,8 +3,11 @@ package work.notifique_me.nativeapp
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -35,7 +38,7 @@ import java.io.ByteArrayOutputStream
 class NativeImageStudioInstrumentationTest {
 
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private inline fun <T> testStage(name: String, block: () -> T): T {
         try {
@@ -93,6 +96,17 @@ class NativeImageStudioInstrumentationTest {
 
     @Test
     fun composerThumbnailPreviewAndIntegratedStudioWorkOnDevice() {
+        val landscape = InstrumentationRegistry.getArguments().getString("viewport") == "landscape"
+        if (landscape) {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+        }
+        val expectedOrientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.activity.resources.configuration.orientation == expectedOrientation
+        }
+
         val bytes = makeSamplePng()
         val adminState = NativeAdminUiState.Loaded(
             NativeAdminUiData(
@@ -155,7 +169,7 @@ class NativeImageStudioInstrumentationTest {
             compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
         }
         val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
-        if (InstrumentationRegistry.getArguments().getString("viewport") == "landscape") {
+        if (landscape) {
             assertTrue("O passe landscape deve produzir janela mais larga que alta: $dialogBounds", dialogBounds.width > dialogBounds.height)
         }
         testStage("Studio header controls visible and contained") {
@@ -188,10 +202,11 @@ class NativeImageStudioInstrumentationTest {
             try {
                 addTextButton.assertIsDisplayed()
             } catch (failure: AssertionError) {
-                val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+                val rootBounds = runCatching { compose.onRoot().fetchSemanticsNode().boundsInRoot.toString() }
+                    .getOrElse { "indisponível (${it.message})" }
                 val display = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
                 throw AssertionError(
-                    "Adicionar geometry: button=$addBounds; viewport=$scrollBounds; dialog=$dialogBounds; root=$rootBounds; display=${display.widthPixels}x${display.heightPixels}",
+                    "Adicionar geometry: button=$addBounds; viewport=$scrollBounds; dialog=$dialogBounds; root=$rootBounds; display=${display.widthPixels}x${display.heightPixels}; visibilityFailure=${failure.message}",
                     failure,
                 )
             }
