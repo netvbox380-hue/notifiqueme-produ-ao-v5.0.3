@@ -12,7 +12,7 @@ import {
   inspectStickerBinary,
   STICKER_ALLOWED_MIME_TYPES,
   STICKER_LIMITS,
-} from "../../shared/imageStudio";
+} from "../../shared/stickerImage";
 import { getTenantPlanLimits } from "../_core/credits";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { assertRateLimit } from "../_core/rateLimit";

@@ -18,7 +18,6 @@ export default defineConfig({
       "server/**/*.test.ts",
       "server/**/*.spec.ts",
       "shared/**/*.test.ts",
-      "client/src/components/studio/**/*.test.ts",
       "client/src/lib/videoThumbnail.test.ts",
       "client/src/lib/recipientPicker.test.ts",
     ],
