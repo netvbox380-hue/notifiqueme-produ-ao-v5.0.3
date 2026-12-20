@@ -35,6 +35,16 @@ class NativeImageStudioInstrumentationTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private inline fun <T> testStage(name: String, block: () -> T): T {
+        try {
+            return block()
+        } catch (failure: AssertionError) {
+            throw AssertionError("$name failed: ${failure.message}", failure)
+        } catch (failure: IllegalStateException) {
+            throw AssertionError("$name failed: ${failure.message}", failure)
+        }
+    }
+
     private fun makeSamplePng(): ByteArray {
         val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
         for (y in 0 until 96) {
@@ -119,38 +129,60 @@ class NativeImageStudioInstrumentationTest {
         }
         compose.waitForIdle()
         // Thumbnail exists and is displayed
-        compose.onNodeWithTag("composer-attachment-thumb-55").performScrollTo().assertIsDisplayed()
+        testStage("Composer attachment thumbnail") {
+            compose.onNodeWithTag("composer-attachment-thumb-55").performScrollTo().assertIsDisplayed()
+        }
         // Open fullscreen photo preview
-        compose.onNodeWithText("Visualizar").performScrollTo().performClick()
+        testStage("Open attachment preview") {
+            compose.onNodeWithText("Visualizar").performScrollTo().performClick()
+        }
         compose.waitForIdle()
-        compose.onNodeWithTag("composer-photo-fullscreen").assertIsDisplayed()
-        compose.onNodeWithText("Fechar").performClick()
+        testStage("Attachment preview visible") {
+            compose.onNodeWithTag("composer-photo-fullscreen").assertIsDisplayed()
+        }
+        testStage("Close attachment preview") {
+            compose.onNodeWithText("Fechar").performClick()
+        }
         compose.waitForIdle()
         // Open integrated studio, add text, and attach exported PNG
-        compose.onNodeWithText("Editar").performScrollTo().performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
-        val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
-        listOf("Estúdio Visual", "Fechar", "Desfazer", "Refazer", "Prévia", "Anexar").forEach { label ->
-            val headerNode = compose.onNodeWithText(label)
-            headerNode.assertIsDisplayed()
-            val bounds = headerNode.fetchSemanticsNode().boundsInRoot
-            assertTrue("$label deve ter bounds úteis", bounds.width > 0f && bounds.height > 0f)
-            assertTrue("$label deve estar dentro da janela", bounds.left >= dialogBounds.left && bounds.right <= dialogBounds.right)
-            assertTrue("$label deve estar dentro da janela", bounds.top >= dialogBounds.top && bounds.bottom <= dialogBounds.bottom)
+        testStage("Open integrated image studio") {
+            compose.onNodeWithText("Editar").performScrollTo().performClick()
         }
-        compose.onNodeWithTag("studio-tab-text").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("studio-canvas-stage").assertExists()
-        compose.onNodeWithTag("studio-tool-panel").assertExists()
+        testStage("Image studio dialog visible") {
+            compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
+        }
+        val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
+        testStage("Studio header controls visible and contained") {
+            listOf("Estúdio Visual", "Fechar", "Desfazer", "Refazer", "Prévia", "Anexar").forEach { label ->
+                val headerNode = compose.onNodeWithText(label)
+                headerNode.assertIsDisplayed()
+                val bounds = headerNode.fetchSemanticsNode().boundsInRoot
+                assertTrue("$label deve ter bounds úteis", bounds.width > 0f && bounds.height > 0f)
+                assertTrue("$label deve estar dentro da janela", bounds.left >= dialogBounds.left && bounds.right <= dialogBounds.right)
+                assertTrue("$label deve estar dentro da janela", bounds.top >= dialogBounds.top && bounds.bottom <= dialogBounds.bottom)
+            }
+        }
+        testStage("Open text tools tab") {
+            compose.onNodeWithTag("studio-tab-text").performScrollTo().performClick()
+        }
+        compose.waitForIdle()
+        testStage("Canvas and text tools exist") {
+            compose.onNodeWithTag("studio-canvas-stage").assertExists()
+            compose.onNodeWithTag("studio-tool-panel").assertExists()
+        }
         val addTextButton = compose.onNodeWithText("Adicionar")
-        addTextButton.performScrollTo().assertIsDisplayed()
-        val scrollBounds = compose.onNodeWithTag("studio-content-scroll").fetchSemanticsNode().boundsInRoot
-        val addBounds = addTextButton.fetchSemanticsNode().boundsInRoot
-        assertTrue("Adicionar deve ter área clicável", addBounds.width > 0f && addBounds.height > 0f)
-        assertTrue("Adicionar deve estar dentro da janela", addBounds.left >= dialogBounds.left && addBounds.right <= dialogBounds.right)
-        assertTrue("Adicionar deve estar dentro da janela", addBounds.top >= dialogBounds.top && addBounds.bottom <= dialogBounds.bottom)
-        assertTrue("Adicionar deve estar integralmente dentro da viewport rolável", addBounds.top >= scrollBounds.top && addBounds.bottom <= scrollBounds.bottom)
+        val addBounds = testStage("Adicionar bounds and visibility") {
+            addTextButton.performScrollTo()
+            val scrollBounds = compose.onNodeWithTag("studio-content-scroll").fetchSemanticsNode().boundsInRoot
+            val addBounds = addTextButton.fetchSemanticsNode().boundsInRoot
+            assertTrue("Adicionar deve ter área clicável: $addBounds", addBounds.width > 0f && addBounds.height > 0f)
+            assertTrue("Adicionar deve estar dentro da janela: $addBounds; dialog=$dialogBounds", addBounds.left >= dialogBounds.left && addBounds.right <= dialogBounds.right)
+            assertTrue("Adicionar deve estar dentro da janela: $addBounds; dialog=$dialogBounds", addBounds.top >= dialogBounds.top && addBounds.bottom <= dialogBounds.bottom)
+            assertTrue("Adicionar deve estar integralmente dentro da viewport rolável: button=$addBounds; viewport=$scrollBounds", addBounds.top >= scrollBounds.top && addBounds.bottom <= scrollBounds.bottom)
+            addTextButton.assertIsDisplayed()
+            addBounds
+        }
         addTextButton.performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Editar texto selecionado").assertExists()
