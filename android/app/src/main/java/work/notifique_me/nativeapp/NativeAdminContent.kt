@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,6 +40,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -584,6 +587,43 @@ private fun SendPanel(
         }
     }
 
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val selected = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }?.takeIf { it.isNotBlank() } ?: "imagem"
+                    val mime = resolveUploadMime(context, uri, name)
+                        ?.takeIf { it.startsWith("image/") }
+                        ?: error("O arquivo selecionado não é uma imagem compatível.")
+                    val bytes = readUriBounded(context, uri, 20 * 1024 * 1024)
+                    if (bytes.isEmpty()) error("A imagem selecionada está vazia.")
+                    NativeStudioInitialInput(
+                        initialBytes = bytes,
+                        originalBytes = bytes,
+                        filename = name,
+                        mimeType = mime,
+                        initialMode = StudioMode.Photo,
+                    )
+                }
+            }
+            selected.onSuccess { input ->
+                mediaPickerOpen = false
+                studioInput = input
+            }.onFailure { error ->
+                onUploadError(error.message ?: "Não foi possível abrir a imagem selecionada.")
+            }
+        }
+    }
+
     val filteredTemplates = data.templates.filter { template ->
         val query = templateSearch.trim().lowercase()
         query.isBlank() || listOf(template.title, template.body, template.segment, template.category.orEmpty(), template.scope)
@@ -699,16 +739,33 @@ private fun SendPanel(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
         ) {
-            OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
+            Row(
                 modifier = Modifier.fillMaxWidth().padding(4.dp),
-                label = { Text("Mensagem") },
-                placeholder = { Text("Escreva sua mensagem…") },
-                minLines = 4,
-                maxLines = 8,
-                shape = RoundedCornerShape(16.dp),
-            )
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Mensagem") },
+                    placeholder = { Text("Escreva sua mensagem…") },
+                    minLines = 4,
+                    maxLines = 8,
+                    shape = RoundedCornerShape(16.dp),
+                )
+                IconButton(
+                    onClick = { mediaPickerOpen = true },
+                    modifier = Modifier.testTag("composer-open-studio"),
+                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = "Adicionar mídia",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
         }
         Text("Prioridade", style = MaterialTheme.typography.titleMedium)
         PwaFlowRow {
@@ -738,17 +795,7 @@ private fun SendPanel(
                 testTagPrefix = "composer-recipient-picker",
             )
         }
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
-            PwaFlowRow {
-                PwaPrimaryButton(
-                    "Adicionar mídia",
-                    onClick = { mediaPickerOpen = true },
-                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
-                    modifier = Modifier.testTag("composer-open-studio"),
-                )
-            }
-        }
+        Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
         if (data.uploadPending) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CircularProgressIndicator(modifier = Modifier.height(20.dp).width(20.dp), strokeWidth = 2.dp)
@@ -902,10 +949,17 @@ private fun SendPanel(
                     Button(
                         onClick = {
                             mediaPickerOpen = false
+                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Escolher foto na galeria") }
+                    OutlinedButton(
+                        onClick = {
+                            mediaPickerOpen = false
                             studioInput = NativeStudioInitialInput(initialMode = StudioMode.Photo)
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Imagem, edição ou figurinha") }
+                    ) { Text("Criar imagem ou figurinha") }
                     OutlinedButton(
                         onClick = {
                             mediaPickerOpen = false
