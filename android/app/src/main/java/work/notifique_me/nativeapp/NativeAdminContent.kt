@@ -968,11 +968,15 @@ private fun SendPanel(
 
     // Selected image preview: attach unchanged, or tap the pencil to edit before attaching.
     val selectedComposerImage = pendingComposerImage
-    if (selectedComposerImage != null) {
+    val selectedComposerImageBytes = selectedComposerImage?.initialBytes
+    if (selectedComposerImage != null && selectedComposerImageBytes != null) {
+        val selectedComposerImageName = selectedComposerImage.filename?.takeIf { it.isNotBlank() } ?: "imagem"
+        val selectedComposerImageMime = selectedComposerImage.mimeType?.takeIf { it.startsWith("image/") }
+            ?: "image/jpeg"
         NativeFullscreenImageDialog(
-            title = selectedComposerImage.filename,
-            subtitle = "Você pode enviar sem editar ou tocar no lápis para editar.",
-            imageModel = selectedComposerImage.initialBytes,
+            title = selectedComposerImageName,
+            subtitle = "Você pode usar a imagem original ou tocar no lápis para editar.",
+            imageModel = selectedComposerImageBytes,
             onDismiss = { pendingComposerImage = null },
             imageTestTag = "composer-selected-image-preview",
             extraActions = {
@@ -994,9 +998,9 @@ private fun SendPanel(
                 TextButton(
                     onClick = {
                         onAttachStudioExport(
-                            selectedComposerImage.filename,
-                            selectedComposerImage.mimeType,
-                            selectedComposerImage.initialBytes,
+                            selectedComposerImageName,
+                            selectedComposerImageMime,
+                            selectedComposerImageBytes,
                             null,
                             false,
                         )
