@@ -54,7 +54,7 @@ if [ "$rotation_ready" -eq 1 ]; then
     rotatedCroppedImageWithTextIsExportedAsSquarePng; do
     timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain \
       -PnotifiqueMeApiOrigin=https://notifique-me.work \
-      -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeComposerImageEditorInstrumentationTest\\#"$test_method" \
+      -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeComposerImageEditorInstrumentationTest#"$test_method" \
       -Pandroid.testInstrumentationRunnerArguments.viewport=landscape \
       :app:connectedDebugAndroidTest || { landscape_status=$?; break; }
   done
