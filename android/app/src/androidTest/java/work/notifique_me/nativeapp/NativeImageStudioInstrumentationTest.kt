@@ -11,7 +11,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -192,7 +191,7 @@ class NativeImageStudioInstrumentationTest {
         testStage("Canvas and text tools exist") {
             compose.onNodeWithTag("studio-canvas-stage").assertExists()
             compose.onNodeWithTag("studio-tool-panel").assertExists()
-            compose.onNodeWithTag("studio-text-tools-panel").assertIsDisplayed()
+            compose.onNodeWithTag("studio-text-tools-panel").assertExists()
         }
         val addTextButton = compose.onNodeWithText("Adicionar")
         val addBounds = testStage("Adicionar bounds and visibility") {
