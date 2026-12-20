@@ -59,6 +59,10 @@ class NativeComposerImageEditorInstrumentationTest {
                 }
             }
         }
+        openImageEditorFromComposer()
+    }
+
+    private fun openImageEditorFromComposer() {
         compose.waitForIdle()
         compose.onNodeWithTag("composer-selected-image-edit-pencil").performClick()
         compose.waitForIdle()
@@ -84,18 +88,16 @@ class NativeComposerImageEditorInstrumentationTest {
         assertTrue("Original bytes must be passed without re-encoding", result!!.contentEquals(original))
 
         var transformed: ByteArray? = null
-        openEditor(original) { _, _, bytes, _, _ -> transformed = bytes }
+        openImageEditorFromComposer()
         compose.onNodeWithTag("composer-image-rotate").performClick()
         compose.onNodeWithTag("composer-image-crop").performClick()
         compose.onNodeWithTag("composer-image-text").performTextInput("Olá")
         compose.onNodeWithTag("composer-image-confirm").performClick()
         compose.waitUntil(10_000) { transformed != null }
-        val decoded = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         val output = android.graphics.BitmapFactory.decodeByteArray(transformed, 0, transformed!!.size)
         assertNotNull(output)
         assertEquals("Square crop must be exported", output!!.width, output.height)
         assertTrue("Edited export must be non-empty", transformed!!.isNotEmpty())
         output.recycle()
-        decoded.recycle()
     }
 }
