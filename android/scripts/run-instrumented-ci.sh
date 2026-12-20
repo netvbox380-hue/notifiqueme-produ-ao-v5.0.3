@@ -46,11 +46,18 @@ for attempt in $(seq 1 30); do
 done
 
 if [ "$rotation_ready" -eq 1 ]; then
-  timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain \
-    -PnotifiqueMeApiOrigin=https://notifique-me.work \
-    -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeComposerImageEditorInstrumentationTest \
-    -Pandroid.testInstrumentationRunnerArguments.viewport=landscape \
-    :app:connectedDebugAndroidTest || landscape_status=$?
+  # Run each Compose test method in its own instrumentation process. This
+  # prevents Activity/ComposeTestRule state from leaking between methods when
+  # the suite is relaunched against the compact landscape viewport.
+  for test_method in \
+    originalImageIsAttachedWithoutReencoding \
+    rotatedCroppedImageWithTextIsExportedAsSquarePng; do
+    timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain \
+      -PnotifiqueMeApiOrigin=https://notifique-me.work \
+      -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeComposerImageEditorInstrumentationTest\\#"$test_method" \
+      -Pandroid.testInstrumentationRunnerArguments.viewport=landscape \
+      :app:connectedDebugAndroidTest || { landscape_status=$?; break; }
+  done
 else
   echo "Landscape 640x320 viewport did not become active within 30 seconds (size_override=$size_override_ready, display=$display_ready, activity_landscape=$activity_landscape_ready)." >&2
   echo "$wm_size_output" >&2
