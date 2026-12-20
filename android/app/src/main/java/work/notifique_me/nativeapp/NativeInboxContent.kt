@@ -39,6 +39,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
@@ -245,16 +246,16 @@ internal fun NativeInboxContent(
         }
         item(key = "inbox-toolbar") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Seus avisos", style = MaterialTheme.typography.titleLarge)
-                    if (loaded != null) {
-                        Text(
-                            if (loaded.unreadCount == 1) "1 aviso não lido" else "${loaded.unreadCount} avisos não lidos",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
                 PwaFlowRow {
+                    if (loaded != null) {
+                        if (filter == "unread") PwaPrimaryButton("Não lidas (${loaded.unreadCount})", onClick = { filter = "unread" })
+                        else PwaOutlineButton("Não lidas (${loaded.unreadCount})", onClick = {
+                            stableUnreadIds = allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId }
+                            filter = "unread"
+                        })
+                        if (filter == "all") PwaPrimaryButton("Todas (${loaded.items.size})", onClick = { filter = "all" })
+                        else PwaOutlineButton("Todas (${loaded.items.size})", onClick = { filter = "all" })
+                    }
                     PwaOutlineButton(
                         "Atualizar",
                         onRefresh,
@@ -340,14 +341,14 @@ internal fun NativeInboxContent(
                                 model = branding.brandLogoUrl,
                                 contentDescription = branding.brandName,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape),
                             )
                         } else {
                             androidx.compose.foundation.Image(
                                 painter = androidx.compose.ui.res.painterResource(R.drawable.pwa_logo),
                                 contentDescription = branding?.brandName ?: "Notifique-me",
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape),
                             )
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -364,30 +365,21 @@ internal fun NativeInboxContent(
                         }
                     }
                 }
-                item(key = "inbox-filters") {
-                    PwaFlowRow {
-                        if (filter == "unread") PwaPrimaryButton("Não lidas (${state.unreadCount})", onClick = { filter = "unread" }, modifier = Modifier.weight(1f))
-                        else PwaOutlineButton("Não lidas (${state.unreadCount})", onClick = {
-                            stableUnreadIds = allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId }
-                            filter = "unread"
-                        }, modifier = Modifier.weight(1f))
-                        if (filter == "all") PwaPrimaryButton("Todas (${state.items.size})", onClick = { filter = "all" }, modifier = Modifier.weight(1f))
-                        else PwaOutlineButton("Todas (${state.items.size})", onClick = { filter = "all" }, modifier = Modifier.weight(1f))
-                    }
-                }
                 if (visibleItems.isEmpty()) {
                     item(key = "inbox-empty") { Text("Nenhuma mensagem para mostrar agora.", modifier = Modifier.testTag("inbox-empty")) }
                 } else {
                     items(visibleItems, key = { it.deliveryId }) { inboxItem ->
                         InboxItemCard(
-                            inboxItem,
-                            dispatchMarkRead,
-                            onSetFeedback,
-                            onLoadImagePreview,
-                            { url, title -> externalZoomImage = url to title },
-                            onLoadAttachments,
-                            onPlayMedia,
-                            state.previewDeliveryId == inboxItem.deliveryId && state.isLoadingImage,
+                            item = inboxItem,
+                            senderName = state.branding?.brandName?.takeIf { it.isNotBlank() } ?: "Admin",
+                            senderLogoUrl = state.branding?.brandLogoUrl,
+                            onMarkRead = dispatchMarkRead,
+                            onSetFeedback = onSetFeedback,
+                            onLoadImagePreview = onLoadImagePreview,
+                            onOpenExternalImage = { url, title -> externalZoomImage = url to title },
+                            onLoadAttachments = onLoadAttachments,
+                            onPlayMedia = onPlayMedia,
+                            imageIsLoading = state.previewDeliveryId == inboxItem.deliveryId && state.isLoadingImage,
                         )
                     }
                 }
@@ -585,6 +577,8 @@ private fun PersonalAnnouncementCard(announcement: NativePersonalAnnouncement) {
 @Composable
 private fun InboxItemCard(
     item: NativeInboxItem,
+    senderName: String,
+    senderLogoUrl: String?,
     onMarkRead: (Long) -> Unit,
     onSetFeedback: (Long, String) -> Unit,
     onLoadImagePreview: (Long) -> Unit,
@@ -600,13 +594,34 @@ private fun InboxItemCard(
             .clickable(enabled = !item.isRead) { onMarkRead(item.deliveryId) },
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (item.priority == "urgent") PwaBadge("URGENTE", background = Pwa.Primary, foreground = androidx.compose.ui.graphics.Color.White)
-                    else if (item.priority == "important") PwaBadge("IMPORTANTE", background = Pwa.Yellow, foreground = androidx.compose.ui.graphics.Color.Black)
-                    Text(if (item.isRead) "Lida" else "Não lida", style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    if (senderLogoUrl != null) {
+                        AsyncImage(
+                            model = senderLogoUrl,
+                            contentDescription = senderName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape),
+                        )
+                    } else {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(R.drawable.pwa_logo),
+                            contentDescription = senderName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape),
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(senderName, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text(if (item.isRead) "Lida" else "Não lida", style = MaterialTheme.typography.labelMedium)
+                            if (item.priority == "urgent") PwaBadge("URGENTE", background = Pwa.Primary, foreground = androidx.compose.ui.graphics.Color.White)
+                            else if (item.priority == "important") PwaBadge("IMPORTANTE", background = Pwa.Yellow, foreground = androidx.compose.ui.graphics.Color.Black)
+                        }
+                        Text(item.title, style = MaterialTheme.typography.titleMedium)
+                    }
                 }
+                Text(formattedDate, style = MaterialTheme.typography.labelSmall)
             }
             LinkifiedText(item.content)
             val uploadKey = NativeMediaClient.fileKeyFromImageUrl(item.imageUrl, BuildConfig.API_ORIGIN)
@@ -679,7 +694,6 @@ private fun InboxItemCard(
                     Text("Resposta enviada: $label", style = MaterialTheme.typography.labelSmall)
                 }
             }
-            Text(formattedDate, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

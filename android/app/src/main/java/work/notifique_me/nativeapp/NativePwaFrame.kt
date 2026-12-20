@@ -80,6 +80,7 @@ internal fun NativePwaFrame(
     info: NativeShellInfo?,
     onNavigate: (NativePage) -> Unit,
     onLogout: () -> Unit,
+    fullscreen: Boolean = false,
     content: @Composable (PwaWindowInfo) -> Unit,
 ) {
     BoxWithConstraints(
@@ -91,6 +92,10 @@ internal fun NativePwaFrame(
         val window = PwaWindowInfo(maxWidth)
         if (user == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { content(window) }
+            return@BoxWithConstraints
+        }
+        if (fullscreen) {
+            Box(Modifier.fillMaxSize()) { content(window) }
             return@BoxWithConstraints
         }
         if (window.compact) {

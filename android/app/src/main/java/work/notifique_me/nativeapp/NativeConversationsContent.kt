@@ -496,6 +496,27 @@ private fun ThreadDetail(
                 )
             }
         }
+        val threadFeedback = thread.items.mapNotNull { state.feedbackSummary[it.id] }
+        val feedbackCounts = threadFeedback.flatMap { it.counts.entries }
+            .groupBy({ it.key }, { it.value })
+            .mapValues { (_, values) -> values.sum() }
+        val responderNames = state.feedbackResponders.map { it.name }.distinct()
+        PwaSurface(background = Pwa.SidebarAccent, padding = 12.dp) {
+            PwaText("Interações", style = Pwa.BodySm.copy(fontWeight = FontWeight.Bold))
+            PwaText("${threadFeedback.sumOf { it.total }} respostas", style = Pwa.BodyXs, color = Pwa.MutedForeground)
+            if (feedbackCounts.isNotEmpty()) {
+                PwaText(
+                    feedbackCounts.entries.joinToString(" • ") { (key, count) -> "$key: $count" },
+                    style = Pwa.BodyXs,
+                )
+            }
+            PwaText(
+                if (responderNames.isEmpty()) "Clientes que responderam: nenhum carregado para a mensagem selecionada"
+                else "Clientes que responderam: ${responderNames.joinToString(", ")}",
+                style = Pwa.BodyXs,
+                color = Pwa.MutedForeground,
+            )
+        }
         PwaDivider()
         thread.items.forEach { message ->
             ThreadMessageCard(

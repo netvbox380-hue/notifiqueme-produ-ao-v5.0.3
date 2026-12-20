@@ -732,7 +732,6 @@ internal fun AuthContent(
                         focusDeliveryId = focusDeliveryId,
                         onFocusDeliveryConsumed = onFocusDeliveryConsumed,
                         modifier = Modifier.fillMaxSize(),
-                        headerContent = { NativeUserHeader(user, notificationSettings) },
                         footerContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 notificationSettings(!user.installationRevoked, user.installationRegistered)
@@ -763,6 +762,7 @@ internal fun AuthContent(
                 info = shellInfo,
                 onNavigate = navigateTo,
                 onLogout = onLogout,
+                fullscreen = currentPage == NativePage.Messages,
             ) { window ->
                 Box(Modifier.fillMaxSize().padding(insets)) {
                     if (user == null) {

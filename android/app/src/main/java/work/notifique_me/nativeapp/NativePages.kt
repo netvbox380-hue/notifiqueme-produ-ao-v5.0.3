@@ -466,32 +466,44 @@ internal fun NativeSignedInContent(
                 onUploadError = actions.onAdminUploadError,
             )
         }
-        NativePage.Messages -> PwaPage(window) {
-            PwaPageHeader(
-                "MENSAGENS",
-                if (user.role == "owner") "Envie mensagens para os administradores do cliente selecionado."
-                else "Envie notificações para usuários, grupos ou todos.",
-                compact = window.compact,
-            )
+        NativePage.Messages -> Column(
+            Modifier.fillMaxSize().background(Pwa.Background),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().background(Pwa.Sidebar).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PwaTextButton("‹ Voltar", onClick = { actions.onNavigate(NativePage.Conversations) })
+                PwaText("Nova mensagem", style = Pwa.H3, modifier = Modifier.weight(1f))
+            }
             // PWA Notifications.tsx lets the owner choose the tenant before composing; the
             // composer loads that tenant's admins and sends with audience "admins".
-            if (user.role == "owner") {
-                NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant)
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(
+                    horizontal = if (window.compact) 12.dp else 24.dp,
+                    vertical = 12.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (user.role == "owner") {
+                    NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant)
+                }
+                NativeComposerPage(
+                    state = adminState,
+                    onRefresh = actions.onAdminRefresh,
+                    onSend = actions.onAdminSendNotification,
+                    onUpload = actions.onAdminUploadAttachment,
+                    onRemoveAttachment = actions.onAdminRemoveAttachment,
+                    onUploadError = actions.onAdminUploadError,
+                    isOwner = user.role == "owner",
+                    prefillUserId = actions.prefillUserId,
+                    onPrefillConsumed = actions.onPrefillConsumed,
+                    onAttachImage = actions.onAdminUploadImage,
+                    onRestoreOriginalAttachment = actions.onAdminRestoreOriginalAttachment,
+                    onUploadWithMeta = actions.onAdminUploadAttachmentWithMeta,
+                )
             }
-            NativeComposerPage(
-                state = adminState,
-                onRefresh = actions.onAdminRefresh,
-                onSend = actions.onAdminSendNotification,
-                onUpload = actions.onAdminUploadAttachment,
-                onRemoveAttachment = actions.onAdminRemoveAttachment,
-                onUploadError = actions.onAdminUploadError,
-                isOwner = user.role == "owner",
-                prefillUserId = actions.prefillUserId,
-                onPrefillConsumed = actions.onPrefillConsumed,
-                onAttachImage = actions.onAdminUploadImage,
-                onRestoreOriginalAttachment = actions.onAdminRestoreOriginalAttachment,
-                onUploadWithMeta = actions.onAdminUploadAttachmentWithMeta,
-            )
         }
         NativePage.Conversations -> PwaPage(window, spacing = 16.dp) {
             NativeConversationsContent(
