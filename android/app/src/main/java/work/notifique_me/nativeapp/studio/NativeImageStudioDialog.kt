@@ -888,70 +888,42 @@ internal fun NativeImageStudioDialog(
                                 }
 
                                 NativeStudioTab.Text -> {
-                                    val addTextLayer = {
-                                        if (doc.layers.size >= STUDIO_MAX_LAYERS) {
-                                            errorBanner = "Limite de $STUDIO_MAX_LAYERS camadas atingido."
-                                        } else {
-                                            val txt = newTextDraft.trim().ifBlank { "Novo texto" }
-                                            val layer = StudioLayer.TextLayer(
-                                                id = "txt-${UUID.randomUUID().toString().take(8)}",
-                                                name = txt.take(24),
-                                                text = txt,
-                                            )
-                                            commit { it.copy(layers = it.layers + layer) }
-                                            selectedLayerId = layer.id
-                                            drawActive = false
-                                        }
-                                    }
-                                    // A 320dp, o OutlinedTextField mantém uma largura intrínseca
-                                    // que empurrava "Upload" para fora da viewport quando ambos
-                                    // eram colocados na mesma Row. O layout adapta-se à largura real
-                                    // do diálogo, não à largura nominal da página hospedeira.
-                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth().testTag("studio-text-tools-panel")) {
-                                        if (maxWidth < 420.dp) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                // Primary action comes first so it remains reachable without
-                                                // scrolling past the input on short-height devices.
-                                                PwaPrimaryButton(
-                                                    "Upload",
-                                                    onClick = addTextLayer,
-                                                    modifier = Modifier.fillMaxWidth().testTag("studio-add-text-button"),
-                                                )
-                                                OutlinedTextField(
-                                                    value = newTextDraft,
-                                                    onValueChange = { newTextDraft = it },
-                                                    label = { Text("Texto") },
-                                                    singleLine = true,
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                )
-                                            }
-                                        } else {
-                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                PwaPrimaryButton(
-                                                    "Upload",
-                                                    onClick = addTextLayer,
-                                                    modifier = Modifier.testTag("studio-add-text-button"),
-                                                )
-                                                OutlinedTextField(
-                                                    value = newTextDraft,
-                                                    onValueChange = { newTextDraft = it },
-                                                    label = { Text("Texto") },
-                                                    singleLine = true,
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                )
-                                            }
-                                        }
-                                    }
                                     val textLayer = selectedLayer as? StudioLayer.TextLayer
-                                    if (textLayer != null) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().testTag("studio-text-tools-panel"),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
                                         OutlinedTextField(
-                                            value = textLayer.text,
-                                            onValueChange = { v ->
-                                                updateSelectedLayer { l -> if (l is StudioLayer.TextLayer) l.copy(text = v, name = v.take(24).ifBlank { "Texto" }) else l }
+                                            value = textLayer?.text ?: newTextDraft,
+                                            onValueChange = { value ->
+                                                newTextDraft = value
+                                                if (textLayer != null) {
+                                                    updateSelectedLayer { layer ->
+                                                        if (layer is StudioLayer.TextLayer) {
+                                                            layer.copy(text = value, name = value.take(24).ifBlank { "Texto" })
+                                                        } else layer
+                                                    }
+                                                } else if (value.isNotBlank()) {
+                                                    if (doc.layers.size >= STUDIO_MAX_LAYERS) {
+                                                        errorBanner = "Limite de $STUDIO_MAX_LAYERS camadas atingido."
+                                                    } else {
+                                                        val layer = StudioLayer.TextLayer(
+                                                            id = "txt-${UUID.randomUUID().toString().take(8)}",
+                                                            name = value.take(24),
+                                                            text = value,
+                                                        )
+                                                        commit { it.copy(layers = it.layers + layer) }
+                                                        selectedLayerId = layer.id
+                                                        drawActive = false
+                                                    }
+                                                }
                                             },
-                                            label = { Text("Editar texto selecionado") },
-                                            modifier = Modifier.fillMaxWidth(),
+                                            label = { Text("Texto na imagem") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().testTag("studio-text-draft-input"),
                                         )
+                                    }
+                                    if (textLayer != null) {
                                         PwaFlowRow {
                                             StudioFontFamily.entries.forEach { fam ->
                                                 val click = { updateSelectedLayer { l -> if (l is StudioLayer.TextLayer) l.copy(fontFamily = fam) else l } }
