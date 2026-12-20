@@ -246,16 +246,14 @@ internal fun NativeInboxContent(
         }
         item(key = "inbox-toolbar") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Text("Seus avisos", style = MaterialTheme.typography.titleLarge)
+                if (loaded != null) {
+                    Text(
+                        "${loaded.unreadCount} aviso${if (loaded.unreadCount == 1) "" else "s"} não lido${if (loaded.unreadCount == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 PwaFlowRow {
-                    if (loaded != null) {
-                        if (filter == "unread") PwaPrimaryButton("Não lidas (${loaded.unreadCount})", onClick = { filter = "unread" })
-                        else PwaOutlineButton("Não lidas (${loaded.unreadCount})", onClick = {
-                            stableUnreadIds = allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId }
-                            filter = "unread"
-                        })
-                        if (filter == "all") PwaPrimaryButton("Todas (${loaded.items.size})", onClick = { filter = "all" })
-                        else PwaOutlineButton("Todas (${loaded.items.size})", onClick = { filter = "all" })
-                    }
                     PwaOutlineButton(
                         "Atualizar",
                         onRefresh,
@@ -301,6 +299,17 @@ internal fun NativeInboxContent(
                 }
             }
             is NativeInboxUiState.Loaded -> {
+                item(key = "inbox-filters") {
+                    PwaFlowRow {
+                        if (filter == "unread") PwaPrimaryButton("Não lidas (${state.unreadCount})", onClick = { filter = "unread" })
+                        else PwaOutlineButton("Não lidas (${state.unreadCount})", onClick = {
+                            stableUnreadIds = allItems.filterNot { it.isRead }.mapTo(linkedSetOf()) { it.deliveryId }
+                            filter = "unread"
+                        })
+                        if (filter == "all") PwaPrimaryButton("Todas (${state.items.size})", onClick = { filter = "all" })
+                        else PwaOutlineButton("Todas (${state.items.size})", onClick = { filter = "all" })
+                    }
+                }
                 state.error?.let { message ->
                     item(key = "inbox-error") { Text(message, color = MaterialTheme.colorScheme.error) }
                 }

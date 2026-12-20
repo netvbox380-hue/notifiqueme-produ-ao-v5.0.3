@@ -467,7 +467,7 @@ internal fun NativeSignedInContent(
             )
         }
         NativePage.Messages -> Column(
-            Modifier.fillMaxSize().background(Pwa.Background),
+            Modifier.fillMaxSize().background(Pwa.Background).verticalScroll(rememberScrollState()),
         ) {
             Row(
                 Modifier.fillMaxWidth().background(Pwa.Sidebar).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -480,7 +480,7 @@ internal fun NativeSignedInContent(
             // PWA Notifications.tsx lets the owner choose the tenant before composing; the
             // composer loads that tenant's admins and sends with audience "admins".
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(
+                Modifier.fillMaxWidth().padding(
                     horizontal = if (window.compact) 12.dp else 24.dp,
                     vertical = 12.dp,
                 ),
