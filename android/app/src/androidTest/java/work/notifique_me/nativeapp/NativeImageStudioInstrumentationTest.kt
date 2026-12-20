@@ -7,10 +7,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -153,6 +155,9 @@ class NativeImageStudioInstrumentationTest {
             compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
         }
         val dialogBounds = compose.onNodeWithTag("native-image-studio").fetchSemanticsNode().boundsInRoot
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "landscape") {
+            assertTrue("O passe landscape deve produzir janela mais larga que alta: $dialogBounds", dialogBounds.width > dialogBounds.height)
+        }
         testStage("Studio header controls visible and contained") {
             listOf("Estúdio Visual", "Fechar", "Desfazer", "Refazer", "Prévia", "Anexar").forEach { label ->
                 val headerNode = compose.onNodeWithText(label)
@@ -180,7 +185,16 @@ class NativeImageStudioInstrumentationTest {
             assertTrue("Adicionar deve estar dentro da janela: $addBounds; dialog=$dialogBounds", addBounds.left >= dialogBounds.left && addBounds.right <= dialogBounds.right)
             assertTrue("Adicionar deve estar dentro da janela: $addBounds; dialog=$dialogBounds", addBounds.top >= dialogBounds.top && addBounds.bottom <= dialogBounds.bottom)
             assertTrue("Adicionar deve estar integralmente dentro da viewport rolável: button=$addBounds; viewport=$scrollBounds", addBounds.top >= scrollBounds.top && addBounds.bottom <= scrollBounds.bottom)
-            addTextButton.assertIsDisplayed()
+            try {
+                addTextButton.assertIsDisplayed()
+            } catch (failure: AssertionError) {
+                val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+                val display = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+                throw AssertionError(
+                    "Adicionar geometry: button=$addBounds; viewport=$scrollBounds; dialog=$dialogBounds; root=$rootBounds; display=${display.widthPixels}x${display.heightPixels}",
+                    failure,
+                )
+            }
             addBounds
         }
         addTextButton.performClick()

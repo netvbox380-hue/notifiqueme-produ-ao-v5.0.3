@@ -7,8 +7,10 @@ landscape_status=0
 capture_status=0
 restore_status=0
 rotation_ready=0
+size_override_ready=0
 display_ready=0
 activity_landscape_ready=0
+wm_size_output=""
 display_frames=""
 serial="${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"
 
@@ -19,20 +21,24 @@ timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain \
 adb shell logcat -d -t 4000 > ../android-portrait-logcat.txt 2>&1 || true
 adb shell logcat -c || true
 
-# Request the compact landscape viewport, then wait for both the display and
-# the Activity's landscape configuration before starting the focused suite.
+# Request the compact landscape viewport and verify both the size override and
+# an API-compatible signal that the display or Activity is actually landscape.
 adb shell settings put system accelerometer_rotation 0 || true
 adb shell settings put system user_rotation 1 || true
 adb shell wm size 640x320 || true
 for attempt in $(seq 1 30); do
+  wm_size_output="$(adb shell wm size 2>/dev/null || true)"
+  if grep -Eq '(Override|Physical) size: 640x320' <<<"$wm_size_output"; then
+    size_override_ready=1
+  fi
   display_frames="$(adb shell dumpsys window displays 2>/dev/null || true)"
   if grep -Eq 'DisplayFrames w=640 h=320([[:space:]]|$)' <<<"$display_frames"; then
     display_ready=1
   fi
-  if adb logcat -d -s ActivityManager:I 2>/dev/null | grep -Eq 'w640dp h[0-9]+dp .* land'; then
+  if adb logcat -d 2>/dev/null | grep -Eq 'w640dp h[0-9]+dp .* land'; then
     activity_landscape_ready=1
   fi
-  if [ "$display_ready" -eq 1 ] && [ "$activity_landscape_ready" -eq 1 ]; then
+  if [ "$size_override_ready" -eq 1 ] && { [ "$display_ready" -eq 1 ] || [ "$activity_landscape_ready" -eq 1 ]; }; then
     rotation_ready=1
     break
   fi
@@ -43,9 +49,11 @@ if [ "$rotation_ready" -eq 1 ]; then
   timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain \
     -PnotifiqueMeApiOrigin=https://notifique-me.work \
     -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeImageStudioInstrumentationTest \
+    -Pandroid.testInstrumentationRunnerArguments.viewport=landscape \
     :app:connectedDebugAndroidTest || landscape_status=$?
 else
-  echo "Landscape Activity with 640x320 viewport did not become active within 30 seconds (display=$display_ready, activity_landscape=$activity_landscape_ready)." >&2
+  echo "Landscape 640x320 viewport did not become active within 30 seconds (size_override=$size_override_ready, display=$display_ready, activity_landscape=$activity_landscape_ready)." >&2
+  echo "$wm_size_output" >&2
   echo "$display_frames" >&2
   landscape_status=1
 fi
@@ -63,6 +71,8 @@ bash scripts/capture-device-screenshots.sh "$api_level" || capture_status=$?
   echo "$landscape_status"
   echo "=== landscape viewport confirmed ==="
   echo "$rotation_ready"
+  echo "=== 640x320 size override ready ==="
+  echo "$size_override_ready"
   echo "=== display ready ==="
   echo "$display_ready"
   echo "=== Activity landscape ready ==="
