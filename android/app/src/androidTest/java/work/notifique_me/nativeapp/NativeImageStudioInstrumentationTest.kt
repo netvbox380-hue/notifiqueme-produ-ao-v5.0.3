@@ -157,14 +157,12 @@ class NativeImageStudioInstrumentationTest {
         testStage("Attachment preview visible") {
             compose.onNodeWithTag("composer-photo-fullscreen").assertIsDisplayed()
         }
-        testStage("Close attachment preview") {
-            compose.onNodeWithText("Fechar").performClick()
+        // The image viewer itself exposes the contextual pencil action, like WhatsApp.
+        testStage("Open image editor from viewer pencil") {
+            compose.onNodeWithTag("composer-image-edit-pencil").assertIsDisplayed().performClick()
         }
         compose.waitForIdle()
-        // Open integrated studio, add text, and attach exported PNG
-        testStage("Open integrated image studio") {
-            compose.onNodeWithText("Editar").performScrollTo().performClick()
-        }
+        // The integrated studio edits the same image and returns the exported result to the composer.
         compose.waitForIdle()
         testStage("Image studio dialog visible") {
             compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
