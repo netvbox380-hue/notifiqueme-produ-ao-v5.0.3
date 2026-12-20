@@ -127,6 +127,7 @@ class NativeImageStudioInstrumentationTest {
 
         var exportedBytes: ByteArray? = null
         var exportedMime: String? = null
+        var exportedFilename: String? = null
         compose.setContent {
             NotifiqueMePwaTheme {
                 PwaPage(PwaWindowInfo(320.dp)) {
@@ -136,15 +137,38 @@ class NativeImageStudioInstrumentationTest {
                         onSend = { _, _, _, _, _, _, _ -> },
                         onUpload = { _, _, _ -> },
                         onRemoveAttachment = {},
-                        onAttachStudioExport = { _, mime, data, _, _ ->
+                        onAttachStudioExport = { filename, mime, data, _, _ ->
+                            exportedFilename = filename
                             exportedMime = mime
                             exportedBytes = data
                         },
+                        initialComposerImage = NativeStudioInitialInput(
+                            initialBytes = bytes,
+                            originalBytes = bytes,
+                            filename = "selecionada.png",
+                            mimeType = "image/png",
+                            initialMode = StudioMode.Photo,
+                        ),
                     )
                 }
             }
         }
         compose.waitForIdle()
+        testStage("Selected gallery image opens preview without auto-opening studio") {
+            compose.onNodeWithTag("composer-selected-image-preview").assertIsDisplayed()
+            assertTrue(
+                "O Estúdio Visual não deve abrir automaticamente após selecionar a foto",
+                compose.onAllNodesWithTag("native-image-studio").fetchSemanticsNodes().isEmpty(),
+            )
+        }
+        testStage("Attach selected original image without editing") {
+            compose.onNodeWithTag("composer-attach-image-unchanged").assertIsDisplayed().performClick()
+        }
+        compose.waitUntil(timeoutMillis = 5_000) { exportedBytes != null }
+        assertEquals("selecionada.png", exportedFilename)
+        assertEquals("image/png", exportedMime)
+        assertTrue("A imagem original deve ser anexada sem alteração", exportedBytes!!.contentEquals(bytes))
+
         // Thumbnail exists and is displayed
         testStage("Composer attachment thumbnail") {
             compose.onNodeWithTag("composer-attachment-thumb-55").performScrollTo().assertIsDisplayed()
@@ -204,10 +228,10 @@ class NativeImageStudioInstrumentationTest {
 
         val attachButton = compose.onNodeWithText("Anexar")
         attachButton.assertIsDisplayed()
-        val attachBounds = attachButton.fetchSemanticsNode().boundsInRoot
-        val overlapsAttach = addBounds.left < attachBounds.right && addBounds.right > attachBounds.left &&
-            addBounds.top < attachBounds.bottom && addBounds.bottom > attachBounds.top
-        assertFalse("Adicionar não deve sobrepor a ação fixa Anexar", overlapsAttach)
+        assertTrue(
+            "A ferramenta de texto não deve exigir uma ação separada Upload",
+            compose.onAllNodesWithText("Upload").fetchSemanticsNodes().isEmpty(),
+        )
         attachButton.performClick()
         compose.waitUntil(timeoutMillis = 10_000) { exportedBytes != null }
 
