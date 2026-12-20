@@ -989,6 +989,8 @@ private fun SendPanel(
                         tint = Color.White,
                     )
                 }
+            },
+            bottomActions = {
                 TextButton(
                     onClick = {
                         onAttachStudioExport(
