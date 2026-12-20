@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -193,37 +194,15 @@ class NativeImageStudioInstrumentationTest {
             compose.onNodeWithTag("studio-tool-panel").assertExists()
             compose.onNodeWithTag("studio-text-tools-panel").assertExists()
         }
-        val addTextButton = compose.onNodeWithTag("studio-add-text-button")
-        val addBounds = testStage("Adicionar bounds and visibility") {
-            addTextButton.performScrollTo()
-            val scrollBounds = compose.onNodeWithTag("studio-content-scroll").fetchSemanticsNode().boundsInRoot
-            val addBounds = addTextButton.fetchSemanticsNode().boundsInRoot
-            assertTrue("Adicionar deve ter área clicável: $addBounds", addBounds.width > 0f && addBounds.height > 0f)
-            assertTrue("Adicionar deve estar dentro da janela: $addBounds; dialog=$dialogBounds", addBounds.left >= dialogBounds.left && addBounds.right <= dialogBounds.right)
-            assertTrue("Adicionar deve estar dentro da janela: $addBounds; dialog=$dialogBounds", addBounds.top >= dialogBounds.top && addBounds.bottom <= dialogBounds.bottom)
-            assertTrue("Adicionar deve estar integralmente dentro da viewport rolável: button=$addBounds; viewport=$scrollBounds", addBounds.top >= scrollBounds.top && addBounds.bottom <= scrollBounds.bottom)
-            try {
-                addTextButton.assertIsDisplayed()
-            } catch (failure: AssertionError) {
-                val toolPanelBounds = compose.onNodeWithTag("studio-tool-panel").fetchSemanticsNode().boundsInRoot
-                val decor = compose.activity.window.decorView
-                val insets = decor.rootWindowInsets
-                val insetSummary = if (android.os.Build.VERSION.SDK_INT >= 30) {
-                    insets?.getInsets(android.view.WindowInsets.Type.systemBars()).toString()
-                } else {
-                    insets?.let { "left=${it.systemWindowInsetLeft},top=${it.systemWindowInsetTop},right=${it.systemWindowInsetRight},bottom=${it.systemWindowInsetBottom}" }
-                }
-                throw AssertionError(
-                    "Adicionar não está visível: button=$addBounds; viewport=$scrollBounds; dialog=$dialogBounds; " +
-                        "toolPanel=$toolPanelBounds; decor=${decor.width}x${decor.height}; insets=$insetSummary",
-                    failure,
-                )
-            }
-            addBounds
+        testStage("Text layer is created directly while typing; no separate Upload action") {
+            val textInput = compose.onNodeWithTag("studio-text-draft-input")
+            textInput.performScrollTo().performTextInput("Notifique-me")
+            compose.onNodeWithText("Editar texto selecionado").assertExists()
+            assertTrue(
+                "A ação artificial Upload deve estar ausente",
+                compose.onAllNodesWithText("Upload").fetchSemanticsNodes().isEmpty(),
+            )
         }
-        addTextButton.performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("Editar texto selecionado").assertExists()
 
         val attachButton = compose.onNodeWithText("Anexar")
         attachButton.assertIsDisplayed()
