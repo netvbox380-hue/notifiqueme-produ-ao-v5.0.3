@@ -78,8 +78,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Compile, test and lint debug
-        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Compile, test and lint debug with production API origin
+        run: gradle --no-daemon -PnotifiqueMeApiOrigin=https://notifique-me.work :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Compile instrumentation APK
         run: gradle --no-daemon :app:assembleDebugAndroidTest
       - name: Verify separate debug application ID
