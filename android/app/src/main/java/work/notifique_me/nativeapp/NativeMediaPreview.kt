@@ -188,6 +188,7 @@ internal fun NativeFullscreenImageDialog(
     loadingTestTag: String = "native-image-loading",
     errorTestTag: String = "native-image-error",
     extraActions: (@Composable () -> Unit)? = null,
+    bottomActions: (@Composable () -> Unit)? = null,
 ) {
     var scale by remember(imageModel) { mutableFloatStateOf(1f) }
     var offset by remember(imageModel) { mutableStateOf(Offset.Zero) }
@@ -434,7 +435,22 @@ internal fun NativeFullscreenImageDialog(
                     }
                 }
 
-                if (!isLoading && error == null && loadError == null && imageModel != null && scale <= 1.05f) {
+                bottomActions?.let { actions ->
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        actions()
+                    }
+                }
+
+                if (bottomActions == null && !isLoading && error == null && loadError == null && imageModel != null && scale <= 1.05f) {
                     Text(
                         text = "Use pinça ou toque duplo para ampliar • Arraste para baixo para fechar",
                         style = MaterialTheme.typography.labelSmall,

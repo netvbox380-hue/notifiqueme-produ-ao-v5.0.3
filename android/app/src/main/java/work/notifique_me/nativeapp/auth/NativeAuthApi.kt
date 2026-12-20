@@ -105,6 +105,12 @@ internal class NativeAuthApi(baseUrl: String) : NativeAuthRemote, NativeInboxRem
         return json.optBoolean("transportEnabled", false)
     }
 
+
+    fun unbindFcmToken(session: NativeSession) {
+        val json = request("POST", "/api/native/auth/installation/fcm-token/unbind",
+            JSONObject(), session.deviceToken, session.accessToken)
+        require(json.getBoolean("success"))
+    }
     /** Fetches only the authenticated user's inbox; cursor is a server delivery ID. */
     override fun inbox(session: NativeSession): NativeInboxPage = inbox(session, limit = 50, beforeDeliveryId = null)
 

@@ -9,7 +9,7 @@ import {
   ensureSecurityKey, generateDeviceToken, requiresDeviceProtection,
 } from "./deviceSecurity";
 import { revokeAuthSession } from "./authSessions";
-import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken, type BindNativeFcmDiagnostic } from "./nativeInstallations";
+import { registerNativeInstallation, revokeNativeInstallation, bindNativeFcmToken, unbindNativeFcmToken, type BindNativeFcmDiagnostic } from "./nativeInstallations";
 import { loadFcmVaultKey, validFcmToken } from "./nativeFcmVault";
 import { isNativeFcmTransportConfigured } from "./nativeFcmTransport";
 import { assertAuthenticatedAccess } from "./trpc";
@@ -225,7 +225,6 @@ export function registerNativeAuthRoutes(app: Express) {
         });
         if (user && requiresDeviceProtection(user.role) && !boundHash) {
           denied = true;
-          authzReason = "device_protection_required";
           return false;
         }
         if (!user) { denied = true; return false; }
@@ -319,7 +318,6 @@ export function registerNativeAuthRoutes(app: Express) {
       const registration = await registerNativeInstallation(auth.sessionId, auth.user.id, async (tx, boundHash) => {
         const device = req.headers["x-native-device"];
         if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) {
-          authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
           return false;
         }
         const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash), (r) => {
@@ -464,6 +462,34 @@ export function registerNativeAuthRoutes(app: Express) {
       if (!Number.isSafeInteger(deliveryId) || deliveryId <= 0) return res.status(400).json({ error: "Parâmetros inválidos" });
       const db = await getDb();
       await db.update(deliveries).set({ isRead: true, readAt: new Date() }).where(and(eq(deliveries.id, deliveryId), eq(deliveries.userId, auth.user.id), eq(deliveries.tenantId, Number(auth.user.tenantId))));
+      return res.status(200).json({ success: true });
+    } catch (error) { return authError(res, error); }
+  });
+  app.post("/api/native/auth/installation/fcm-token/unbind", async (req: Request, res: Response) => {
+    try {
+      await assertRateLimit({ req, key: "native.installation.fcm.unbind", limit: 30, windowMs: 60000 });
+      if (!bearer(req)) return res.status(401).json({ error: "Não autenticado" });
+      const auth = await sdk.authenticateRequest(req);
+      if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
+      updateRequestContext({ userId: auth.user.id, tenantId: auth.user.tenantId ?? null });
+      let authzReason: RefreshAuthzDenyReason | undefined;
+      const result = await unbindNativeFcmToken(auth.sessionId, auth.user.id, async (tx, boundHash) => {
+        const device = req.headers["x-native-device"];
+        if (boundHash && (!validRefreshToken(device) || refreshHash(device) !== boundHash)) {
+          authzReason = validRefreshToken(device) ? "device_hash_mismatch" : "device_token_invalid";
+          return false;
+        }
+        const current = await refreshAuthorization(auth.user.id, tx, device, true, Boolean(boundHash), (reason) => { authzReason = reason; });
+        if (current && requiresDeviceProtection(current.role) && !boundHash) {
+          authzReason = "device_protection_required";
+          return false;
+        }
+        return Boolean(current);
+      });
+      if (result !== "unbound") {
+        console.warn("[Native FCM] token unbind denied", { userId: auth.user.id, reason: authzReason ?? result, ...getSanitizedRequestMeta() });
+        return res.status(403).json({ error: "Registro não autorizado" });
+      }
       return res.status(200).json({ success: true });
     } catch (error) { return authError(res, error); }
   });

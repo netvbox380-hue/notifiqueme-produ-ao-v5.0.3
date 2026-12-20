@@ -53,6 +53,19 @@ class AuthContentTest {
         compose.waitForIdle()
     }
 
+    @Test fun commonUserNotificationSettingsDoNotExposeRegistrationOrRevocationActions() {
+        compose.setContent {
+            NativeNotificationSettings(
+                canRegister = true,
+                isRegistered = true,
+                onPermissionGranted = {},
+            )
+        }
+        compose.onNodeWithText("Atualizar registro").assertDoesNotExist()
+        compose.onNodeWithText("Registrar instalação").assertDoesNotExist()
+        compose.onNodeWithText("Revogar registro").assertDoesNotExist()
+    }
+
     @Test fun loginSubmitsEmptyFieldsLikeThePwaAndClearsPassword() {
         var received: Pair<String, String>? = null
         compose.setContent { AuthContent(AuthScreenState.Login(), { id, password -> received = id to password },
@@ -73,7 +86,7 @@ class AuthContentTest {
         compose.setContent { AuthContent(state.value, { _, _ -> }, {}, {}, {}, { logout = true }) }
         // Panel labels are the same strings as DashboardLayout.tsx; the plain USER
         // role has no admin shell, exactly like the PWA /my-notifications page.
-        for ((role, label) in listOf("user" to "NOTIFIQUE-ME", "admin" to "Admin Panel",
+        for ((role, label) in listOf("user" to "Seus avisos", "admin" to "Admin Panel",
             "reseller" to "Reseller Panel", "owner" to "Super Admin Panel")) {
             compose.runOnIdle { state.value = AuthScreenState.SignedIn("CI", role) }
             compose.waitForIdle()
@@ -248,7 +261,7 @@ class AuthContentTest {
         }
 
         navigateTo("messages")
-        compose.onNodeWithText("Usar modelo").performScrollTo().performClick()
+        compose.onNodeWithText("Modelos").performScrollTo().performClick()
         compose.onNodeWithText("Renovação").performScrollTo().performClick()
         compose.onNodeWithText("streaming").performScrollTo().assertExists()
         compose.onNodeWithText("Enviar mensagem").performScrollTo().assertIsEnabled()

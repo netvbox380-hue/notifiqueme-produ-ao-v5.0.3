@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadRouter } from "./upload";
-import { files, fileUploadLifecycle } from "../../drizzle/schema";
+import { files, fileUploadLifecycle, notifications } from "../../drizzle/schema";
 import type { TrpcContext } from "../_core/context";
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   find: vi.fn(),
   scope: vi.fn(),
   lifecycle: vi.fn(),
+  notification: vi.fn(),
   transition: vi.fn(),
   set: vi.fn(),
 }));
@@ -63,12 +64,13 @@ describe("confirmPutUpload authorization and storage verification", () => {
     mocks.head.mockResolvedValue({ size: 4096, contentType: "image/png", key: record.fileKey });
     mocks.scope.mockResolvedValue(undefined);
     mocks.lifecycle.mockResolvedValue([]);
+    mocks.notification.mockResolvedValue([{ id: 77 }]);
     mocks.transition.mockResolvedValue([{ fileId: 12 }]);
     mocks.set.mockReturnValue({ where: () => ({ returning: mocks.transition }) });
     mocks.remove.mockResolvedValue(undefined);
     mocks.removeRow.mockResolvedValue(undefined);
     mocks.getDb.mockResolvedValue({
-      select: () => ({ from: (table: unknown) => ({ where: () => ({ limit: table === files ? mocks.find : mocks.lifecycle }) }) }),
+      select: () => ({ from: (table: unknown) => ({ where: () => ({ limit: table === files ? mocks.find : table === notifications ? mocks.notification : mocks.lifecycle }) }) }),
       update: (table: unknown) => { expect(table).toBe(fileUploadLifecycle); return { set: mocks.set }; },
       delete: () => ({ where: mocks.removeRow }),
     });
@@ -147,6 +149,91 @@ describe("confirmPutUpload authorization and storage verification", () => {
     await expect(caller().confirmPutUpload({ fileId: 12 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.removeRow).not.toHaveBeenCalled();
+  });
+
+  it("recovers missing upload metadata only after verifying the scoped S3 object", async () => {
+    const recoveredRecord = {
+      ...record,
+      id: 99,
+      filename: "image.png",
+      url: "",
+      relatedNotificationId: null,
+      isPublic: false,
+    };
+    mocks.find.mockResolvedValue([]);
+    mocks.lifecycle.mockResolvedValue([{ state: "CONFIRMED" }]);
+    let recoveredValues: Record<string, unknown> | null = null;
+    const tx = {
+      execute: vi.fn().mockResolvedValue(undefined),
+      select: () => ({
+        from: () => ({
+          where: () => ({ limit: vi.fn().mockResolvedValue([]) }),
+        }),
+      }),
+      insert: (table: unknown) => ({
+        values: vi.fn((values: Record<string, unknown>) => {
+          if (table === files) recoveredValues = values;
+          return { returning: vi.fn().mockResolvedValue(table === files ? [recoveredRecord] : []) };
+        }),
+      }),
+    };
+    const db = {
+      select: () => ({
+        from: (table: unknown) => ({
+          where: () => ({
+            limit: table === files ? mocks.find : mocks.lifecycle,
+          }),
+        }),
+      }),
+      transaction: async (work: (transaction: any) => Promise<unknown>) => work(tx),
+      update: () => ({
+        set: () => ({
+          where: () => ({
+            returning: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      }),
+    };
+    mocks.getDb.mockResolvedValue(db);
+
+    await expect(caller().confirmPutUpload({
+      fileId: 12,
+      fileKey: record.fileKey,
+      filename: "image.png",
+      mimeType: "image/png",
+      fileSize: 4096,
+      relatedNotificationId: 77,
+    })).resolves.toMatchObject({ success: true, fileId: 99, fileKey: record.fileKey });
+
+    expect(recoveredValues).toMatchObject({ relatedNotificationId: 77 });
+    expect(tx.execute).toHaveBeenCalledOnce();
+    expect(mocks.head).toHaveBeenCalledTimes(2);
+    expect(mocks.scope).toHaveBeenCalledWith(db, expect.anything(), 41);
+  });
+
+  it("refuses metadata recovery for another uploader's key before storage access", async () => {
+    mocks.find.mockResolvedValue([]);
+    await expect(caller("admin", 903).confirmPutUpload({
+      fileId: 12,
+      fileKey: record.fileKey,
+      filename: "image.png",
+      mimeType: "image/png",
+      fileSize: 4096,
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mocks.head).not.toHaveBeenCalled();
+  });
+
+  it("does not recreate metadata until the object exists in storage", async () => {
+    mocks.find.mockResolvedValue([]);
+    mocks.head.mockRejectedValueOnce({ name: "NotFound", $metadata: { httpStatusCode: 404 } });
+    await expect(caller().confirmPutUpload({
+      fileId: 12,
+      fileKey: record.fileKey,
+      filename: "image.png",
+      mimeType: "image/png",
+      fileSize: 4096,
+    })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mocks.head).toHaveBeenCalledOnce();
   });
 
   it("rejects nonexistent metadata without querying storage", async () => {

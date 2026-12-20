@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,6 +41,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -76,12 +81,6 @@ import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
-import work.notifique_me.nativeapp.auth.NativePersonalSticker
-import work.notifique_me.nativeapp.auth.NativeStickersUiState
-import work.notifique_me.nativeapp.studio.CheckerboardBox
-import work.notifique_me.nativeapp.studio.NativeImageStudioDialog
-import work.notifique_me.nativeapp.studio.NativeStudioInitialInput
-import work.notifique_me.nativeapp.studio.StudioMode
 import java.io.ByteArrayOutputStream
 
 private const val MAX_ATTACHMENT_READ_BYTES = 64 * 1024 * 1024
@@ -349,16 +348,10 @@ internal fun NativeComposerPage(
     isOwner: Boolean = false,
     prefillUserId: Long? = null,
     onPrefillConsumed: () -> Unit = {},
-    stickersState: NativeStickersUiState = NativeStickersUiState(),
-    onRefreshStickers: () -> Unit = {},
-    onLoadStickerBytes: (String) -> Unit = {},
-    onCreateSticker: (String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
-    onRenameSticker: (Long, String) -> Unit = { _, _ -> },
-    onDeleteSticker: (Long) -> Unit = {},
-    onPrepareStickerAttachment: (NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
-    onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
+    onAttachImage: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
+    initialComposerImage: NativeComposerImage? = null,
 ) {
     when (state) {
         NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
@@ -377,16 +370,10 @@ internal fun NativeComposerPage(
                     isOwner = isOwner,
                     prefillUserId = prefillUserId,
                     onPrefillConsumed = onPrefillConsumed,
-                    stickersState = stickersState,
-                    onRefreshStickers = onRefreshStickers,
-                    onLoadStickerBytes = onLoadStickerBytes,
-                    onCreateSticker = onCreateSticker,
-                    onRenameSticker = onRenameSticker,
-                    onDeleteSticker = onDeleteSticker,
-                    onPrepareStickerAttachment = onPrepareStickerAttachment,
-                    onAttachStudioExport = onAttachStudioExport,
+                    onAttachImage = onAttachImage,
                     onRestoreOriginalAttachment = onRestoreOriginalAttachment,
                     onUploadWithMeta = onUploadWithMeta,
+                    initialComposerImage = initialComposerImage,
                 )
             }
         }
@@ -491,18 +478,11 @@ private fun SendPanel(
     isOwner: Boolean,
     prefillUserId: Long? = null,
     onPrefillConsumed: () -> Unit = {},
-    stickersState: NativeStickersUiState = NativeStickersUiState(),
-    onRefreshStickers: () -> Unit = {},
-    onLoadStickerBytes: (String) -> Unit = {},
-    onCreateSticker: (String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
-    onRenameSticker: (Long, String) -> Unit = { _, _ -> },
-    onDeleteSticker: (Long) -> Unit = {},
-    onPrepareStickerAttachment: (NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit = { _, _ -> },
-    onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
+    onAttachImage: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
+    initialComposerImage: NativeComposerImage? = null,
 ) {
-    var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("normal") }
     var targetType by remember { mutableStateOf("all") }
@@ -514,7 +494,9 @@ private fun SendPanel(
     var templateSearch by remember { mutableStateOf("") }
     var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    var studioInput by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
+    var editingImage by remember { mutableStateOf<NativeComposerImage?>(null) }
+    var pendingComposerImage by remember(initialComposerImage) { mutableStateOf(initialComposerImage) }
+    var mediaPickerOpen by remember { mutableStateOf(false) }
     var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     var previewVideoAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     val context = LocalContext.current
@@ -583,6 +565,43 @@ private fun SendPanel(
         }
     }
 
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val selected = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }?.takeIf { it.isNotBlank() } ?: "imagem"
+                    val mime = resolveUploadMime(context, uri, name)
+                        ?.takeIf { it.startsWith("image/") }
+                        ?: error("O arquivo selecionado não é uma imagem compatível.")
+                    val bytes = readUriBounded(context, uri, 20 * 1024 * 1024)
+                    if (bytes.isEmpty()) error("A imagem selecionada está vazia.")
+                    NativeComposerImage(
+                        initialBytes = bytes,
+                        originalBytes = bytes,
+                        filename = name,
+                        mimeType = mime,
+                                            )
+                }
+            }
+            selected.onSuccess { input ->
+                mediaPickerOpen = false
+                // WhatsApp-style flow: show the selected image first; editing is optional.
+                pendingComposerImage = input
+            }.onFailure { error ->
+                onUploadError(error.message ?: "Não foi possível abrir a imagem selecionada.")
+            }
+        }
+    }
+
     val filteredTemplates = data.templates.filter { template ->
         val query = templateSearch.trim().lowercase()
         query.isBlank() || listOf(template.title, template.body, template.segment, template.category.orEmpty(), template.scope)
@@ -591,7 +610,6 @@ private fun SendPanel(
 
     LaunchedEffect(data.successMessage) {
         if (data.successMessage != null) {
-            title = ""
             content = ""
             priority = "normal"
             targetType = "all"
@@ -604,13 +622,10 @@ private fun SendPanel(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Nova mensagem", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "O servidor valida escopo, créditos, deliveries e fila antes de aceitar o envio.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        OutlinedButton(onClick = { templateOpen = !templateOpen }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (templateOpen) "Ocultar modelos" else "Usar modelo")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            OutlinedButton(onClick = { templateOpen = !templateOpen }) {
+                Text(if (templateOpen) "Ocultar modelos" else "Modelos")
+            }
         }
         if (templateOpen) {
             OutlinedTextField(
@@ -625,34 +640,12 @@ private fun SendPanel(
             } else {
                 filteredTemplates.forEach { template ->
                     TemplateCard(template) {
-                        title = template.title
                         content = template.body
                         feedbackSegment = template.segment
                         templateOpen = false
                         templateSearch = ""
                     }
                 }
-            }
-        }
-        OutlinedTextField(
-            value = title,
-            onValueChange = { title = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Título") },
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = content,
-            onValueChange = { content = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Mensagem") },
-            minLines = 5,
-        )
-        Text("Prioridade", style = MaterialTheme.typography.titleMedium)
-        PwaFlowRow {
-            listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
-                if (priority == id) PwaPrimaryButton(label, onClick = { priority = id })
-                else PwaOutlineButton(label, onClick = { priority = id })
             }
         }
         Text("Destinatários", style = MaterialTheme.typography.titleMedium)
@@ -704,6 +697,46 @@ private fun SendPanel(
                 else PwaOutlineButton(segment, onClick = { feedbackSegment = segment })
             }
         }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(4.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Mensagem") },
+                    placeholder = { Text("Escreva sua mensagem…") },
+                    minLines = 4,
+                    maxLines = 8,
+                    shape = RoundedCornerShape(16.dp),
+                )
+                IconButton(
+                    onClick = { mediaPickerOpen = true },
+                    modifier = Modifier.testTag("composer-open-media"),
+                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = "Adicionar mídia",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+        Text("Prioridade", style = MaterialTheme.typography.titleMedium)
+        PwaFlowRow {
+            listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
+                if (priority == id) PwaPrimaryButton(label, onClick = { priority = id })
+                else PwaOutlineButton(label, onClick = { priority = id })
+            }
+        }
         if (targetType != "all") {
             val allOptions = if (targetType == "users") {
                 data.users.map { NativeRecipientOption(it.id, it.name, it.email ?: it.login) }
@@ -725,28 +758,7 @@ private fun SendPanel(
                 testTagPrefix = "composer-recipient-picker",
             )
         }
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
-            PwaFlowRow {
-                PwaOutlineButton(
-                    "Adicionar arquivos",
-                    onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) },
-                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
-                )
-                PwaOutlineButton(
-                    "Estúdio visual",
-                    onClick = { studioInput = NativeStudioInitialInput(initialMode = StudioMode.Photo) },
-                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
-                    modifier = Modifier.testTag("composer-open-studio"),
-                )
-                PwaOutlineButton(
-                    "Figurinhas",
-                    onClick = { studioInput = NativeStudioInitialInput(initialMode = StudioMode.Sticker) },
-                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
-                    modifier = Modifier.testTag("composer-open-stickers"),
-                )
-            }
-        }
+        Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
         if (data.uploadPending) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CircularProgressIndicator(modifier = Modifier.height(20.dp).width(20.dp), strokeWidth = 2.dp)
@@ -770,7 +782,7 @@ private fun SendPanel(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (isImage) {
-                        CheckerboardBox(
+                        ComposerImageCheckerboard(
                             modifier = Modifier
                                 .size(64.dp)
                                 .clip(RoundedCornerShape(8.dp))
@@ -851,16 +863,6 @@ private fun SendPanel(
                         PwaFlowRow(horizontalGap = 6.dp, verticalGap = 4.dp) {
                             if (isImage && thumbBytes != null) {
                                 PwaOutlineButton("Visualizar", onClick = { previewAttachment = attachment })
-                                PwaOutlineButton("Editar", onClick = {
-                                    studioInput = NativeStudioInitialInput(
-                                        initialBytes = attachment.previewBytes ?: attachment.originalBytes,
-                                        originalBytes = attachment.originalBytes ?: attachment.previewBytes,
-                                        filename = attachment.filename,
-                                        mimeType = attachment.mimeType,
-                                        editingAttachmentFileId = attachment.fileId,
-                                        initialMode = if (attachment.isSticker) StudioMode.Sticker else StudioMode.Photo,
-                                    )
-                                })
                             }
                             if (isVideo && attachment.localVideoUri != null) {
                                 PwaOutlineButton("Reproduzir", onClick = { previewVideoAttachment = attachment })
@@ -885,25 +887,92 @@ private fun SendPanel(
         val sending = data.pendingAction == "send-notification"
         Button(
             onClick = { confirm = true },
-            enabled = !sending && !data.uploadPending && title.trim().isNotEmpty() && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
+            enabled = !sending && !data.uploadPending && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (sending) "Enviando…" else "Enviar mensagem") }
     }
 
-    // Integrated Native Image, Sticker & Composition Studio
-    val activeStudio = studioInput
-    if (activeStudio != null) {
-        NativeImageStudioDialog(
-            input = activeStudio,
-            stickersState = stickersState,
-            onRefreshStickers = onRefreshStickers,
-            onLoadStickerBytes = onLoadStickerBytes,
-            onCreateSticker = onCreateSticker,
-            onRenameSticker = onRenameSticker,
-            onDeleteSticker = onDeleteSticker,
-            onPrepareStickerAttachment = onPrepareStickerAttachment,
-            onAttachExported = onAttachStudioExport,
-            onDismiss = { studioInput = null },
+    if (mediaPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { mediaPickerOpen = false },
+            title = { Text("Adicionar mídia") },
+            text = { Text("Escolha como deseja incluir conteúdo na mensagem.") },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            mediaPickerOpen = false
+                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Escolher foto na galeria") }
+                    OutlinedButton(
+                        onClick = {
+                            mediaPickerOpen = false
+                            picker.launch(arrayOf("video/*", "audio/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Vídeo ou áudio") }
+                    TextButton(onClick = { mediaPickerOpen = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancelar") }
+                }
+            },
+        )
+    }
+
+    // Selected image preview: attach unchanged, or tap the pencil to edit before attaching.
+    val selectedComposerImage = pendingComposerImage
+    val selectedComposerImageBytes = selectedComposerImage?.initialBytes
+    if (selectedComposerImage != null && selectedComposerImageBytes != null) {
+        val selectedComposerImageName = selectedComposerImage.filename?.takeIf { it.isNotBlank() } ?: "imagem"
+        val selectedComposerImageMime = selectedComposerImage.mimeType?.takeIf { it.startsWith("image/") }
+            ?: "image/jpeg"
+        NativeFullscreenImageDialog(
+            title = selectedComposerImageName,
+            subtitle = "Você pode usar a imagem original ou fazer ajustes simples.",
+            imageModel = selectedComposerImageBytes,
+            onDismiss = { pendingComposerImage = null },
+            imageTestTag = "composer-selected-image-preview",
+            extraActions = {
+                IconButton(
+                    onClick = {
+                        editingImage = selectedComposerImage
+                        pendingComposerImage = null
+                    },
+                    modifier = Modifier.testTag("composer-selected-image-edit-pencil"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Editar imagem",
+                        tint = Color.White,
+                    )
+                }
+            },
+            bottomActions = {
+                TextButton(
+                    onClick = {
+                        onAttachImage(
+                            selectedComposerImageName,
+                            selectedComposerImageMime,
+                            selectedComposerImageBytes,
+                            null,
+                            false,
+                        )
+                        pendingComposerImage = null
+                    },
+                    modifier = Modifier.testTag("composer-attach-image-unchanged"),
+                ) {
+                    Text("Usar imagem", color = Color.White)
+                }
+            },
+        )
+    }
+
+    val imageBeingEdited = editingImage
+    if (imageBeingEdited != null) {
+        NativeComposerImageEditor(
+            input = imageBeingEdited,
+            onConfirm = onAttachImage,
+            onDismiss = { editingImage = null },
         )
     }
 
@@ -917,20 +986,6 @@ private fun SendPanel(
             imageModel = fullBytes,
             onDismiss = { previewAttachment = null },
             imageTestTag = "composer-photo-fullscreen",
-            extraActions = {
-                PwaOutlineButton("Editar", onClick = {
-                    val target = viewing
-                    previewAttachment = null
-                    studioInput = NativeStudioInitialInput(
-                        initialBytes = target.previewBytes ?: target.originalBytes,
-                        originalBytes = target.originalBytes ?: target.previewBytes,
-                        filename = target.filename,
-                        mimeType = target.mimeType,
-                        editingAttachmentFileId = target.fileId,
-                        initialMode = if (target.isSticker) StudioMode.Sticker else StudioMode.Photo,
-                    )
-                })
-            },
         )
     }
 
@@ -962,7 +1017,7 @@ private fun SendPanel(
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    onSend(title.trim(), content.trim(), targetType, selectedIds, feedbackSegment, data.attachments, priority)
+                    onSend(content.trim().lineSequence().first().take(120).ifBlank { "Nova mensagem" }, content.trim(), targetType, selectedIds, feedbackSegment, data.attachments, priority)
                 }) { Text("Enviar") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },

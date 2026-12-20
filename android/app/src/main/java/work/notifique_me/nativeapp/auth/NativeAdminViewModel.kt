@@ -12,6 +12,7 @@ import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import work.notifique_me.nativeapp.BuildConfig
+import work.notifique_me.nativeapp.makeImageThumbnailBytes
 import work.notifique_me.nativeapp.api.ManagedTrpcSessions
 import work.notifique_me.nativeapp.api.TrpcClient
 import work.notifique_me.nativeapp.api.TrpcException
@@ -226,7 +227,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         val restored = current.attachments.map { item ->
             if (item.fileId == fileId && item.originalFileId != null && item.originalFileKey != null) {
                 val origBytes = item.originalBytes
-                val thumb = origBytes?.let { work.notifique_me.nativeapp.studio.NativeImageStudioEngine.makeThumbnailBytes(it, 360) } ?: origBytes
+                val thumb = origBytes?.let { makeImageThumbnailBytes(it, 360) } ?: origBytes
                 item.copy(
                     fileId = item.originalFileId,
                     fileKey = item.originalFileKey,
@@ -246,12 +247,12 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         mutableState.value = NativeAdminUiState.Loaded(current.copy(attachments = restored))
     }
 
-    fun uploadStudioAttachment(
+    fun uploadImageAttachment(
         filename: String,
         mimeType: String,
         bytes: ByteArray,
         replaceFileId: Long? = null,
-        isSticker: Boolean = false,
+        isEdited: Boolean = false,
     ) {
         val mgr = manager ?: run { bytes.fill(0); setError("Servidor não configurado."); return }
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { bytes.fill(0); return }
@@ -265,8 +266,8 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             mimeType = mimeType,
             bytes = bytes,
             replaceFileId = replaceFileId,
-            isSticker = isSticker,
-            isEdited = replaceFileId != null,
+            isSticker = false,
+            isEdited = isEdited,
         )
         if (current.uploadPending) {
             pendingUploads.addLast(pending)
@@ -321,7 +322,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                     var videoDurationMs = pending.durationMs
                     val previewCopy = when {
                         isImg -> {
-                            work.notifique_me.nativeapp.studio.NativeImageStudioEngine.makeThumbnailBytes(pending.bytes, 420)
+                            makeImageThumbnailBytes(pending.bytes, 420)
                                 ?: pending.bytes.takeIf { it.size <= 2 * 1024 * 1024 }?.copyOf()
                         }
                         isVid -> {
@@ -415,8 +416,19 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             created.optJSONObject("requiredHeaders")?.keys()?.forEach { key -> headers[key] = created.optJSONObject("requiredHeaders")!!.optString(key) }
             client.putBytes(created.getString("putUrl"), bytes, headers)
             directPutCompleted = true
-            client.mutation("upload.confirmPutUpload", JSONObject().put("fileId", created.getLong("fileId")))
-            return NativeAdminAttachment(created.getLong("fileId"), created.getString("fileKey"), filename, mimeType, bytes.size.toLong())
+            val confirmationInput = JSONObject()
+                .put("fileKey", created.getString("fileKey"))
+                .put("filename", filename)
+                .put("mimeType", mimeType)
+                .put("fileSize", bytes.size)
+            val createdFileId = created.optLong("fileId", 0L)
+            if (createdFileId > 0L) {
+                confirmationInput.put("fileId", createdFileId)
+            }
+            val confirmed = client.mutation("upload.confirmPutUpload", confirmationInput) as JSONObject
+            val confirmedFileId = confirmed.optLong("fileId", 0L)
+            if (confirmedFileId <= 0L) throw IOException("O servidor não confirmou o identificador do arquivo")
+            return NativeAdminAttachment(confirmedFileId, created.getString("fileKey"), filename, mimeType, bytes.size.toLong())
         } catch (error: Exception) {
             val canFallback = !directPutCompleted &&
                 !mimeType.startsWith("video/") &&

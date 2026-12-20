@@ -409,8 +409,6 @@ private fun NotifiqueMeApp(
         },
         notificationSettings = { canRegister, isRegistered ->
             NativeNotificationSettings(
-                onRegister = model::registerInstallation,
-                onRevoke = model::revokeInstallation,
                 canRegister = canRegister,
                 isRegistered = isRegistered,
                 onPermissionGranted = { model.ensureInstallationRegistered(forceTokenSync = true) },
@@ -467,7 +465,7 @@ private fun NotifiqueMeApp(
         onAdminSendNotification = adminModel::sendNotification,
         onAdminUploadAttachment = adminModel::uploadAttachment,
         onAdminUploadAttachmentWithMeta = adminModel::uploadAttachmentWithMeta,
-        onAdminUploadStudioAttachment = adminModel::uploadStudioAttachment,
+        onAdminUploadImage = adminModel::uploadImageAttachment,
         onAdminRestoreOriginalAttachment = adminModel::restoreOriginalAttachment,
         onAdminRemoveAttachment = adminModel::removeAttachment,
         onAdminUploadError = adminModel::reportUploadError,
@@ -633,7 +631,7 @@ internal fun AuthContent(
     onAdminSendNotification: (String, String, String, Set<Long>, String, List<work.notifique_me.nativeapp.auth.NativeAdminAttachment>, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onAdminUploadAttachment: (String, String, ByteArray) -> Unit = { _, _, _ -> },
     onAdminUploadAttachmentWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onAdminUploadAttachment(name, mime, bytes) },
-    onAdminUploadStudioAttachment: (String, String, ByteArray, Long?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onAdminUploadImage: (String, String, ByteArray, Long?, Boolean) -> Unit = { _, _, _, _, _ -> },
     onAdminRestoreOriginalAttachment: (Long) -> Unit = {},
     onAdminRemoveAttachment: (Long) -> Unit = {},
     onAdminUploadError: (String) -> Unit = {},
@@ -734,7 +732,6 @@ internal fun AuthContent(
                         focusDeliveryId = focusDeliveryId,
                         onFocusDeliveryConsumed = onFocusDeliveryConsumed,
                         modifier = Modifier.fillMaxSize(),
-                        headerContent = { NativeUserHeader(user, notificationSettings) },
                         footerContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 notificationSettings(!user.installationRevoked, user.installationRegistered)
@@ -765,6 +762,7 @@ internal fun AuthContent(
                 info = shellInfo,
                 onNavigate = navigateTo,
                 onLogout = onLogout,
+                fullscreen = currentPage == NativePage.Messages,
             ) { window ->
                 Box(Modifier.fillMaxSize().padding(insets)) {
                     if (user == null) {
@@ -828,7 +826,7 @@ internal fun AuthContent(
                                 onAdminSendNotification = onAdminSendNotification,
                                 onAdminUploadAttachment = onAdminUploadAttachment,
                                 onAdminUploadAttachmentWithMeta = onAdminUploadAttachmentWithMeta,
-                                onAdminUploadStudioAttachment = onAdminUploadStudioAttachment,
+                                onAdminUploadImage = onAdminUploadImage,
                                 onAdminRestoreOriginalAttachment = onAdminRestoreOriginalAttachment,
                                 onAdminRemoveAttachment = onAdminRemoveAttachment,
                                 onAdminUploadError = onAdminUploadError,

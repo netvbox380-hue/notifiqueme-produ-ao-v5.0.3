@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -72,6 +75,8 @@ class NativeNotificationsAndComposerTest {
             NativeAdminUser(2L, "Nubia Silva", "nubia", "nubia@test.com", null, emptyList(), 100, 1, 1, 0),
             NativeAdminUser(3L, "Gabriel Souza", "gabriel", "gabriel@test.com", null, emptyList(), 100, 1, 1, 0),
         )
+        var sentTitle: String? = null
+        var sentBody: String? = null
         var sentTargetType: String? = null
         var sentIds: Set<Long>? = null
 
@@ -80,7 +85,9 @@ class NativeNotificationsAndComposerTest {
                 NativeComposerPage(
                     state = NativeAdminUiState.Loaded(NativeAdminUiData(users = users)),
                     onRefresh = {},
-                    onSend = { _, _, targetType, ids, _, _, _ ->
+                    onSend = { title, body, targetType, ids, _, _, _ ->
+                        sentTitle = title
+                        sentBody = body
                         sentTargetType = targetType
                         sentIds = ids
                     },
@@ -90,6 +97,8 @@ class NativeNotificationsAndComposerTest {
             }
         }
 
+        assertEquals(0, compose.onAllNodesWithText("Título").fetchSemanticsNodes().size)
+
         // 1. Default target "Todos (3)" reflects scoped recipients clearly.
         compose.onNodeWithText("Todos (3)").performScrollTo().assertIsDisplayed()
 
@@ -97,7 +106,7 @@ class NativeNotificationsAndComposerTest {
         compose.onNodeWithText("Usuários").performScrollTo().performClick()
         compose.onNodeWithTag("composer-recipient-picker-list").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("composer-recipient-picker-row-1").performScrollTo().performClick()
-        compose.onNodeWithTag("composer-recipient-picker-list").assertDoesNotExist()
+        compose.onAllNodesWithTag("composer-recipient-picker-list").assertCountEquals(0)
         compose.onNodeWithTag("composer-recipient-picker-chip-1").performScrollTo().assertIsDisplayed()
 
         // 3. Reopen list, enable multi-select, filter for Nubia, select her (list stays open!), then Concluir.
@@ -113,14 +122,15 @@ class NativeNotificationsAndComposerTest {
         compose.onNodeWithTag("composer-recipient-picker-chip-1").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("composer-recipient-picker-chip-2").performScrollTo().assertIsDisplayed()
 
-        // 4. Switch back to "Todos (3)", fill title & message, confirm send -> targetType="all", empty targetIds.
+        // 4. Switch back to "Todos (3)", fill message only, confirm send -> targetType="all", empty targetIds.
         compose.onNodeWithText("Todos (3)").performScrollTo().performClick()
-        compose.onNodeWithText("Título").performScrollTo().performTextInput("Aviso geral")
-        compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Mensagem enviada para todos")
+        compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Mensagem enviada para todos\nSegunda linha")
         compose.onNodeWithText("Enviar mensagem").performScrollTo().performClick()
         compose.onNodeWithText("Enviar").performClick()
 
         compose.runOnIdle {
+            assertEquals("Mensagem enviada para todos", sentTitle)
+            assertEquals("Mensagem enviada para todos\nSegunda linha", sentBody)
             assertEquals("all", sentTargetType)
             assertEquals(emptySet<Long>(), sentIds)
         }

@@ -4,8 +4,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -32,6 +35,8 @@ class NativeNotificationsAndComposerAndroidTest {
             NativeAdminUser(12L, "Nubia Santos", "nubia", "nubia@test.com", null, emptyList(), 100, 1, 1, 0),
             NativeAdminUser(13L, "Gabriel Silva", "gabriel", "gabriel@test.com", null, emptyList(), 100, 1, 1, 0),
         )
+        var capturedTitle: String? = null
+        var capturedContent: String? = null
         var capturedType: String? = null
         var capturedIds: Set<Long>? = null
 
@@ -40,7 +45,9 @@ class NativeNotificationsAndComposerAndroidTest {
                 NativeComposerPage(
                     state = NativeAdminUiState.Loaded(NativeAdminUiData(users = users)),
                     onRefresh = {},
-                    onSend = { _, _, targetType, ids, _, _, _ ->
+                    onSend = { title, body, targetType, ids, _, _, _ ->
+                        capturedTitle = title
+                        capturedContent = body
                         capturedType = targetType
                         capturedIds = ids
                     },
@@ -50,11 +57,13 @@ class NativeNotificationsAndComposerAndroidTest {
             }
         }
 
+        assertEquals(0, compose.onAllNodesWithText("Título").fetchSemanticsNodes().size)
+
         // Open users picker -> tap Caio -> list auto-collapses and chip remains visible.
         compose.onNodeWithText("Usuários").performScrollTo().performClick()
         compose.onNodeWithTag("composer-recipient-picker-list").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("composer-recipient-picker-row-11").performScrollTo().performClick()
-        compose.onNodeWithTag("composer-recipient-picker-list").assertDoesNotExist()
+        compose.onAllNodesWithTag("composer-recipient-picker-list").assertCountEquals(0)
         compose.onNodeWithTag("composer-recipient-picker-chip-11").performScrollTo().assertIsDisplayed()
 
         // Reopen picker -> previous selection preserved -> pick Nubia -> both chips visible & collapsed.
@@ -65,12 +74,13 @@ class NativeNotificationsAndComposerAndroidTest {
         compose.onNodeWithTag("composer-recipient-picker-chip-12").performScrollTo().assertIsDisplayed()
 
         // Send to those 2 selected users.
-        compose.onNodeWithText("Título").performScrollTo().performTextInput("Teste multi")
-        compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Corpo da mensagem")
+        compose.onNodeWithText("Mensagem").performScrollTo().performTextInput("Corpo da mensagem\nSegunda linha")
         compose.onNodeWithText("Enviar mensagem").performScrollTo().performClick()
         compose.onNodeWithText("Enviar").performClick()
 
         compose.runOnIdle {
+            assertEquals("Corpo da mensagem", capturedTitle)
+            assertEquals("Corpo da mensagem\nSegunda linha", capturedContent)
             assertEquals("users", capturedType)
             assertEquals(setOf(11L, 12L), capturedIds)
         }

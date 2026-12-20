@@ -17,6 +17,7 @@ import work.notifique_me.nativeapp.api.TrpcClient
 import work.notifique_me.nativeapp.api.TrpcException
 import org.json.JSONObject
 import work.notifique_me.nativeapp.NativeInboxNotificationDispatcher
+import work.notifique_me.nativeapp.observeNativeInboxChanges
 import work.notifique_me.nativeapp.NativeInboxSyncCoordinator
 import work.notifique_me.nativeapp.NativeInboxSyncRunner
 import java.io.IOException
@@ -99,6 +100,15 @@ internal class NativeInboxViewModel(application: Application) : AndroidViewModel
     private var attachmentsGeneration = 0
     private var playbackJob: Job? = null
     private var playbackGeneration = 0
+
+    init {
+        // FCM notification+data messages invoke onMessageReceived while the app is foregrounded.
+        // Background WorkManager reconciliation intentionally defers in this state, so this
+        // collector must refresh the authenticated Inbox and publish only newly unread deliveries.
+        observeNativeInboxChanges(viewModelScope) {
+            refresh(alertOnNew = true)
+        }
+    }
 
     fun clear() {
         generation++

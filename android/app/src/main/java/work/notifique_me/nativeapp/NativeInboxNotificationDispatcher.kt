@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -19,6 +20,14 @@ internal object NativeInboxLiveEvents {
     fun emitInboxChanged() {
         mutableEvents.tryEmit(Unit)
     }
+}
+
+/** Connects foreground FCM wake-ups to the authenticated Inbox refresh lifecycle. */
+internal fun observeNativeInboxChanges(
+    scope: kotlinx.coroutines.CoroutineScope,
+    onInboxChanged: () -> Unit,
+): kotlinx.coroutines.Job = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+    NativeInboxLiveEvents.events.collect { onInboxChanged() }
 }
 
 internal interface NativeInboxNotificationLedger {
