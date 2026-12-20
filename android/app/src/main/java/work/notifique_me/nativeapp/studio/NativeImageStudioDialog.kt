@@ -920,6 +920,11 @@ internal fun NativeImageStudioDialog(
                                                     onClick = addTextLayer,
                                                     modifier = Modifier.fillMaxWidth(),
                                                 )
+                                                PwaPrimaryButton(
+                                                    "Adicionar",
+                                                    onClick = addTextLayer,
+                                                    modifier = Modifier.fillMaxWidth().testTag("studio-add-text-button"),
+                                                )
                                             }
                                         } else {
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -930,7 +935,7 @@ internal fun NativeImageStudioDialog(
                                                     singleLine = true,
                                                     modifier = Modifier.weight(1f),
                                                 )
-                                                PwaPrimaryButton("Adicionar", onClick = addTextLayer)
+                                                PwaPrimaryButton("Adicionar", onClick = addTextLayer, modifier = Modifier.testTag("studio-add-text-button"))
                                             }
                                         }
                                     }
