@@ -75,9 +75,11 @@ class NativeComposerImageEditorInstrumentationTest {
         var result: ByteArray? = null
         var mime: String? = null
         var edited = false
+        var transformed: ByteArray? = null
         openEditor(original) { _, outputMime, bytes, _, isEdited ->
             mime = outputMime
             result = bytes
+            transformed = bytes
             edited = isEdited
         }
         assertTrue(compose.onAllNodesWithTag("composer-image-editor-preview").fetchSemanticsNodes().isNotEmpty())
@@ -87,7 +89,7 @@ class NativeComposerImageEditorInstrumentationTest {
         assertFalse(edited)
         assertTrue("Original bytes must be passed without re-encoding", result!!.contentEquals(original))
 
-        var transformed: ByteArray? = null
+        transformed = null
         openImageEditorFromComposer()
         compose.onNodeWithTag("composer-image-rotate").performClick()
         compose.onNodeWithTag("composer-image-crop").performClick()
