@@ -2,6 +2,9 @@ name: Notifique-me Android Release
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - release/13.1.0-production-build
 
 permissions:
   contents: read
