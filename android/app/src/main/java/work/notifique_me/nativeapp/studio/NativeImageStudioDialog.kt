@@ -903,7 +903,7 @@ internal fun NativeImageStudioDialog(
                                     // que empurrava "Adicionar" para fora da viewport quando ambos
                                     // eram colocados na mesma Row. O layout adapta-se à largura real
                                     // do diálogo, não à largura nominal da página hospedeira.
-                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth().testTag("studio-text-tools-panel")) {
                                         if (maxWidth < 420.dp) {
                                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedTextField(
@@ -1345,6 +1345,7 @@ internal fun NativeImageStudioDialog(
                                     ) { Text("Salvar na galeria do aparelho") }
                                 }
                             }
+                            Spacer(Modifier.height(32.dp))
                         }
                     }
                 }
