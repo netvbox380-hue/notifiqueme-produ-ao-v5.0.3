@@ -154,46 +154,7 @@ jobs:
           disable-spellchecker: true
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            cd android
-            set +e
-            timeout --signal=TERM --kill-after=30s 20m gradle --no-daemon --console=plain -PnotifiqueMeApiOrigin=https://notifique-me.work :app:connectedDebugAndroidTest
-            portrait_status=$?
-            adb shell logcat -d -t 4000 > ../android-portrait-logcat.txt
-            adb shell logcat -c
-            adb shell settings put system accelerometer_rotation 0
-            adb shell settings put system user_rotation 1
-            adb shell wm size 640x320
-            rotation_ready=0
-            display_ready=0
-            activity_landscape_ready=0
-            for attempt in $(seq 1 30); do
-              display_frames="$(adb shell dumpsys window displays 2>/dev/null)"
-              if grep -Eq 'DisplayFrames w=640 h=320([[:space:]]|$)' <<<"$display_frames"; then
-                display_ready=1
-              fi
-              if adb logcat -d -s ActivityManager:I | grep -Eq 'w640dp h[0-9]+dp .* land'; then
-                activity_landscape_ready=1
-              fi
-              if [ "$display_ready" -eq 1 ] && [ "$activity_landscape_ready" -eq 1 ]; then
-                rotation_ready=1
-                break
-              fi
-              sleep 1
-            done
-            if [ "$rotation_ready" -eq 1 ]; then
-              timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain -PnotifiqueMeApiOrigin=https://notifique-me.work -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeImageStudioInstrumentationTest :app:connectedDebugAndroidTest
-              landscape_status=$?
-            else
-              echo "Landscape Activity with 640x320 viewport did not become active within 30 seconds (display=$display_ready, activity_landscape=$activity_landscape_ready)." >&2
-              echo "$display_frames" >&2
-              landscape_status=1
-            fi
-            adb shell wm size reset
-            adb shell settings put system accelerometer_rotation 1
-            bash scripts/capture-device-screenshots.sh "${{ matrix.api-level }}"
-            { echo "=== portrait instrumentation status ==="; echo "$portrait_status"; echo "=== landscape/short-viewport instrumentation status ==="; echo "$landscape_status"; echo "=== landscape viewport confirmed ==="; echo "$rotation_ready"; echo "=== display frames ==="; adb shell dumpsys window displays; echo "=== emulator serial ==="; echo "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}"; echo "=== adb devices ==="; adb devices -l; echo "=== boot state ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" shell getprop sys.boot_completed; echo "=== recent emulator logcat ==="; adb -s "${ANDROID_SERIAL:-emulator-${EMULATOR_PORT:-5554}}" logcat -d -t 4000; echo "=== gradle processes ==="; ps -ef | grep -E '[g]radle|[k]otlin|[a]apt' || true; } > ../android-emulator-diagnostics.txt 2>&1
-            if [ "$portrait_status" -ne 0 ]; then exit "$portrait_status"; else exit "$landscape_status"; fi
+          script: cd android && bash scripts/run-instrumented-ci.sh "${{ matrix.api-level }}"
       - name: Publish instrumentation reports
         if: always()
         uses: actions/upload-artifact@v4
