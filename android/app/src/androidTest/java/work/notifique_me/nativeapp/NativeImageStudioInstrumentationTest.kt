@@ -279,7 +279,7 @@ class NativeImageStudioInstrumentationTest {
         testStage("Text layer is created directly while typing; no separate Upload action") {
             val textInput = compose.onNodeWithTag("studio-text-draft-input")
             textInput.performScrollTo().performTextInput("Notifique-me")
-            compose.onNodeWithText("Editar texto selecionado").assertExists()
+            compose.onNodeWithTag("studio-selected-text-layer-tools").assertIsDisplayed()
             assertTrue(
                 "A ação artificial Upload deve estar ausente",
                 compose.onAllNodesWithText("Upload").fetchSemanticsNodes().isEmpty(),
