@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -900,16 +901,6 @@ private fun SendPanel(
                         PwaFlowRow(horizontalGap = 6.dp, verticalGap = 4.dp) {
                             if (isImage && thumbBytes != null) {
                                 PwaOutlineButton("Visualizar", onClick = { previewAttachment = attachment })
-                                PwaOutlineButton("Editar", onClick = {
-                                    studioInput = NativeStudioInitialInput(
-                                        initialBytes = attachment.previewBytes ?: attachment.originalBytes,
-                                        originalBytes = attachment.originalBytes ?: attachment.previewBytes,
-                                        filename = attachment.filename,
-                                        mimeType = attachment.mimeType,
-                                        editingAttachmentFileId = attachment.fileId,
-                                        initialMode = if (attachment.isSticker) StudioMode.Sticker else StudioMode.Photo,
-                                    )
-                                })
                             }
                             if (isVideo && attachment.localVideoUri != null) {
                                 PwaOutlineButton("Reproduzir", onClick = { previewVideoAttachment = attachment })
@@ -1001,18 +992,27 @@ private fun SendPanel(
             onDismiss = { previewAttachment = null },
             imageTestTag = "composer-photo-fullscreen",
             extraActions = {
-                PwaOutlineButton("Editar", onClick = {
-                    val target = viewing
-                    previewAttachment = null
-                    studioInput = NativeStudioInitialInput(
-                        initialBytes = target.previewBytes ?: target.originalBytes,
-                        originalBytes = target.originalBytes ?: target.previewBytes,
-                        filename = target.filename,
-                        mimeType = target.mimeType,
-                        editingAttachmentFileId = target.fileId,
-                        initialMode = if (target.isSticker) StudioMode.Sticker else StudioMode.Photo,
+                IconButton(
+                    onClick = {
+                        val target = viewing
+                        previewAttachment = null
+                        studioInput = NativeStudioInitialInput(
+                            initialBytes = target.previewBytes ?: target.originalBytes,
+                            originalBytes = target.originalBytes ?: target.previewBytes,
+                            filename = target.filename,
+                            mimeType = target.mimeType,
+                            editingAttachmentFileId = target.fileId,
+                            initialMode = if (target.isSticker) StudioMode.Sticker else StudioMode.Photo,
+                        )
+                    },
+                    modifier = Modifier.testTag("composer-image-edit-pencil"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Editar imagem",
+                        tint = MaterialTheme.colorScheme.primary,
                     )
-                })
+                }
             },
         )
     }
