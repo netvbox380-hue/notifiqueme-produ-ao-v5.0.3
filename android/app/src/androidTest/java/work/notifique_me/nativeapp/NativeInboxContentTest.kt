@@ -409,7 +409,7 @@ class NativeInboxContentTest {
                 modifier = Modifier.fillMaxWidth().height(160.dp),
             )
         }
-        compose.onNodeWithTag("inbox-list").performScrollToIndex(3)
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(1)
         compose.onNodeWithText("Todas (1)").performClick()
         compose.onNodeWithTag("inbox-list").performScrollToIndex(4)
         compose.onNodeWithTag("inbox-image-load-51").performScrollTo().assertIsDisplayed().performClick()
@@ -437,7 +437,7 @@ class NativeInboxContentTest {
                 modifier = Modifier.fillMaxWidth().height(160.dp),
             )
         }
-        compose.onNodeWithTag("inbox-list").performScrollToIndex(3)
+        compose.onNodeWithTag("inbox-list").performScrollToIndex(1)
         compose.onNodeWithText("Todas (1)").performClick()
         compose.onNodeWithTag("inbox-list").performScrollToIndex(4)
         compose.onNodeWithTag("inbox-attachments-open-53").performScrollTo().assertIsDisplayed().performClick()
