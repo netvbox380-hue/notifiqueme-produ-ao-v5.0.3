@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -425,7 +426,7 @@ internal fun NativeImageStudioDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize().testTag("native-image-studio"),
+            modifier = Modifier.fillMaxSize().navigationBarsPadding().testTag("native-image-studio"),
             color = Pwa.Background,
             contentColor = Pwa.Foreground,
         ) {
