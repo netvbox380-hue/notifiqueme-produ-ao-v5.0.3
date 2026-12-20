@@ -28,6 +28,7 @@ import work.notifique_me.nativeapp.auth.NativeAdminAttachment
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.studio.NativeImageStudioEngine
+import work.notifique_me.nativeapp.studio.NativeStudioInitialInput
 import work.notifique_me.nativeapp.studio.StudioCutoutShape
 import work.notifique_me.nativeapp.studio.StudioExportFormat
 import work.notifique_me.nativeapp.studio.StudioFilterId
@@ -114,7 +115,7 @@ class NativeImageStudioInstrumentationTest {
             NotifiqueMePwaTheme {
                 PwaPage(PwaWindowInfo(320.dp)) {
                     NativeComposerPage(
-                        state = NativeAdminUiState.Loaded(NativeAdminUiData()),
+                        state = NativeAdminUiState.Loaded(NativeAdminUiData(attachments = emptyList())),
                         onRefresh = {},
                         onSend = { _, _, _, _, _, _, _ -> },
                         onUpload = { _, _, _ -> },
