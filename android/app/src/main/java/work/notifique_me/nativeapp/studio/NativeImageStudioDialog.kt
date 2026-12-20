@@ -431,8 +431,10 @@ internal fun NativeImageStudioDialog(
             contentColor = Pwa.Foreground,
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val studioStageMaxHeight = (maxHeight * 0.40f).coerceIn(112.dp, 320.dp)
-                val studioStageMinHeight = minOf(180.dp, studioStageMaxHeight * 0.65f)
+                // Keep the editing controls visible on short portrait and landscape displays.
+                // The canvas remains interactive but yields vertical space before the tool panel is clipped.
+                val studioStageMaxHeight = (maxHeight * 0.30f).coerceIn(88.dp, 280.dp)
+                val studioStageMinHeight = minOf(132.dp, studioStageMaxHeight * 0.55f)
                 val isCompactWidth = maxWidth < 540.dp
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Top Studio Header Bar
@@ -908,6 +910,13 @@ internal fun NativeImageStudioDialog(
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth().testTag("studio-text-tools-panel")) {
                                         if (maxWidth < 420.dp) {
                                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                // Primary action comes first so it remains reachable without
+                                                // scrolling past the input on short-height devices.
+                                                PwaPrimaryButton(
+                                                    "Adicionar",
+                                                    onClick = addTextLayer,
+                                                    modifier = Modifier.fillMaxWidth().testTag("studio-add-text-button"),
+                                                )
                                                 OutlinedTextField(
                                                     value = newTextDraft,
                                                     onValueChange = { newTextDraft = it },
@@ -915,22 +924,21 @@ internal fun NativeImageStudioDialog(
                                                     singleLine = true,
                                                     modifier = Modifier.fillMaxWidth(),
                                                 )
+                                            }
+                                        } else {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 PwaPrimaryButton(
                                                     "Adicionar",
                                                     onClick = addTextLayer,
-                                                    modifier = Modifier.fillMaxWidth().testTag("studio-add-text-button"),
+                                                    modifier = Modifier.testTag("studio-add-text-button"),
                                                 )
-                                            }
-                                        } else {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 OutlinedTextField(
                                                     value = newTextDraft,
                                                     onValueChange = { newTextDraft = it },
                                                     label = { Text("Texto") },
                                                     singleLine = true,
-                                                    modifier = Modifier.weight(1f),
+                                                    modifier = Modifier.fillMaxWidth(),
                                                 )
-                                                PwaPrimaryButton("Adicionar", onClick = addTextLayer, modifier = Modifier.testTag("studio-add-text-button"))
                                             }
                                         }
                                     }
