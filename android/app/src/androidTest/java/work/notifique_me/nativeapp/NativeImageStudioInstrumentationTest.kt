@@ -96,6 +96,64 @@ class NativeImageStudioInstrumentationTest {
     }
 
     @Test
+    fun selectedComposerImagePencilOpensStudioOnlyOnDemand() {
+        val landscape = InstrumentationRegistry.getArguments().getString("viewport") == "landscape"
+        if (landscape) {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+        }
+        val expectedOrientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.activity.resources.configuration.orientation == expectedOrientation
+        }
+
+        val bytes = makeSamplePng()
+        var attached = false
+        compose.setContent {
+            NotifiqueMePwaTheme {
+                PwaPage(PwaWindowInfo(320.dp)) {
+                    NativeComposerPage(
+                        state = NativeAdminUiState.Loaded(NativeAdminUiData()),
+                        onRefresh = {},
+                        onSend = { _, _, _, _, _, _, _ -> },
+                        onUpload = { _, _, _ -> },
+                        onRemoveAttachment = {},
+                        onAttachStudioExport = { _, _, _, _, _ -> attached = true },
+                        initialComposerImage = NativeStudioInitialInput(
+                            initialBytes = bytes,
+                            originalBytes = bytes,
+                            filename = "foto-galeria.png",
+                            mimeType = "image/png",
+                            initialMode = StudioMode.Photo,
+                        ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        testStage("Selected image preview appears first") {
+            compose.onNodeWithTag("composer-selected-image-preview").assertIsDisplayed()
+            assertTrue(
+                "O editor não deve abrir antes de o usuário tocar no lápis",
+                compose.onAllNodesWithTag("native-image-studio").fetchSemanticsNodes().isEmpty(),
+            )
+        }
+        testStage("Selected image pencil opens the integrated studio") {
+            compose.onNodeWithTag("composer-selected-image-edit-pencil").assertIsDisplayed().performClick()
+        }
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithTag("native-image-studio").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("native-image-studio").assertIsDisplayed()
+        assertFalse("Abrir o editor não pode anexar/enviar a imagem antes da exportação", attached)
+        assertTrue(
+            "A pré-visualização de seleção deve fechar ao entrar no editor",
+            compose.onAllNodesWithTag("composer-selected-image-preview").fetchSemanticsNodes().isEmpty(),
+        )
+    }
+
+    @Test
     fun composerThumbnailPreviewAndIntegratedStudioWorkOnDevice() {
         val landscape = InstrumentationRegistry.getArguments().getString("viewport") == "landscape"
         if (landscape) {
