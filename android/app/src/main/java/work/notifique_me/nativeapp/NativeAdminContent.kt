@@ -519,6 +519,7 @@ private fun SendPanel(
     var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var studioInput by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
+    var pendingComposerImage by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
     var mediaPickerOpen by remember { mutableStateOf(false) }
     var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     var previewVideoAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
@@ -618,7 +619,8 @@ private fun SendPanel(
             }
             selected.onSuccess { input ->
                 mediaPickerOpen = false
-                studioInput = input
+                // WhatsApp-style flow: show the selected image first; editing is optional.
+                pendingComposerImage = input
             }.onFailure { error ->
                 onUploadError(error.message ?: "Não foi possível abrir a imagem selecionada.")
             }
@@ -959,6 +961,48 @@ private fun SendPanel(
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Vídeo ou áudio") }
                     TextButton(onClick = { mediaPickerOpen = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancelar") }
+                }
+            },
+        )
+    }
+
+    // Selected image preview: attach unchanged, or tap the pencil to edit before attaching.
+    val selectedComposerImage = pendingComposerImage
+    if (selectedComposerImage != null) {
+        NativeFullscreenImageDialog(
+            title = selectedComposerImage.filename,
+            subtitle = "Você pode enviar sem editar ou tocar no lápis para editar.",
+            imageModel = selectedComposerImage.initialBytes,
+            onDismiss = { pendingComposerImage = null },
+            imageTestTag = "composer-selected-image-preview",
+            extraActions = {
+                IconButton(
+                    onClick = {
+                        studioInput = selectedComposerImage
+                        pendingComposerImage = null
+                    },
+                    modifier = Modifier.testTag("composer-selected-image-edit-pencil"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Editar imagem",
+                        tint = Color.White,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        onAttachStudioExport(
+                            selectedComposerImage.filename,
+                            selectedComposerImage.mimeType,
+                            selectedComposerImage.initialBytes,
+                            null,
+                            false,
+                        )
+                        pendingComposerImage = null
+                    },
+                    modifier = Modifier.testTag("composer-attach-image-unchanged"),
+                ) {
+                    Text("Usar imagem", color = Color.White)
                 }
             },
         )
