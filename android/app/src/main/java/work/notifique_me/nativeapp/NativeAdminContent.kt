@@ -364,6 +364,7 @@ internal fun NativeComposerPage(
     onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
+    initialComposerImage: NativeStudioInitialInput? = null,
 ) {
     when (state) {
         NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
@@ -392,6 +393,7 @@ internal fun NativeComposerPage(
                     onAttachStudioExport = onAttachStudioExport,
                     onRestoreOriginalAttachment = onRestoreOriginalAttachment,
                     onUploadWithMeta = onUploadWithMeta,
+                    initialComposerImage = initialComposerImage,
                 )
             }
         }
@@ -506,6 +508,7 @@ private fun SendPanel(
     onAttachStudioExport: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
+    initialComposerImage: NativeStudioInitialInput? = null,
 ) {
     var content by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("normal") }
@@ -519,7 +522,7 @@ private fun SendPanel(
     var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var studioInput by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
-    var pendingComposerImage by remember { mutableStateOf<NativeStudioInitialInput?>(null) }
+    var pendingComposerImage by remember(initialComposerImage) { mutableStateOf(initialComposerImage) }
     var mediaPickerOpen by remember { mutableStateOf(false) }
     var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     var previewVideoAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
