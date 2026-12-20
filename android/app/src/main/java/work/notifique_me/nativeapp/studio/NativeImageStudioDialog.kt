@@ -918,11 +918,6 @@ internal fun NativeImageStudioDialog(
                                                 PwaPrimaryButton(
                                                     "Adicionar",
                                                     onClick = addTextLayer,
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                )
-                                                PwaPrimaryButton(
-                                                    "Adicionar",
-                                                    onClick = addTextLayer,
                                                     modifier = Modifier.fillMaxWidth().testTag("studio-add-text-button"),
                                                 )
                                             }
