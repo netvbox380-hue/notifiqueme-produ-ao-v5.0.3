@@ -202,7 +202,23 @@ class NativeImageStudioInstrumentationTest {
             assertTrue("Adicionar deve estar dentro da janela: $addBounds; dialog=$dialogBounds", addBounds.left >= dialogBounds.left && addBounds.right <= dialogBounds.right)
             assertTrue("Adicionar deve estar dentro da janela: $addBounds; dialog=$dialogBounds", addBounds.top >= dialogBounds.top && addBounds.bottom <= dialogBounds.bottom)
             assertTrue("Adicionar deve estar integralmente dentro da viewport rolável: button=$addBounds; viewport=$scrollBounds", addBounds.top >= scrollBounds.top && addBounds.bottom <= scrollBounds.bottom)
-            addTextButton.assertIsDisplayed()
+            try {
+                addTextButton.assertIsDisplayed()
+            } catch (failure: AssertionError) {
+                val toolPanelBounds = compose.onNodeWithTag("studio-tool-panel").fetchSemanticsNode().boundsInRoot
+                val decor = compose.activity.window.decorView
+                val insets = decor.rootWindowInsets
+                val insetSummary = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    insets?.getInsets(android.view.WindowInsets.Type.systemBars()).toString()
+                } else {
+                    insets?.let { "left=${it.systemWindowInsetLeft},top=${it.systemWindowInsetTop},right=${it.systemWindowInsetRight},bottom=${it.systemWindowInsetBottom}" }
+                }
+                throw AssertionError(
+                    "Adicionar não está visível: button=$addBounds; viewport=$scrollBounds; dialog=$dialogBounds; " +
+                        "toolPanel=$toolPanelBounds; decor=${decor.width}x${decor.height}; insets=$insetSummary",
+                    failure,
+                )
+            }
             addBounds
         }
         addTextButton.performClick()
