@@ -1,6 +1,7 @@
 package work.notifique_me.nativeapp
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
@@ -87,7 +88,7 @@ class NativeComposerImageEditorInstrumentationTest {
     }
 
     @Test
-    fun rotatedCroppedImageWithTextIsExportedAsSquarePng() {
+    fun rotatedFlippedCroppedImageWithShapesAndTextIsExportedAsSquarePng() {
         val original = samplePng()
         var result: ByteArray? = null
         var mime: String? = null
@@ -98,15 +99,27 @@ class NativeComposerImageEditorInstrumentationTest {
             edited = isEdited
         }
 
+        compose.onNodeWithTag("composer-image-transform").performClick()
         compose.onNodeWithTag("composer-image-rotate").performClick()
+        compose.onNodeWithTag("composer-image-flip-h").performClick()
+        compose.onNodeWithTag("composer-image-undo").performClick()
+        compose.onNodeWithTag("composer-image-redo").performClick()
+
         compose.onNodeWithTag("composer-image-crop").performClick()
+        compose.onNodeWithTag("composer-image-crop-ratio-square").performClick()
+        compose.onNodeWithTag("composer-image-crop-apply").performClick()
+
+        compose.onNodeWithTag("composer-image-tool-shapes").performClick()
+        compose.onNodeWithTag("composer-image-shape-arrow").performClick()
+
+        compose.onNodeWithTag("composer-image-tool-text").performClick()
         compose.onNodeWithTag("composer-image-text").performTextInput("Olá")
         compose.onNodeWithTag("composer-image-confirm").performClick()
         compose.waitUntil(10_000) { result != null }
 
         assertEquals("image/png", mime)
         assertTrue("Edited image must be marked as edited", edited)
-        val output = android.graphics.BitmapFactory.decodeByteArray(result, 0, result!!.size)
+        val output = BitmapFactory.decodeByteArray(result, 0, result!!.size)
         assertNotNull(output)
         assertEquals("Square crop must be exported", output!!.width, output.height)
         assertTrue("Edited export must be non-empty", result!!.isNotEmpty())
