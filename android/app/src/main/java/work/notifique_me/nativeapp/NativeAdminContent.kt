@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,9 +23,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,12 +35,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,12 +51,15 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -73,11 +82,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
@@ -363,6 +377,7 @@ internal fun NativeComposerPage(
     onBack: (() -> Unit)? = null,
     headerExtra: (@Composable () -> Unit)? = null,
     contentHorizontalPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    fillViewport: Boolean = false,
 ) {
     var content by rememberSaveable { mutableStateOf("") }
     var priority by rememberSaveable { mutableStateOf("normal") }
@@ -383,71 +398,137 @@ internal fun NativeComposerPage(
         else -> "${selectedIds.size} ${if (isOwner) "admin(s)" else "usuário(s)"}"
     }
 
-    Column(Modifier.fillMaxWidth()) {
+    val rootModifier = if (fillViewport) {
+        Modifier.fillMaxSize().background(Pwa.Background).imePadding()
+    } else {
+        Modifier.fillMaxWidth()
+    }
+
+    Column(rootModifier) {
+        // Sticky messenger header matching PWA Notifications.tsx (‹, Send avatar, Nova mensagem + subtitle, Modelos)
         if (onBack != null) {
-            Row(
-                Modifier.fillMaxWidth().background(Pwa.Sidebar).padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PwaTextButton("‹ Voltar", onClick = onBack, modifier = Modifier.testTag("composer-back"))
-                Column(Modifier.weight(1f)) {
-                    PwaText("Nova mensagem", style = Pwa.H3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    PwaText(recipientSubtitle, style = Pwa.BodyXs, color = Pwa.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (state is NativeAdminUiState.Loaded) {
-                    PwaOutlineButton(
-                        text = if (templateOpen) "Ocultar modelos" else "Modelos",
-                        onClick = { templateOpen = !templateOpen },
-                        modifier = Modifier.testTag("composer-templates-toggle"),
-                    )
+            Surface(color = Pwa.Sidebar, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.size(40.dp).clip(CircleShape).testTag("composer-back"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronLeft,
+                                contentDescription = "Voltar para conversas",
+                                tint = Pwa.Foreground,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Pwa.Primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Send,
+                                contentDescription = null,
+                                tint = Pwa.Primary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            PwaText("Nova mensagem", style = Pwa.H3, color = Pwa.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            PwaText(recipientSubtitle, style = Pwa.BodyXs, color = Pwa.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (state is NativeAdminUiState.Loaded) {
+                            Surface(
+                                onClick = { templateOpen = !templateOpen },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (templateOpen) Pwa.Card else Color.Transparent,
+                                border = BorderStroke(1.dp, if (templateOpen) Pwa.Border else Color.Transparent),
+                                modifier = Modifier.testTag("composer-templates-toggle"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Book,
+                                        contentDescription = null,
+                                        tint = Pwa.Foreground,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = if (templateOpen) "Ocultar modelos" else "Modelos",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Pwa.Foreground,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = Pwa.Border)
                 }
             }
         }
-        Column(
-            Modifier.fillMaxWidth().padding(
-                horizontal = contentHorizontalPadding,
-                vertical = if (onBack != null) 12.dp else 0.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            headerExtra?.invoke()
-            when (state) {
-                NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
-                NativeAdminUiState.Loading -> PwaLoadingRow("Carregando destinatários…")
-                is NativeAdminUiState.Failed -> PwaErrorPanel(state.message, onRefresh)
-                is NativeAdminUiState.Loaded -> {
-                    state.data.successMessage?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Green) }
-                    PwaSurface {
-                        SendPanel(
-                            data = state.data,
-                            content = content,
-                            onContentChange = { content = it },
-                            priority = priority,
-                            onPriorityChange = { priority = it },
-                            targetType = targetType,
-                            onTargetTypeChange = { targetType = it },
-                            selectedIds = selectedIds,
-                            onSelectedIdsChange = { selectedIds = it },
-                            feedbackSegment = feedbackSegment,
-                            onFeedbackSegmentChange = { feedbackSegment = it },
-                            templateOpen = templateOpen,
-                            onTemplateOpenChange = { templateOpen = it },
-                            showInlineTemplateButton = onBack == null,
-                            onSend = onSend,
-                            onUpload = onUpload,
-                            onRemoveAttachment = onRemoveAttachment,
-                            onUploadError = onUploadError,
-                            isOwner = isOwner,
-                            prefillUserId = prefillUserId,
-                            onPrefillConsumed = onPrefillConsumed,
-                            onAttachImage = onAttachImage,
-                            onRestoreOriginalAttachment = onRestoreOriginalAttachment,
-                            onUploadWithMeta = onUploadWithMeta,
-                            initialComposerImage = initialComposerImage,
-                        )
+
+        when (state) {
+            NativeAdminUiState.Hidden, NativeAdminUiState.Loading, is NativeAdminUiState.Failed -> {
+                val stateModifier = if (fillViewport) {
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = contentHorizontalPadding, vertical = 14.dp)
+                } else {
+                    Modifier.fillMaxWidth().padding(horizontal = contentHorizontalPadding, vertical = if (onBack != null) 12.dp else 0.dp)
+                }
+                Column(stateModifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    headerExtra?.invoke()
+                    when (state) {
+                        NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
+                        NativeAdminUiState.Loading -> PwaLoadingRow("Carregando destinatários…")
+                        is NativeAdminUiState.Failed -> PwaErrorPanel(state.message, onRefresh)
+                        else -> Unit
                     }
                 }
+            }
+            is NativeAdminUiState.Loaded -> {
+                SendPanel(
+                    data = state.data,
+                    content = content,
+                    onContentChange = { content = it },
+                    priority = priority,
+                    onPriorityChange = { priority = it },
+                    targetType = targetType,
+                    onTargetTypeChange = { targetType = it },
+                    selectedIds = selectedIds,
+                    onSelectedIdsChange = { selectedIds = it },
+                    feedbackSegment = feedbackSegment,
+                    onFeedbackSegmentChange = { feedbackSegment = it },
+                    templateOpen = templateOpen,
+                    onTemplateOpenChange = { templateOpen = it },
+                    showInlineTemplateButton = onBack == null,
+                    fillViewport = fillViewport,
+                    contentHorizontalPadding = contentHorizontalPadding,
+                    topSlot = {
+                        headerExtra?.invoke()
+                        state.data.successMessage?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Green) }
+                    },
+                    onSend = onSend,
+                    onUpload = onUpload,
+                    onRemoveAttachment = onRemoveAttachment,
+                    onUploadError = onUploadError,
+                    isOwner = isOwner,
+                    prefillUserId = prefillUserId,
+                    onPrefillConsumed = onPrefillConsumed,
+                    onAttachImage = onAttachImage,
+                    onRestoreOriginalAttachment = onRestoreOriginalAttachment,
+                    onUploadWithMeta = onUploadWithMeta,
+                    initialComposerImage = initialComposerImage,
+                    modifier = if (fillViewport) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -568,6 +649,10 @@ private fun SendPanel(
     templateOpen: Boolean? = null,
     onTemplateOpenChange: ((Boolean) -> Unit)? = null,
     showInlineTemplateButton: Boolean = true,
+    fillViewport: Boolean = false,
+    contentHorizontalPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    topSlot: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     var localContent by rememberSaveable { mutableStateOf("") }
     var localPriority by rememberSaveable { mutableStateOf("normal") }
@@ -733,40 +818,73 @@ private fun SendPanel(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val bodyContent: @Composable () -> Unit = {
+        topSlot?.invoke()
         if (showInlineTemplateButton) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                OutlinedButton(
+                Surface(
                     onClick = { setTemplateOpen(!activeTemplateOpen) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (activeTemplateOpen) Pwa.Card else Color.Transparent,
+                    border = BorderStroke(1.dp, Pwa.Border),
                     modifier = Modifier.testTag("composer-templates-toggle"),
                 ) {
-                    Icon(Icons.Outlined.Book, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (activeTemplateOpen) "Ocultar modelos" else "Modelos")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Outlined.Book, contentDescription = null, tint = Pwa.Foreground, modifier = Modifier.size(15.dp))
+                        Text(
+                            if (activeTemplateOpen) "Ocultar modelos" else "Modelos",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Pwa.Foreground,
+                        )
+                    }
                 }
             }
         }
         if (activeTemplateOpen) {
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth().testTag("composer-templates-panel"),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(16.dp),
+                color = Pwa.Card,
+                border = BorderStroke(1.dp, Pwa.Border),
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Modelos de texto", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("Toque em um modelo para preencher a mensagem.", style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground)
+                            Text(
+                                "MODELOS DE TEXTO",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                color = Pwa.MutedForeground,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                "Toque em um modelo para preencher a mensagem.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Pwa.MutedForeground,
+                            )
                         }
                         IconButton(onClick = { setTemplateOpen(false) }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Fechar modelos", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "Fechar modelos", tint = Pwa.Foreground, modifier = Modifier.size(16.dp))
                         }
                     }
                     OutlinedTextField(
                         value = templateSearch,
                         onValueChange = { templateSearch = it },
                         modifier = Modifier.fillMaxWidth(),
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        label = { Text("Buscar modelo") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = Pwa.MutedForeground, modifier = Modifier.size(18.dp)) },
+                        placeholder = { Text("Buscar modelo...", color = Pwa.MutedForeground) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Pwa.Background,
+                            unfocusedContainerColor = Pwa.Background,
+                            focusedBorderColor = Pwa.Primary,
+                            unfocusedBorderColor = Pwa.Border,
+                            focusedTextColor = Pwa.Foreground,
+                            unfocusedTextColor = Pwa.Foreground,
+                        ),
                         singleLine = true,
                     )
                     if (filteredTemplates.isEmpty()) {
@@ -785,293 +903,391 @@ private fun SendPanel(
             }
         }
 
-        // Destinatários + picker imediatamente abaixo (paridade com PWA Notifications.tsx)
-        Text("Destinatários", style = MaterialTheme.typography.titleMedium)
-        val allCountLabel = if (data.users.isNotEmpty()) "Todos (${data.users.size})" else "Todos"
-        PwaFlowRow {
-            if (activeTargetType == "all") PwaPrimaryButton(allCountLabel, onClick = {
-                setTargetType("all")
-                setSelectedIds(emptySet())
-                targetSearch = ""
-                targetPickerOpen = false
-                targetMultiSelect = false
-            })
-            else PwaOutlineButton(allCountLabel, onClick = {
-                setTargetType("all")
-                setSelectedIds(emptySet())
-                targetSearch = ""
-                targetPickerOpen = false
-                targetMultiSelect = false
-            })
-            val usersLabel = if (isOwner) "Admins" else "Usuários"
-            if (activeTargetType == "users") PwaPrimaryButton(usersLabel, onClick = {
-                targetPickerOpen = !targetPickerOpen
-            })
-            else PwaOutlineButton(usersLabel, onClick = {
-                setTargetType("users")
-                setSelectedIds(emptySet())
-                targetSearch = ""
-                targetPickerOpen = true
-                targetMultiSelect = false
-            })
-            // PWA hides the group destination for the owner: groups belong to the tenant admin.
-            if (!isOwner) {
-                if (activeTargetType == "groups") PwaPrimaryButton("Grupos", onClick = {
-                    targetPickerOpen = !targetPickerOpen
-                })
-                else PwaOutlineButton("Grupos", onClick = {
-                    setTargetType("groups")
-                    setSelectedIds(emptySet())
-                    targetSearch = ""
-                    targetPickerOpen = true
-                    targetMultiSelect = false
-                })
-            }
-        }
-        if (activeTargetType != "all") {
-            val allOptions = if (activeTargetType == "users") {
-                data.users.map { NativeRecipientOption(it.id, it.name, it.email ?: it.login) }
-            } else {
-                data.groups.map { NativeRecipientOption(it.id, it.name, "${it.memberCount} membro(s)") }
-            }
-            NativeRecipientPicker(
-                allOptions = allOptions,
-                selectedIds = activeSelectedIds,
-                search = targetSearch,
-                isOpen = targetPickerOpen,
-                multiSelectMode = targetMultiSelect,
-                singularLabel = if (activeTargetType == "users") (if (isOwner) "Admin" else "Usuário") else "Grupo",
-                pluralLabel = if (activeTargetType == "users") (if (isOwner) "admins" else "usuários") else "grupos",
-                onSearchChange = { targetSearch = it },
-                onOpenChange = { targetPickerOpen = it },
-                onMultiSelectModeChange = { targetMultiSelect = it },
-                onSelectedIdsChange = { setSelectedIds(it) },
-                testTagPrefix = "composer-recipient-picker",
-            )
-        }
-
-        // PWA hides reaction segment selector for owner
-        if (!isOwner) {
-            Text("Segmento de reações", style = MaterialTheme.typography.titleMedium)
-            PwaFlowRow {
-                data.feedbackSegments.forEach { segment ->
-                    if (activeFeedbackSegment == segment) PwaPrimaryButton(segment, onClick = { setFeedbackSegment(segment) })
-                    else PwaOutlineButton(segment, onClick = { setFeedbackSegment(segment) })
-                }
-            }
-        }
-
-        Text("Prioridade", style = MaterialTheme.typography.titleMedium)
-        PwaFlowRow {
-            listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
-                if (activePriority == id) PwaPrimaryButton(label, onClick = { setPriority(id) })
-                else PwaOutlineButton(label, onClick = { setPriority(id) })
-            }
-        }
-
-        Card(
+        // Card unificado DESTINATÁRIOS (paridade visual com PWA Notifications.tsx)
+        var segmentMenuOpen by remember { mutableStateOf(false) }
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
+            shape = RoundedCornerShape(16.dp),
+            color = Pwa.Card,
+            border = BorderStroke(1.dp, Pwa.Border),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(4.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = activeContent,
-                    onValueChange = { setContent(it) },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Mensagem") },
-                    placeholder = { Text("Escreva sua mensagem…") },
-                    minLines = 4,
-                    maxLines = 8,
-                    shape = RoundedCornerShape(16.dp),
+                Text(
+                    "DESTINATÁRIOS",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                    color = Pwa.MutedForeground,
+                    fontWeight = FontWeight.Medium,
                 )
-                IconButton(
-                    onClick = { mediaPickerOpen = true },
-                    modifier = Modifier.testTag("composer-open-media"),
-                    enabled = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = "Adicionar mídia",
-                        tint = MaterialTheme.colorScheme.primary,
+                val allCountLabel = if (data.users.isNotEmpty()) "Todos (${data.users.size})" else "Todos"
+                PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
+                    if (activeTargetType == "all") PwaPrimaryButton(allCountLabel, onClick = {
+                        setTargetType("all")
+                        setSelectedIds(emptySet())
+                        targetSearch = ""
+                        targetPickerOpen = false
+                        targetMultiSelect = false
+                    })
+                    else PwaOutlineButton(allCountLabel, onClick = {
+                        setTargetType("all")
+                        setSelectedIds(emptySet())
+                        targetSearch = ""
+                        targetPickerOpen = false
+                        targetMultiSelect = false
+                    })
+                    val usersLabel = if (isOwner) "Admins" else "Usuários"
+                    if (activeTargetType == "users") PwaPrimaryButton(usersLabel, onClick = {
+                        targetPickerOpen = !targetPickerOpen
+                    })
+                    else PwaOutlineButton(usersLabel, onClick = {
+                        setTargetType("users")
+                        setSelectedIds(emptySet())
+                        targetSearch = ""
+                        targetPickerOpen = true
+                        targetMultiSelect = false
+                    })
+                    if (!isOwner) {
+                        if (activeTargetType == "groups") PwaPrimaryButton("Grupos", onClick = {
+                            targetPickerOpen = !targetPickerOpen
+                        })
+                        else PwaOutlineButton("Grupos", onClick = {
+                            setTargetType("groups")
+                            setSelectedIds(emptySet())
+                            targetSearch = ""
+                            targetPickerOpen = true
+                            targetMultiSelect = false
+                        })
+                    }
+                }
+                if (activeTargetType != "all") {
+                    val allOptions = if (activeTargetType == "users") {
+                        data.users.map { NativeRecipientOption(it.id, it.name, it.email ?: it.login) }
+                    } else {
+                        data.groups.map { NativeRecipientOption(it.id, it.name, "${it.memberCount} membro(s)") }
+                    }
+                    NativeRecipientPicker(
+                        allOptions = allOptions,
+                        selectedIds = activeSelectedIds,
+                        search = targetSearch,
+                        isOpen = targetPickerOpen,
+                        multiSelectMode = targetMultiSelect,
+                        singularLabel = if (activeTargetType == "users") (if (isOwner) "Admin" else "Usuário") else "Grupo",
+                        pluralLabel = if (activeTargetType == "users") (if (isOwner) "admins" else "usuários") else "grupos",
+                        onSearchChange = { targetSearch = it },
+                        onOpenChange = { targetPickerOpen = it },
+                        onMultiSelectModeChange = { targetMultiSelect = it },
+                        onSelectedIdsChange = { setSelectedIds(it) },
+                        testTagPrefix = "composer-recipient-picker",
                     )
                 }
+
+                // PWA hides reaction segment selector for owner
+                if (!isOwner) {
+                    HorizontalDivider(color = Pwa.Border.copy(alpha = 0.6f))
+                    Text(
+                        "REAÇÕES DO SEGMENTO",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                        color = Pwa.MutedForeground,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            onClick = { segmentMenuOpen = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = Pwa.Background,
+                            border = BorderStroke(1.dp, Pwa.Border),
+                            modifier = Modifier.fillMaxWidth().testTag("composer-segment-select"),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = activeFeedbackSegment,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Pwa.Foreground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = "Selecionar segmento de reações",
+                                    tint = Pwa.MutedForeground,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = segmentMenuOpen,
+                            onDismissRequest = { segmentMenuOpen = false },
+                            modifier = Modifier.background(Pwa.Card),
+                        ) {
+                            data.feedbackSegments.forEach { segment ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = segment,
+                                            color = if (segment == activeFeedbackSegment) Pwa.Primary else Pwa.Foreground,
+                                            fontWeight = if (segment == activeFeedbackSegment) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    },
+                                    onClick = {
+                                        setFeedbackSegment(segment)
+                                        segmentMenuOpen = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = Pwa.Border.copy(alpha = 0.6f))
+                Text(
+                    "PRIORIDADE",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                    color = Pwa.MutedForeground,
+                    fontWeight = FontWeight.Medium,
+                )
+                PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
+                    listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
+                        if (activePriority == id) PwaPrimaryButton(label, onClick = { setPriority(id) })
+                        else PwaOutlineButton(label, onClick = { setPriority(id) })
+                    }
+                }
             }
         }
 
+        // Área de anexos estilo bolha de conversa (grade 2 colunas, paridade PWA)
         if (data.attachments.isEmpty() && !data.uploadPending) {
             Text(
                 "Escreva sua mensagem abaixo ou anexe uma imagem, vídeo ou áudio.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Pwa.MutedForeground,
-                modifier = Modifier.padding(vertical = 4.dp),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 16.dp),
             )
         } else {
-            Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
-        }
-        if (data.uploadPending) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.height(20.dp).width(20.dp), strokeWidth = 2.dp)
-                Text("Enviando anexo…")
-            }
-        }
-        data.attachments.forEach { attachment ->
-            val isImage = attachment.mimeType.startsWith("image/")
-            val isVideo = attachment.mimeType.startsWith("video/")
-            val isAudio = attachment.mimeType.startsWith("audio/")
-            val editableBytes = attachment.currentBytes ?: attachment.originalBytes ?: attachment.previewBytes
-            val thumbBytes = attachment.previewBytes ?: attachment.currentBytes ?: attachment.originalBytes
-            val thumbBitmap = remember(attachment.fileId, thumbBytes) {
-                thumbBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
-            }
-            val durationLabel = remember(attachment.durationMs) {
-                NativeVideoThumbnails.formatDuration(attachment.durationMs)
-            }
-            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(0.95f),
+                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp),
+                    color = Pwa.Card,
+                    border = BorderStroke(1.dp, Pwa.Border),
                 ) {
-                    if (isImage) {
-                        ComposerImageCheckerboard(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
-                                .clickable(enabled = thumbBitmap != null) { previewAttachment = attachment }
-                                .testTag("composer-attachment-thumb-${attachment.fileId}"),
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (thumbBitmap != null) {
-                                Image(
-                                    bitmap = thumbBitmap.asImageBitmap(),
-                                    contentDescription = attachment.filename,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Text("IMG", style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground)
-                            }
-                        }
-                    } else if (isVideo) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 76.dp, height = 58.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black)
-                                .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
-                                .clickable(enabled = attachment.localVideoUri != null) { previewVideoAttachment = attachment }
-                                .testTag("composer-video-thumb-${attachment.fileId}"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (thumbBitmap != null) {
-                                Image(
-                                    bitmap = thumbBitmap.asImageBitmap(),
-                                    contentDescription = attachment.filename,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .background(Color.Black.copy(alpha = 0.65f), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Outlined.PlayArrow,
-                                    contentDescription = "Pré-visualizar vídeo",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            durationLabel?.let { dur ->
-                                Text(
-                                    text = dur,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(2.dp)
-                                        .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                                        .padding(horizontal = 3.dp, vertical = 1.dp),
-                                )
-                            }
-                        }
-                    } else if (isAudio) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Pwa.Primary.copy(alpha = 0.14f))
-                                .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
-                                .clickable(enabled = attachment.localVideoUri != null) { previewAudioAttachment = attachment }
-                                .testTag("composer-audio-thumb-${attachment.fileId}"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Outlined.GraphicEq,
-                                contentDescription = "Áudio anexado",
-                                tint = Pwa.Primary,
-                                modifier = Modifier.size(26.dp),
+                            Text(
+                                "Anexos (${data.attachments.size}/20)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Pwa.MutedForeground,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                "Toque na miniatura para ampliar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Pwa.MutedForeground,
                             )
                         }
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(attachment.filename, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            buildString {
-                                append(attachment.mimeType)
-                                append(" • ")
-                                append(formatFileSize(attachment.fileSize))
-                                durationLabel?.let { append(" • $it") }
-                                if (attachment.isSticker) append(" • Figurinha")
-                                else if (attachment.isEdited) append(" • Editada")
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                        PwaFlowRow(horizontalGap = 6.dp, verticalGap = 4.dp) {
-                            if (isImage && thumbBytes != null) {
-                                PwaOutlineButton("Visualizar", onClick = { previewAttachment = attachment })
+                        if (data.uploadPending) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Pwa.Primary)
+                                Text("Enviando anexo…", style = MaterialTheme.typography.bodySmall, color = Pwa.Foreground)
                             }
-                            if (isImage && editableBytes != null) {
-                                PwaOutlineButton(
-                                    text = "Editar",
-                                    onClick = {
-                                        editingImage = NativeComposerImage(
-                                            initialBytes = editableBytes,
-                                            originalBytes = attachment.originalBytes ?: editableBytes,
-                                            filename = attachment.filename,
-                                            mimeType = attachment.mimeType,
-                                            editingAttachmentFileId = attachment.fileId,
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("composer-attachment-edit-${attachment.fileId}"),
-                                )
+                        }
+                        data.attachments.chunked(2).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowItems.forEach { attachment ->
+                                    val isImage = attachment.mimeType.startsWith("image/")
+                                    val isVideo = attachment.mimeType.startsWith("video/")
+                                    val isAudio = attachment.mimeType.startsWith("audio/")
+                                    val editableBytes = attachment.currentBytes ?: attachment.originalBytes ?: attachment.previewBytes
+                                    val thumbBytes = attachment.previewBytes ?: attachment.currentBytes ?: attachment.originalBytes
+                                    val thumbBitmap = remember(attachment.fileId, thumbBytes) {
+                                        thumbBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+                                    }
+                                    val durationLabel = remember(attachment.durationMs) {
+                                        NativeVideoThumbnails.formatDuration(attachment.durationMs)
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Pwa.Background.copy(alpha = 0.7f),
+                                        border = BorderStroke(1.dp, Pwa.Border),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (isImage) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(104.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = thumbBitmap != null) { previewAttachment = attachment }
+                                                        .testTag("composer-attachment-thumb-${attachment.fileId}"),
+                                                ) {
+                                                    ComposerImageCheckerboard(modifier = Modifier.fillMaxSize()) {
+                                                        if (thumbBitmap != null) {
+                                                            Image(
+                                                                bitmap = thumbBitmap.asImageBitmap(),
+                                                                contentDescription = attachment.filename,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
+                                                        } else {
+                                                            Text("IMG", style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground)
+                                                        }
+                                                    }
+                                                    if (attachment.isSticker || attachment.isEdited) {
+                                                        Text(
+                                                            text = if (attachment.isSticker) "Figurinha" else "Editada",
+                                                            color = Color.White,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopStart)
+                                                                .padding(4.dp)
+                                                                .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                                                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                }
+                                            } else if (isVideo) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(104.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Color.Black)
+                                                        .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = attachment.localVideoUri != null) { previewVideoAttachment = attachment }
+                                                        .testTag("composer-video-thumb-${attachment.fileId}"),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (thumbBitmap != null) {
+                                                        Image(
+                                                            bitmap = thumbBitmap.asImageBitmap(),
+                                                            contentDescription = attachment.filename,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(34.dp)
+                                                            .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                                                            .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Outlined.PlayArrow,
+                                                            contentDescription = "Pré-visualizar vídeo",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(20.dp),
+                                                        )
+                                                    }
+                                                    durationLabel?.let { dur ->
+                                                        Text(
+                                                            text = dur,
+                                                            color = Color.White,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .padding(4.dp)
+                                                                .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        )
+                                                    }
+                                                }
+                                            } else if (isAudio) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(104.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Pwa.Primary.copy(alpha = 0.14f))
+                                                        .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = attachment.localVideoUri != null) { previewAudioAttachment = attachment }
+                                                        .testTag("composer-audio-thumb-${attachment.fileId}"),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.GraphicEq,
+                                                        contentDescription = "Áudio anexado",
+                                                        tint = Pwa.Primary,
+                                                        modifier = Modifier.size(32.dp),
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                attachment.filename,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = Pwa.Foreground,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
+                                                if (isImage && editableBytes != null) {
+                                                    PwaOutlineButton(
+                                                        text = "Editar",
+                                                        onClick = {
+                                                            editingImage = NativeComposerImage(
+                                                                initialBytes = editableBytes,
+                                                                originalBytes = attachment.originalBytes ?: editableBytes,
+                                                                filename = attachment.filename,
+                                                                mimeType = attachment.mimeType,
+                                                                editingAttachmentFileId = attachment.fileId,
+                                                            )
+                                                        },
+                                                        modifier = Modifier.testTag("composer-attachment-edit-${attachment.fileId}"),
+                                                    )
+                                                }
+                                                if (isVideo && attachment.localVideoUri != null) {
+                                                    PwaOutlineButton("Reproduzir", onClick = { previewVideoAttachment = attachment })
+                                                }
+                                                if (isAudio && attachment.localVideoUri != null) {
+                                                    PwaOutlineButton(
+                                                        text = "Ouvir",
+                                                        onClick = { previewAudioAttachment = attachment },
+                                                        modifier = Modifier.testTag("composer-audio-play-${attachment.fileId}"),
+                                                    )
+                                                }
+                                                if (attachment.isEdited && attachment.originalFileId != null) {
+                                                    PwaOutlineButton("Restaurar", onClick = { onRestoreOriginalAttachment(attachment.fileId) })
+                                                }
+                                                PwaTextButton("Remover", onClick = { onRemoveAttachment(attachment.fileId) })
+                                            }
+                                        }
+                                    }
+                                }
+                                if (rowItems.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
-                            if (isVideo && attachment.localVideoUri != null) {
-                                PwaOutlineButton("Reproduzir", onClick = { previewVideoAttachment = attachment })
-                            }
-                            if (isAudio && attachment.localVideoUri != null) {
-                                PwaOutlineButton(
-                                    text = "Ouvir",
-                                    onClick = { previewAudioAttachment = attachment },
-                                    modifier = Modifier.testTag("composer-audio-play-${attachment.fileId}"),
-                                )
-                            }
-                            if (attachment.isEdited && attachment.originalFileId != null) {
-                                PwaOutlineButton("Restaurar", onClick = { onRestoreOriginalAttachment(attachment.fileId) })
-                            }
-                            PwaTextButton("Remover", onClick = { onRemoveAttachment(attachment.fileId) })
                         }
                     }
                 }
             }
         }
+
         data.error?.let { err ->
             Text(
                 err,
@@ -1080,12 +1296,134 @@ private fun SendPanel(
                 modifier = Modifier.testTag("composer-inline-error"),
             )
         }
-        val sending = data.pendingAction == "send-notification"
-        Button(
-            onClick = { confirm = true },
-            enabled = !sending && !data.uploadPending && activeContent.trim().isNotEmpty() && (activeTargetType == "all" || activeSelectedIds.isNotEmpty()),
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (sending) "Enviando…" else "Enviar mensagem") }
+    }
+
+    val sending = data.pendingAction == "send-notification"
+    val canSend = !sending && !data.uploadPending && activeContent.trim().isNotEmpty() && (activeTargetType == "all" || activeSelectedIds.isNotEmpty())
+    val canOpenMedia = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20
+
+    val footerBar: @Composable () -> Unit = {
+        Surface(color = Pwa.Background, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = Pwa.Border)
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 672.dp)
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = if (fillViewport) contentHorizontalPadding.coerceAtLeast(12.dp) else 0.dp,
+                                vertical = 10.dp,
+                            ),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // ESQUERDA: botão circular de clipe (Adicionar mídia)
+                        Surface(
+                            onClick = { if (canOpenMedia) mediaPickerOpen = true },
+                            enabled = canOpenMedia,
+                            shape = CircleShape,
+                            color = Pwa.Card,
+                            border = BorderStroke(1.dp, Pwa.Border),
+                            modifier = Modifier.size(44.dp).testTag("composer-open-media"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AttachFile,
+                                    contentDescription = "Adicionar mídia",
+                                    tint = if (canOpenMedia) Pwa.Foreground else Pwa.MutedForeground,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        // CENTRO: campo pílula "Mensagem"
+                        OutlinedTextField(
+                            value = activeContent,
+                            onValueChange = { setContent(it) },
+                            modifier = Modifier.weight(1f).testTag("composer-message-input"),
+                            placeholder = { Text("Mensagem", color = Pwa.MutedForeground) },
+                            minLines = 1,
+                            maxLines = 5,
+                            shape = RoundedCornerShape(22.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Pwa.Card,
+                                unfocusedContainerColor = Pwa.Card,
+                                focusedBorderColor = Pwa.Primary,
+                                unfocusedBorderColor = Pwa.Border,
+                                focusedTextColor = Pwa.Foreground,
+                                unfocusedTextColor = Pwa.Foreground,
+                                cursorColor = Pwa.Primary,
+                            ),
+                        )
+
+                        // DIREITA: botão circular Enviar
+                        val sendLabel = if (sending) "Enviando…" else "Enviar mensagem"
+                        Surface(
+                            onClick = { if (canSend) confirm = true },
+                            enabled = canSend,
+                            shape = CircleShape,
+                            color = if (canSend) Pwa.Primary else Pwa.Muted,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("composer-send-button")
+                                .semantics {
+                                    text = AnnotatedString(sendLabel)
+                                    contentDescription = sendLabel
+                                },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (sending) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Send,
+                                        contentDescription = null,
+                                        tint = if (canSend) Color.White else Pwa.MutedForeground,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (fillViewport) {
+        Column(modifier = modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 672.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = contentHorizontalPadding, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    bodyContent()
+                }
+            }
+            footerBar()
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = contentHorizontalPadding, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            bodyContent()
+            footerBar()
+        }
     }
 
     if (mediaPickerOpen) {

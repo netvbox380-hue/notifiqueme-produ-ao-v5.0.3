@@ -120,6 +120,8 @@ class NativeImageEditorUiTest {
         compose.onAllNodesWithTag("composer-open-media").assertCountEquals(1)
         // Owner hides reaction segments (matching PWA)
         compose.onAllNodesWithText("Segmento de reações").assertCountEquals(0)
+        compose.onAllNodesWithText("REAÇÕES DO SEGMENTO").assertCountEquals(0)
+        compose.onAllNodesWithTag("composer-segment-select").assertCountEquals(0)
         // Header shows Modelos button
         compose.onNodeWithTag("composer-templates-toggle").assertIsDisplayed()
         // All 3 media types show their real contextual actions
@@ -349,5 +351,81 @@ class NativeImageEditorUiTest {
         assertEquals(1L, replacedId)
         assertTrue(editedFlag)
         assertTrue(exportedBytes!!.isNotEmpty())
+    }
+
+    @Test
+    fun messengerFillViewportLayoutMatchesPwaWithDropdownBubbleAndStickyBar() {
+        val imgBytes = samplePngBytes(120, 80)
+        val attachments = listOf(
+            NativeAdminAttachment(
+                fileId = 1L,
+                fileKey = "uploads/1/2/foto.png",
+                filename = "foto.png",
+                mimeType = "image/png",
+                fileSize = imgBytes.size.toLong(),
+                previewBytes = imgBytes,
+                originalBytes = imgBytes,
+                currentBytes = imgBytes,
+                isEdited = true,
+            ),
+            NativeAdminAttachment(
+                fileId = 2L,
+                fileKey = "uploads/1/2/video.mp4",
+                filename = "video.mp4",
+                mimeType = "video/mp4",
+                fileSize = 2048L,
+                localVideoUri = "content://media/video/2",
+                durationMs = 15_000L,
+            ),
+        )
+
+        compose.setContent {
+            NotifiqueMePwaTheme {
+                NativeComposerPage(
+                    state = NativeAdminUiState.Loaded(
+                        NativeAdminUiData(
+                            users = listOf(NativeAdminUser(1L, "Caio Vinicius", "caio", "caio@test.com", null, emptyList(), 100, 1, 1, 0)),
+                            feedbackSegments = listOf("generic", "vip"),
+                            attachments = attachments,
+                        ),
+                    ),
+                    onRefresh = {},
+                    onSend = { _, _, _, _, _, _, _ -> },
+                    onUpload = { _, _, _ -> },
+                    onRemoveAttachment = {},
+                    isOwner = false,
+                    onBack = {},
+                    contentHorizontalPadding = 12.dp,
+                    fillViewport = true,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Sticky top header
+        compose.onNodeWithTag("composer-back").assertIsDisplayed()
+        compose.onNodeWithText("Nova mensagem").assertIsDisplayed()
+        compose.onNodeWithTag("composer-templates-toggle").assertIsDisplayed()
+
+        // Unified DESTINATÁRIOS card + segment dropdown selector
+        compose.onNodeWithText("DESTINATÁRIOS").assertIsDisplayed()
+        compose.onNodeWithText("REAÇÕES DO SEGMENTO").assertIsDisplayed()
+        compose.onNodeWithTag("composer-segment-select").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("vip").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("vip").assertIsDisplayed()
+
+        // 2-column attachments chat bubble
+        compose.onNodeWithText("Anexos (2/20)").assertIsDisplayed()
+        compose.onNodeWithTag("composer-attachment-thumb-1").assertIsDisplayed()
+        compose.onNodeWithTag("composer-video-thumb-2").assertIsDisplayed()
+
+        // Sticky bottom messenger bar ordered [ clip ] [ Mensagem ] [ send ]
+        val clipBounds = compose.onNodeWithTag("composer-open-media").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val inputBounds = compose.onNodeWithTag("composer-message-input").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val sendBounds = compose.onNodeWithTag("composer-send-button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Paperclip must be left of message input", clipBounds.left < inputBounds.left)
+        assertTrue("Send button must be right of message input", inputBounds.right <= sendBounds.left)
     }
 }

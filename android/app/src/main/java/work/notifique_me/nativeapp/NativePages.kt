@@ -469,8 +469,8 @@ internal fun NativeSignedInContent(
         }
         NativePage.Messages -> {
             BackHandler { actions.onNavigate(NativePage.Conversations) }
-            Column(
-                Modifier.fillMaxSize().background(Pwa.Background).verticalScroll(rememberScrollState()),
+            Box(
+                Modifier.fillMaxSize().background(Pwa.Background),
             ) {
                 NativeComposerPage(
                     state = adminState,
@@ -490,6 +490,7 @@ internal fun NativeSignedInContent(
                         { NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant) }
                     } else null,
                     contentHorizontalPadding = if (window.compact) 12.dp else 24.dp,
+                    fillViewport = true,
                 )
             }
         }
