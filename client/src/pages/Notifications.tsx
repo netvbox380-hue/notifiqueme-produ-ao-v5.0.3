@@ -34,7 +34,7 @@ import { FileUploader } from "@/components/FileUploader";
 import { SimpleImageEditorModal, type SimpleImageEditOptions } from "@/components/SimpleImageEditorModal";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { trpc } from "@/lib/trpc";
-import { BookOpen, ChevronLeft, Paperclip, RotateCcw, Search, Send, Trash2, X } from "lucide-react";
+import { BookOpen, ChevronLeft, Image as ImageIcon, Paperclip, RotateCcw, Search, Send, Trash2, Video, X } from "lucide-react";
 import { useLocation } from "wouter";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -192,6 +192,7 @@ export default function Notifications() {
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [templateSearch, setTemplateSearch] = useState("");
   const templatePickerRef = useRef<HTMLDivElement | null>(null);
+  const mediaMenuRef = useRef<HTMLDetailsElement | null>(null);
 
   useEffect(() => {
     if (!targetPickerOpen) return;
@@ -231,6 +232,18 @@ export default function Notifications() {
 
   const [content, setContent] = useState("");
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mediaMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const node = event.target as Node | null;
+      if (node && mediaMenuRef.current && !mediaMenuRef.current.contains(node)) {
+        setMediaMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => document.removeEventListener("pointerdown", handlePointerDown, true);
+  }, [mediaMenuOpen]);
   const [targetType, setTargetType] = useState<"all" | "users" | "groups">("all");
   const [targetIds, setTargetIds] = useState<number[]>([]);
   const [targetMultiSelect, setTargetMultiSelect] = useState(false);
@@ -1291,7 +1304,7 @@ export default function Notifications() {
                   <DialogFooterSticky className="m-0 shrink-0 border-t bg-background p-3 sm:p-4">
                     <div className="mx-auto flex w-full max-w-2xl items-end gap-2">
                       <div className="relative shrink-0">
-                        <details className="group relative" open={mediaMenuOpen} onToggle={(event) => setMediaMenuOpen(event.currentTarget.open)}>
+                        <details ref={mediaMenuRef} className="group relative" open={mediaMenuOpen} onToggle={(event) => setMediaMenuOpen(event.currentTarget.open)}>
                           <summary
                             className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-full border bg-background text-foreground transition hover:bg-muted [&::-webkit-details-marker]:hidden"
                             aria-label="Adicionar mídia"
@@ -1300,7 +1313,10 @@ export default function Notifications() {
                             <Paperclip className="h-5 w-5" />
                           </summary>
                           <div className="absolute bottom-14 left-0 z-50 min-w-56 space-y-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-xl">
-                            <div className="text-xs font-semibold text-muted-foreground">Adicionar ao compositor</div>
+                            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-muted-foreground">
+                              <span>Adicionar mídia</span>
+                              <span className="font-normal">{attachments.length}/20</span>
+                            </div>
                             <input
                               ref={imagePickerRef}
                               type="file"
@@ -1311,21 +1327,30 @@ export default function Notifications() {
                                 const selected = event.currentTarget.files?.[0] ?? null;
                                 event.currentTarget.value = "";
                                 if (!selected) return;
+                                if (attachments.length >= 20) { toast.error("Máximo de 20 arquivos por mensagem."); return; }
                                 if (!selected.type.startsWith("image/")) { toast.error("Selecione um arquivo de imagem."); return; }
                                 if (selected.size > 20 * 1024 * 1024) { toast.error("A imagem não pode exceder 20 MB."); return; }
                                 setImageEditorFile(selected);
                                 setMediaMenuOpen(false);
                               }}
                             />
-                            <Button type="button" variant="outline" className="w-full justify-start" onClick={() => imagePickerRef.current?.click()}>
-                              <Paperclip className="mr-2 h-4 w-4" /> Escolher imagem
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="w-full justify-start"
+                              disabled={attachments.length >= 20}
+                              onClick={() => imagePickerRef.current?.click()}
+                            >
+                              <ImageIcon className="mr-2 h-4 w-4" /> Escolher imagem
                             </Button>
                             <FileUploader
                               tenantId={isOwner ? (tenantIdNum ?? undefined) : undefined}
-                              maxFiles={20}
+                              maxFiles={Math.max(1, 20 - attachments.length)}
                               accept="video/*,audio/*"
                               autoUpload
                               compact
+                              triggerLabel="Vídeo ou áudio"
+                              triggerIcon={<Video className="mr-2 h-4 w-4" />}
                               onUploadComplete={(fileId, publicUrl, fileKey, meta) => {
                                 setAttachments((prev) => {
                                   if (prev.length >= 20) {

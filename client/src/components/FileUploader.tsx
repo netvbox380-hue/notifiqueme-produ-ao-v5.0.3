@@ -36,6 +36,11 @@ interface FileUploaderProps {
   autoUpload?: boolean;
   /** Visual compacto para compositores estilo mensageiro. Mantém a mesma lógica de upload. */
   compact?: boolean;
+  /** Quando definido em modo compacto, renderiza botão rotulado em vez do ícone circular isolado. */
+  triggerLabel?: string;
+  triggerIcon?: React.ReactNode;
+  triggerClassName?: string;
+  triggerVariant?: "ghost" | "outline" | "secondary";
 }
 
 export function FileUploader({
@@ -47,6 +52,10 @@ export function FileUploader({
   className,
   autoUpload = true,
   compact = false,
+  triggerLabel,
+  triggerIcon,
+  triggerClassName,
+  triggerVariant = "outline",
 }: FileUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -155,29 +164,55 @@ export function FileUploader({
     <div className={cn("space-y-3", className)}>
       {/* Área de upload: padrão original ou versão compacta para mensageiros */}
       {compact ? (
-        <div className="inline-flex items-center">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-11 w-11 rounded-full"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Anexar arquivo"
-            title="Anexar arquivo"
-          >
-            <Paperclip className="h-5 w-5" />
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept={accept}
-            multiple={maxFiles > 1}
-            className="hidden"
-            onChange={handleFileSelect}
-            disabled={uploading}
-          />
-        </div>
+        triggerLabel ? (
+          <div className="w-full">
+            <Button
+              type="button"
+              variant={triggerVariant}
+              className={cn("w-full justify-start", triggerClassName)}
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={triggerLabel}
+              title={triggerLabel}
+            >
+              {triggerIcon ?? <Paperclip className="mr-2 h-4 w-4" />}
+              {uploading ? `Enviando… ${progress.percentage}%` : triggerLabel}
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={accept}
+              multiple={maxFiles > 1}
+              className="hidden"
+              onChange={handleFileSelect}
+              disabled={uploading}
+            />
+          </div>
+        ) : (
+          <div className="inline-flex items-center">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-11 w-11 rounded-full"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Anexar arquivo"
+              title="Anexar arquivo"
+            >
+              <Paperclip className="h-5 w-5" />
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={accept}
+              multiple={maxFiles > 1}
+              className="hidden"
+              onChange={handleFileSelect}
+              disabled={uploading}
+            />
+          </div>
+        )
       ) : (
         <div
           className={cn(
