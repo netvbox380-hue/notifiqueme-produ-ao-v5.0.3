@@ -31,8 +31,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -55,6 +61,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -352,29 +360,94 @@ internal fun NativeComposerPage(
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
     initialComposerImage: NativeComposerImage? = null,
+    onBack: (() -> Unit)? = null,
+    headerExtra: (@Composable () -> Unit)? = null,
+    contentHorizontalPadding: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
-    when (state) {
-        NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
-        NativeAdminUiState.Loading -> PwaLoadingRow("Carregando destinatários…")
-        is NativeAdminUiState.Failed -> PwaErrorPanel(state.message, onRefresh)
-        is NativeAdminUiState.Loaded -> {
-            state.data.error?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Primary) }
-            state.data.successMessage?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Green) }
-            PwaSurface {
-                SendPanel(
-                    data = state.data,
-                    onSend = onSend,
-                    onUpload = onUpload,
-                    onRemoveAttachment = onRemoveAttachment,
-                    onUploadError = onUploadError,
-                    isOwner = isOwner,
-                    prefillUserId = prefillUserId,
-                    onPrefillConsumed = onPrefillConsumed,
-                    onAttachImage = onAttachImage,
-                    onRestoreOriginalAttachment = onRestoreOriginalAttachment,
-                    onUploadWithMeta = onUploadWithMeta,
-                    initialComposerImage = initialComposerImage,
-                )
+    var content by rememberSaveable { mutableStateOf("") }
+    var priority by rememberSaveable { mutableStateOf("normal") }
+    var targetType by rememberSaveable { mutableStateOf("all") }
+    var selectedIds by rememberSaveable(
+        stateSaver = listSaver<Set<Long>, Long>(
+            save = { it.toList() },
+            restore = { it.toSet() },
+        ),
+    ) { mutableStateOf(emptySet()) }
+    var feedbackSegment by rememberSaveable { mutableStateOf("generic") }
+    var templateOpen by rememberSaveable { mutableStateOf(false) }
+
+    val loadedUsersCount = (state as? NativeAdminUiState.Loaded)?.data?.users?.size ?: 0
+    val recipientSubtitle = when (targetType) {
+        "all" -> if (loadedUsersCount > 0) "Todos ($loadedUsersCount)" else "Todos"
+        "groups" -> "${selectedIds.size} grupo(s)"
+        else -> "${selectedIds.size} ${if (isOwner) "admin(s)" else "usuário(s)"}"
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        if (onBack != null) {
+            Row(
+                Modifier.fillMaxWidth().background(Pwa.Sidebar).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PwaTextButton("‹ Voltar", onClick = onBack, modifier = Modifier.testTag("composer-back"))
+                Column(Modifier.weight(1f)) {
+                    PwaText("Nova mensagem", style = Pwa.H3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    PwaText(recipientSubtitle, style = Pwa.BodyXs, color = Pwa.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (state is NativeAdminUiState.Loaded) {
+                    PwaOutlineButton(
+                        text = if (templateOpen) "Ocultar modelos" else "Modelos",
+                        onClick = { templateOpen = !templateOpen },
+                        modifier = Modifier.testTag("composer-templates-toggle"),
+                    )
+                }
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(
+                horizontal = contentHorizontalPadding,
+                vertical = if (onBack != null) 12.dp else 0.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            headerExtra?.invoke()
+            when (state) {
+                NativeAdminUiState.Hidden -> PwaEmptyState("Carregando destinatários…")
+                NativeAdminUiState.Loading -> PwaLoadingRow("Carregando destinatários…")
+                is NativeAdminUiState.Failed -> PwaErrorPanel(state.message, onRefresh)
+                is NativeAdminUiState.Loaded -> {
+                    state.data.successMessage?.let { PwaText(it, style = Pwa.BodySm, color = Pwa.Green) }
+                    PwaSurface {
+                        SendPanel(
+                            data = state.data,
+                            content = content,
+                            onContentChange = { content = it },
+                            priority = priority,
+                            onPriorityChange = { priority = it },
+                            targetType = targetType,
+                            onTargetTypeChange = { targetType = it },
+                            selectedIds = selectedIds,
+                            onSelectedIdsChange = { selectedIds = it },
+                            feedbackSegment = feedbackSegment,
+                            onFeedbackSegmentChange = { feedbackSegment = it },
+                            templateOpen = templateOpen,
+                            onTemplateOpenChange = { templateOpen = it },
+                            showInlineTemplateButton = onBack == null,
+                            onSend = onSend,
+                            onUpload = onUpload,
+                            onRemoveAttachment = onRemoveAttachment,
+                            onUploadError = onUploadError,
+                            isOwner = isOwner,
+                            prefillUserId = prefillUserId,
+                            onPrefillConsumed = onPrefillConsumed,
+                            onAttachImage = onAttachImage,
+                            onRestoreOriginalAttachment = onRestoreOriginalAttachment,
+                            onUploadWithMeta = onUploadWithMeta,
+                            initialComposerImage = initialComposerImage,
+                        )
+                    }
+                }
             }
         }
     }
@@ -482,31 +555,64 @@ private fun SendPanel(
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
     initialComposerImage: NativeComposerImage? = null,
+    content: String? = null,
+    onContentChange: ((String) -> Unit)? = null,
+    priority: String? = null,
+    onPriorityChange: ((String) -> Unit)? = null,
+    targetType: String? = null,
+    onTargetTypeChange: ((String) -> Unit)? = null,
+    selectedIds: Set<Long>? = null,
+    onSelectedIdsChange: ((Set<Long>) -> Unit)? = null,
+    feedbackSegment: String? = null,
+    onFeedbackSegmentChange: ((String) -> Unit)? = null,
+    templateOpen: Boolean? = null,
+    onTemplateOpenChange: ((Boolean) -> Unit)? = null,
+    showInlineTemplateButton: Boolean = true,
 ) {
-    var content by remember { mutableStateOf("") }
-    var priority by remember { mutableStateOf("normal") }
-    var targetType by remember { mutableStateOf("all") }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var localContent by rememberSaveable { mutableStateOf("") }
+    var localPriority by rememberSaveable { mutableStateOf("normal") }
+    var localTargetType by rememberSaveable { mutableStateOf("all") }
+    var localSelectedIds by rememberSaveable(
+        stateSaver = listSaver<Set<Long>, Long>(
+            save = { it.toList() },
+            restore = { it.toSet() },
+        ),
+    ) { mutableStateOf(emptySet()) }
+    var localFeedbackSegment by rememberSaveable { mutableStateOf("generic") }
+    var localTemplateOpen by rememberSaveable { mutableStateOf(false) }
+
+    val activeContent = content ?: localContent
+    val setContent: (String) -> Unit = { value -> if (onContentChange != null) onContentChange(value) else localContent = value }
+    val activePriority = priority ?: localPriority
+    val setPriority: (String) -> Unit = { value -> if (onPriorityChange != null) onPriorityChange(value) else localPriority = value }
+    val activeTargetType = targetType ?: localTargetType
+    val setTargetType: (String) -> Unit = { value -> if (onTargetTypeChange != null) onTargetTypeChange(value) else localTargetType = value }
+    val activeSelectedIds = selectedIds ?: localSelectedIds
+    val setSelectedIds: (Set<Long>) -> Unit = { value -> if (onSelectedIdsChange != null) onSelectedIdsChange(value) else localSelectedIds = value }
+    val activeFeedbackSegment = feedbackSegment ?: localFeedbackSegment
+    val setFeedbackSegment: (String) -> Unit = { value -> if (onFeedbackSegmentChange != null) onFeedbackSegmentChange(value) else localFeedbackSegment = value }
+    val activeTemplateOpen = templateOpen ?: localTemplateOpen
+    val setTemplateOpen: (Boolean) -> Unit = { value -> if (onTemplateOpenChange != null) onTemplateOpenChange(value) else localTemplateOpen = value }
+
     var targetSearch by remember { mutableStateOf("") }
     var targetPickerOpen by remember { mutableStateOf(false) }
     var targetMultiSelect by remember { mutableStateOf(false) }
-    var feedbackSegment by remember { mutableStateOf("generic") }
     var templateSearch by remember { mutableStateOf("") }
-    var templateOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var editingImage by remember { mutableStateOf<NativeComposerImage?>(null) }
     var pendingComposerImage by remember(initialComposerImage) { mutableStateOf(initialComposerImage) }
     var mediaPickerOpen by remember { mutableStateOf(false) }
     var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     var previewVideoAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
+    var previewAudioAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(prefillUserId, data.users) {
         if (prefillUserId != null && prefillUserId > 0 && !isOwner) {
             if (data.users.any { it.id == prefillUserId }) {
-                targetType = "users"
-                selectedIds = setOf(prefillUserId)
+                setTargetType("users")
+                setSelectedIds(setOf(prefillUserId))
                 targetSearch = ""
                 targetPickerOpen = false
                 targetMultiSelect = false
@@ -538,16 +644,18 @@ private fun SendPanel(
                         if (bytes.isEmpty()) error("O arquivo \"$name\" está vazio.")
                         var videoThumbBytes: ByteArray? = null
                         var videoDurationMs: Long? = null
-                        var localVideoUri: String? = null
+                        var localMediaUri: String? = null
                         if (mime.startsWith("video/")) {
-                            localVideoUri = uri.toString()
+                            localMediaUri = uri.toString()
                             val extracted = NativeVideoThumbnails.extractFromLocalUri(context, uri, 512)
                                 ?: NativeVideoThumbnails.extractFromBytes(context, bytes, mime, 512)
                             videoThumbBytes = extracted?.jpegBytes
                             videoDurationMs = extracted?.durationMs
                             extracted?.bitmap?.recycle()
+                        } else if (mime.startsWith("audio/")) {
+                            localMediaUri = uri.toString()
                         }
-                        PickedAttachmentData(name, mime, bytes, videoThumbBytes, videoDurationMs, localVideoUri)
+                        PickedAttachmentData(name, mime, bytes, videoThumbBytes, videoDurationMs, localMediaUri)
                     }
                 }
                 result.onSuccess { picked ->
@@ -567,6 +675,10 @@ private fun SendPanel(
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (data.attachments.size >= 20) {
+            onUploadError("Limite máximo de 20 anexos atingido.")
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             val selected = withContext(Dispatchers.IO) {
                 runCatching {
@@ -610,93 +722,153 @@ private fun SendPanel(
 
     LaunchedEffect(data.successMessage) {
         if (data.successMessage != null) {
-            content = ""
-            priority = "normal"
-            targetType = "all"
-            selectedIds = emptySet()
+            setContent("")
+            setPriority("normal")
+            setTargetType("all")
+            setSelectedIds(emptySet())
             targetSearch = ""
             targetPickerOpen = false
             targetMultiSelect = false
-            feedbackSegment = "generic"
+            setFeedbackSegment("generic")
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            OutlinedButton(onClick = { templateOpen = !templateOpen }) {
-                Text(if (templateOpen) "Ocultar modelos" else "Modelos")
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (showInlineTemplateButton) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                OutlinedButton(
+                    onClick = { setTemplateOpen(!activeTemplateOpen) },
+                    modifier = Modifier.testTag("composer-templates-toggle"),
+                ) {
+                    Icon(Icons.Outlined.Book, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (activeTemplateOpen) "Ocultar modelos" else "Modelos")
+                }
             }
         }
-        if (templateOpen) {
-            OutlinedTextField(
-                value = templateSearch,
-                onValueChange = { templateSearch = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Buscar modelo") },
-                singleLine = true,
-            )
-            if (filteredTemplates.isEmpty()) {
-                Text("Nenhum modelo disponível no seu escopo.", style = MaterialTheme.typography.bodySmall)
-            } else {
-                filteredTemplates.forEach { template ->
-                    TemplateCard(template) {
-                        content = template.body
-                        feedbackSegment = template.segment
-                        templateOpen = false
-                        templateSearch = ""
+        if (activeTemplateOpen) {
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("composer-templates-panel"),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Modelos de texto", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("Toque em um modelo para preencher a mensagem.", style = MaterialTheme.typography.labelSmall, color = Pwa.MutedForeground)
+                        }
+                        IconButton(onClick = { setTemplateOpen(false) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Fechar modelos", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    OutlinedTextField(
+                        value = templateSearch,
+                        onValueChange = { templateSearch = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        label = { Text("Buscar modelo") },
+                        singleLine = true,
+                    )
+                    if (filteredTemplates.isEmpty()) {
+                        Text("Nenhum modelo encontrado.", style = MaterialTheme.typography.bodySmall, color = Pwa.MutedForeground)
+                    } else {
+                        filteredTemplates.forEach { template ->
+                            TemplateCard(template) {
+                                setContent(template.body)
+                                if (!isOwner) setFeedbackSegment(template.segment)
+                                setTemplateOpen(false)
+                                templateSearch = ""
+                            }
+                        }
                     }
                 }
             }
         }
+
+        // Destinatários + picker imediatamente abaixo (paridade com PWA Notifications.tsx)
         Text("Destinatários", style = MaterialTheme.typography.titleMedium)
         val allCountLabel = if (data.users.isNotEmpty()) "Todos (${data.users.size})" else "Todos"
         PwaFlowRow {
-            if (targetType == "all") PwaPrimaryButton(allCountLabel, onClick = {
-                targetType = "all"
-                selectedIds = emptySet()
+            if (activeTargetType == "all") PwaPrimaryButton(allCountLabel, onClick = {
+                setTargetType("all")
+                setSelectedIds(emptySet())
                 targetSearch = ""
                 targetPickerOpen = false
                 targetMultiSelect = false
             })
             else PwaOutlineButton(allCountLabel, onClick = {
-                targetType = "all"
-                selectedIds = emptySet()
+                setTargetType("all")
+                setSelectedIds(emptySet())
                 targetSearch = ""
                 targetPickerOpen = false
                 targetMultiSelect = false
             })
             val usersLabel = if (isOwner) "Admins" else "Usuários"
-            if (targetType == "users") PwaPrimaryButton(usersLabel, onClick = {
+            if (activeTargetType == "users") PwaPrimaryButton(usersLabel, onClick = {
                 targetPickerOpen = !targetPickerOpen
             })
             else PwaOutlineButton(usersLabel, onClick = {
-                targetType = "users"
-                selectedIds = emptySet()
+                setTargetType("users")
+                setSelectedIds(emptySet())
                 targetSearch = ""
                 targetPickerOpen = true
                 targetMultiSelect = false
             })
             // PWA hides the group destination for the owner: groups belong to the tenant admin.
             if (!isOwner) {
-                if (targetType == "groups") PwaPrimaryButton("Grupos", onClick = {
+                if (activeTargetType == "groups") PwaPrimaryButton("Grupos", onClick = {
                     targetPickerOpen = !targetPickerOpen
                 })
                 else PwaOutlineButton("Grupos", onClick = {
-                    targetType = "groups"
-                    selectedIds = emptySet()
+                    setTargetType("groups")
+                    setSelectedIds(emptySet())
                     targetSearch = ""
                     targetPickerOpen = true
                     targetMultiSelect = false
                 })
             }
         }
-        Text("Segmento de reações", style = MaterialTheme.typography.titleMedium)
-        PwaFlowRow {
-            data.feedbackSegments.forEach { segment ->
-                if (feedbackSegment == segment) PwaPrimaryButton(segment, onClick = { feedbackSegment = segment })
-                else PwaOutlineButton(segment, onClick = { feedbackSegment = segment })
+        if (activeTargetType != "all") {
+            val allOptions = if (activeTargetType == "users") {
+                data.users.map { NativeRecipientOption(it.id, it.name, it.email ?: it.login) }
+            } else {
+                data.groups.map { NativeRecipientOption(it.id, it.name, "${it.memberCount} membro(s)") }
+            }
+            NativeRecipientPicker(
+                allOptions = allOptions,
+                selectedIds = activeSelectedIds,
+                search = targetSearch,
+                isOpen = targetPickerOpen,
+                multiSelectMode = targetMultiSelect,
+                singularLabel = if (activeTargetType == "users") (if (isOwner) "Admin" else "Usuário") else "Grupo",
+                pluralLabel = if (activeTargetType == "users") (if (isOwner) "admins" else "usuários") else "grupos",
+                onSearchChange = { targetSearch = it },
+                onOpenChange = { targetPickerOpen = it },
+                onMultiSelectModeChange = { targetMultiSelect = it },
+                onSelectedIdsChange = { setSelectedIds(it) },
+                testTagPrefix = "composer-recipient-picker",
+            )
+        }
+
+        // PWA hides reaction segment selector for owner
+        if (!isOwner) {
+            Text("Segmento de reações", style = MaterialTheme.typography.titleMedium)
+            PwaFlowRow {
+                data.feedbackSegments.forEach { segment ->
+                    if (activeFeedbackSegment == segment) PwaPrimaryButton(segment, onClick = { setFeedbackSegment(segment) })
+                    else PwaOutlineButton(segment, onClick = { setFeedbackSegment(segment) })
+                }
             }
         }
+
+        Text("Prioridade", style = MaterialTheme.typography.titleMedium)
+        PwaFlowRow {
+            listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
+                if (activePriority == id) PwaPrimaryButton(label, onClick = { setPriority(id) })
+                else PwaOutlineButton(label, onClick = { setPriority(id) })
+            }
+        }
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
@@ -708,8 +880,8 @@ private fun SendPanel(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
+                    value = activeContent,
+                    onValueChange = { setContent(it) },
                     modifier = Modifier.weight(1f),
                     label = { Text("Mensagem") },
                     placeholder = { Text("Escreva sua mensagem…") },
@@ -730,37 +902,19 @@ private fun SendPanel(
                 }
             }
         }
-        Text("Prioridade", style = MaterialTheme.typography.titleMedium)
-        PwaFlowRow {
-            listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
-                if (priority == id) PwaPrimaryButton(label, onClick = { priority = id })
-                else PwaOutlineButton(label, onClick = { priority = id })
-            }
-        }
-        if (targetType != "all") {
-            val allOptions = if (targetType == "users") {
-                data.users.map { NativeRecipientOption(it.id, it.name, it.email ?: it.login) }
-            } else {
-                data.groups.map { NativeRecipientOption(it.id, it.name, "${it.memberCount} membro(s)") }
-            }
-            NativeRecipientPicker(
-                allOptions = allOptions,
-                selectedIds = selectedIds,
-                search = targetSearch,
-                isOpen = targetPickerOpen,
-                multiSelectMode = targetMultiSelect,
-                singularLabel = if (targetType == "users") (if (isOwner) "Admin" else "Usuário") else "Grupo",
-                pluralLabel = if (targetType == "users") (if (isOwner) "admins" else "usuários") else "grupos",
-                onSearchChange = { targetSearch = it },
-                onOpenChange = { targetPickerOpen = it },
-                onMultiSelectModeChange = { targetMultiSelect = it },
-                onSelectedIdsChange = { selectedIds = it },
-                testTagPrefix = "composer-recipient-picker",
+
+        if (data.attachments.isEmpty() && !data.uploadPending) {
+            Text(
+                "Escreva sua mensagem abaixo ou anexe uma imagem, vídeo ou áudio.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Pwa.MutedForeground,
+                modifier = Modifier.padding(vertical = 4.dp),
             )
+        } else {
+            Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
         }
-        Text("Anexos (${data.attachments.size}/20)", style = MaterialTheme.typography.titleMedium)
         if (data.uploadPending) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.height(20.dp).width(20.dp), strokeWidth = 2.dp)
                 Text("Enviando anexo…")
             }
@@ -768,7 +922,9 @@ private fun SendPanel(
         data.attachments.forEach { attachment ->
             val isImage = attachment.mimeType.startsWith("image/")
             val isVideo = attachment.mimeType.startsWith("video/")
-            val thumbBytes = attachment.previewBytes ?: attachment.originalBytes
+            val isAudio = attachment.mimeType.startsWith("audio/")
+            val editableBytes = attachment.currentBytes ?: attachment.originalBytes ?: attachment.previewBytes
+            val thumbBytes = attachment.previewBytes ?: attachment.currentBytes ?: attachment.originalBytes
             val thumbBitmap = remember(attachment.fileId, thumbBytes) {
                 thumbBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
             }
@@ -846,6 +1002,24 @@ private fun SendPanel(
                                 )
                             }
                         }
+                    } else if (isAudio) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Pwa.Primary.copy(alpha = 0.14f))
+                                .border(1.dp, Pwa.Border, RoundedCornerShape(8.dp))
+                                .clickable(enabled = attachment.localVideoUri != null) { previewAudioAttachment = attachment }
+                                .testTag("composer-audio-thumb-${attachment.fileId}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.GraphicEq,
+                                contentDescription = "Áudio anexado",
+                                tint = Pwa.Primary,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(attachment.filename, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -864,8 +1038,30 @@ private fun SendPanel(
                             if (isImage && thumbBytes != null) {
                                 PwaOutlineButton("Visualizar", onClick = { previewAttachment = attachment })
                             }
+                            if (isImage && editableBytes != null) {
+                                PwaOutlineButton(
+                                    text = "Editar",
+                                    onClick = {
+                                        editingImage = NativeComposerImage(
+                                            initialBytes = editableBytes,
+                                            originalBytes = attachment.originalBytes ?: editableBytes,
+                                            filename = attachment.filename,
+                                            mimeType = attachment.mimeType,
+                                            editingAttachmentFileId = attachment.fileId,
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("composer-attachment-edit-${attachment.fileId}"),
+                                )
+                            }
                             if (isVideo && attachment.localVideoUri != null) {
                                 PwaOutlineButton("Reproduzir", onClick = { previewVideoAttachment = attachment })
+                            }
+                            if (isAudio && attachment.localVideoUri != null) {
+                                PwaOutlineButton(
+                                    text = "Ouvir",
+                                    onClick = { previewAudioAttachment = attachment },
+                                    modifier = Modifier.testTag("composer-audio-play-${attachment.fileId}"),
+                                )
                             }
                             if (attachment.isEdited && attachment.originalFileId != null) {
                                 PwaOutlineButton("Restaurar", onClick = { onRestoreOriginalAttachment(attachment.fileId) })
@@ -887,7 +1083,7 @@ private fun SendPanel(
         val sending = data.pendingAction == "send-notification"
         Button(
             onClick = { confirm = true },
-            enabled = !sending && !data.uploadPending && content.trim().isNotEmpty() && (targetType == "all" || selectedIds.isNotEmpty()),
+            enabled = !sending && !data.uploadPending && activeContent.trim().isNotEmpty() && (activeTargetType == "all" || activeSelectedIds.isNotEmpty()),
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (sending) "Enviando…" else "Enviar mensagem") }
     }
@@ -895,26 +1091,38 @@ private fun SendPanel(
     if (mediaPickerOpen) {
         AlertDialog(
             onDismissRequest = { mediaPickerOpen = false },
-            title = { Text("Adicionar mídia") },
-            text = { Text("Escolha como deseja incluir conteúdo na mensagem.") },
-            confirmButton = {
+            title = { Text("Adicionar mídia (${data.attachments.size}/20)") },
+            text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Escolha como deseja incluir conteúdo na mensagem.", style = MaterialTheme.typography.bodySmall, color = Pwa.MutedForeground)
                     Button(
                         onClick = {
                             mediaPickerOpen = false
                             imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Escolher foto na galeria") }
+                        enabled = data.attachments.size < 20,
+                        modifier = Modifier.fillMaxWidth().testTag("composer-media-pick-image"),
+                    ) {
+                        Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Escolher imagem da galeria")
+                    }
                     OutlinedButton(
                         onClick = {
                             mediaPickerOpen = false
                             picker.launch(arrayOf("video/*", "audio/*"))
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Vídeo ou áudio") }
-                    TextButton(onClick = { mediaPickerOpen = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancelar") }
+                        enabled = data.attachments.size < 20,
+                        modifier = Modifier.fillMaxWidth().testTag("composer-media-pick-video-audio"),
+                    ) {
+                        Icon(Icons.Outlined.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Vídeo ou áudio")
+                    }
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { mediaPickerOpen = false }) { Text("Cancelar") }
             },
         )
     }
@@ -979,13 +1187,36 @@ private fun SendPanel(
     // Fullscreen Zoomable Composer Photo Preview Dialog
     val viewing = previewAttachment
     if (viewing != null) {
-        val fullBytes = viewing.originalBytes?.takeIf { !viewing.isEdited } ?: viewing.previewBytes ?: viewing.originalBytes
+        val fullBytes = viewing.currentBytes ?: viewing.originalBytes?.takeIf { !viewing.isEdited } ?: viewing.previewBytes ?: viewing.originalBytes
         NativeFullscreenImageDialog(
             title = viewing.filename,
             subtitle = "${viewing.mimeType} • ${formatFileSize(viewing.fileSize)}",
             imageModel = fullBytes,
             onDismiss = { previewAttachment = null },
             imageTestTag = "composer-photo-fullscreen",
+            extraActions = if (fullBytes != null) {
+                {
+                    IconButton(
+                        onClick = {
+                            editingImage = NativeComposerImage(
+                                initialBytes = fullBytes,
+                                originalBytes = viewing.originalBytes ?: fullBytes,
+                                filename = viewing.filename,
+                                mimeType = viewing.mimeType,
+                                editingAttachmentFileId = viewing.fileId,
+                            )
+                            previewAttachment = null
+                        },
+                        modifier = Modifier.testTag("composer-photo-fullscreen-edit"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "Editar imagem",
+                            tint = Color.White,
+                        )
+                    }
+                }
+            } else null,
         )
     }
 
@@ -1003,21 +1234,44 @@ private fun SendPanel(
         )
     }
 
+    // Fullscreen Composer Audio Preview Dialog (before sending)
+    val viewingAudio = previewAudioAttachment
+    if (viewingAudio?.localVideoUri != null) {
+        NativeFullscreenMediaDialog(
+            title = viewingAudio.filename,
+            playback = work.notifique_me.nativeapp.api.NativeMediaPlayback(
+                url = viewingAudio.localVideoUri,
+                headers = emptyMap(),
+            ),
+            isAudio = true,
+            onDismiss = { previewAudioAttachment = null },
+        )
+    }
+
     if (confirm) {
         val allLabel = if (data.users.isNotEmpty()) {
             if (isOwner) "todos os ${data.users.size} admin(s)" else "todos os ${data.users.size} usuário(s)"
         } else {
             if (isOwner) "todos os admins" else "todos os usuários"
         }
-        val label = if (targetType == "all") allLabel else "${selectedIds.size} destino(s)"
+        val label = if (activeTargetType == "all") allLabel else "${activeSelectedIds.size} destino(s)"
+        val attachmentSummary = if (data.attachments.isNotEmpty()) " (${data.attachments.size} anexo(s))" else ""
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Confirmar envio") },
-            text = { Text("Enviar esta mensagem para $label? O envio consumirá créditos conforme os destinatários efetivos.") },
+            text = { Text("Enviar esta mensagem$attachmentSummary para $label? O envio consumirá créditos conforme os destinatários efetivos.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    onSend(content.trim().lineSequence().first().take(120).ifBlank { "Nova mensagem" }, content.trim(), targetType, selectedIds, feedbackSegment, data.attachments, priority)
+                    onSend(
+                        activeContent.trim().lineSequence().first().take(120).ifBlank { "Nova mensagem" },
+                        activeContent.trim(),
+                        activeTargetType,
+                        activeSelectedIds,
+                        activeFeedbackSegment,
+                        data.attachments,
+                        activePriority,
+                    )
                 }) { Text("Enviar") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },

@@ -70,6 +70,7 @@ internal data class NativeAdminAttachment(
     val isSticker: Boolean = false,
     val durationMs: Long? = null,
     val localVideoUri: String? = null,
+    val currentBytes: ByteArray? = null,
 )
 
 internal data class NativeAdminUiData(
@@ -235,6 +236,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                     mimeType = item.originalMimeType ?: item.mimeType,
                     fileSize = item.originalFileSize ?: item.fileSize,
                     previewBytes = thumb,
+                    currentBytes = origBytes,
                     isEdited = false,
                     originalFileId = null,
                     originalFileKey = null,
@@ -349,6 +351,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                     raw.copy(
                         previewBytes = previewCopy,
                         originalBytes = retainedSource,
+                        currentBytes = retainedSource,
                         originalFilename = pending.filename,
                         originalMimeType = pending.mimeType,
                         isEdited = pending.isEdited,
@@ -365,6 +368,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                                 if (existing.fileId == pending.replaceFileId) {
                                     uploaded.copy(
                                         originalBytes = existing.originalBytes ?: existing.previewBytes ?: uploaded.originalBytes,
+                                        currentBytes = uploaded.currentBytes ?: uploaded.previewBytes,
                                         originalFilename = existing.originalFilename ?: existing.filename,
                                         originalMimeType = existing.originalMimeType ?: existing.mimeType,
                                         originalFileId = existing.originalFileId ?: existing.fileId,

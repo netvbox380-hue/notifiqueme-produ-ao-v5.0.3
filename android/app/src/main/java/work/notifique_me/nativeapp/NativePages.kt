@@ -1,5 +1,6 @@
 package work.notifique_me.nativeapp
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -466,29 +467,11 @@ internal fun NativeSignedInContent(
                 onUploadError = actions.onAdminUploadError,
             )
         }
-        NativePage.Messages -> Column(
-            Modifier.fillMaxSize().background(Pwa.Background).verticalScroll(rememberScrollState()),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().background(Pwa.Sidebar).padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PwaTextButton("‹ Voltar", onClick = { actions.onNavigate(NativePage.Conversations) })
-                PwaText("Nova mensagem", style = Pwa.H3, modifier = Modifier.weight(1f))
-            }
-            // PWA Notifications.tsx lets the owner choose the tenant before composing; the
-            // composer loads that tenant's admins and sends with audience "admins".
+        NativePage.Messages -> {
+            BackHandler { actions.onNavigate(NativePage.Conversations) }
             Column(
-                Modifier.fillMaxWidth().padding(
-                    horizontal = if (window.compact) 12.dp else 24.dp,
-                    vertical = 12.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxSize().background(Pwa.Background).verticalScroll(rememberScrollState()),
             ) {
-                if (user.role == "owner") {
-                    NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant)
-                }
                 NativeComposerPage(
                     state = adminState,
                     onRefresh = actions.onAdminRefresh,
@@ -502,6 +485,11 @@ internal fun NativeSignedInContent(
                     onAttachImage = actions.onAdminUploadImage,
                     onRestoreOriginalAttachment = actions.onAdminRestoreOriginalAttachment,
                     onUploadWithMeta = actions.onAdminUploadAttachmentWithMeta,
+                    onBack = { actions.onNavigate(NativePage.Conversations) },
+                    headerExtra = if (user.role == "owner") {
+                        { NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant) }
+                    } else null,
+                    contentHorizontalPadding = if (window.compact) 12.dp else 24.dp,
                 )
             }
         }
