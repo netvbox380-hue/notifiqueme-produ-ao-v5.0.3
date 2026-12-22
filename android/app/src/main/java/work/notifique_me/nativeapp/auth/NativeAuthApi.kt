@@ -157,7 +157,7 @@ internal class NativeAuthApi(baseUrl: String) : NativeAuthRemote, NativeInboxRem
         val connection = (URL(origin + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
-            readTimeout = 30_000
+            readTimeout = 45_000
             instanceFollowRedirects = false
             useCaches = false
             setRequestProperty("Accept", "application/json")

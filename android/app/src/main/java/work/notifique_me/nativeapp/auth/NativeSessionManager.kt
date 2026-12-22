@@ -45,6 +45,20 @@ internal class NativeSessionManager(
         store.write(current.withInstallation(null, revoked = true))
     }
 
+    fun updateCachedProfile(userId: Long, name: String, role: String, email: String) = synchronized(LOCK) {
+        val current = store.read()?.takeUnless { it.logoutPending } ?: return@synchronized
+        val cleanName = name.take(254)
+        val cleanEmail = email.take(254)
+        if (current.cachedUserId == userId &&
+            current.cachedName == cleanName &&
+            current.cachedRole == role &&
+            current.cachedEmail == cleanEmail
+        ) {
+            return@synchronized
+        }
+        store.write(current.withCachedProfile(userId, cleanName, role, cleanEmail))
+    }
+
     fun save(session: NativeSession) = synchronized(LOCK) {
         require(!session.logoutPending)
         check(store.read() == null) { "Previous session must be closed first" }
@@ -88,11 +102,15 @@ internal class NativeSessionManager(
         }
         val rotated = try {
             val response = api.refresh(inFlight)
-            // Installation metadata is local, encrypted session state; never let a remote
-            // refresh response reset the revocation marker or installation binding.
+            // Installation and cached profile metadata are local, encrypted session state;
+            // never let a remote refresh response reset them.
             if (response.installationId == current.installationId &&
                 response.installationRevoked == current.installationRevoked &&
-                response.pendingRefreshAttemptId == null
+                response.pendingRefreshAttemptId == null &&
+                response.cachedUserId == current.cachedUserId &&
+                response.cachedName == current.cachedName &&
+                response.cachedRole == current.cachedRole &&
+                response.cachedEmail == current.cachedEmail
             ) response
             else NativeSession(
                 response.accessToken,
@@ -103,6 +121,10 @@ internal class NativeSessionManager(
                 current.installationId,
                 current.installationRevoked,
                 pendingRefreshAttemptId = null,
+                cachedUserId = current.cachedUserId,
+                cachedName = current.cachedName,
+                cachedRole = current.cachedRole,
+                cachedEmail = current.cachedEmail,
             )
         } catch (error: NativeAuthException) {
             if (error.isUnauthorized) {
@@ -160,14 +182,23 @@ internal class NativeSessionManager(
     private fun pendingRevocation(session: NativeSession) = NativeSession(
         session.accessToken, session.refreshToken, session.deviceToken, session.accessExpiresAtMs, true,
         session.installationId, session.installationRevoked, pendingRefreshAttemptId = null,
+        cachedUserId = session.cachedUserId, cachedName = session.cachedName,
+        cachedRole = session.cachedRole, cachedEmail = session.cachedEmail,
     )
 
     private fun NativeSession.withInstallation(id: String?, revoked: Boolean) = NativeSession(
         accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, id, revoked, pendingRefreshAttemptId,
+        cachedUserId, cachedName, cachedRole, cachedEmail,
     )
 
     private fun NativeSession.withPendingRefreshAttempt(attemptId: String?) = NativeSession(
         accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, installationId, installationRevoked, attemptId,
+        cachedUserId, cachedName, cachedRole, cachedEmail,
+    )
+
+    private fun NativeSession.withCachedProfile(userId: Long, name: String, role: String, email: String) = NativeSession(
+        accessToken, refreshToken, deviceToken, accessExpiresAtMs, logoutPending, installationId, installationRevoked, pendingRefreshAttemptId,
+        userId, name, role, email,
     )
 
     companion object {

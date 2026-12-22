@@ -42,11 +42,14 @@ vi.mock("./uploadLifecycle", () => ({
 vi.mock("./sdk", () => ({
   sdk: {
     COOKIE_NAME: "app_session_id",
+    WEB_SESSION_MS: 90 * 24 * 60 * 60 * 1000,
     authenticateRequest: authenticateRequestMock,
     verifySessionToken: vi.fn(),
     createSessionToken: vi.fn(),
     createNativeSessionToken: vi.fn(),
     signNativeAccessToken: vi.fn(),
+    signWebSessionToken: vi.fn(),
+    maybeRenewWebSession: vi.fn(async () => false),
     revokeRequestSession: vi.fn(),
   },
   getAuthFailureDiagnostic: vi.fn(() => undefined),

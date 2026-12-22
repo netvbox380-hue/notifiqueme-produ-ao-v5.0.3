@@ -1,10 +1,11 @@
-import { randomBytes, randomUUID, createHash, createCipheriv, createDecipheriv } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
-import { authSessions, nativeRefreshTokens } from "../../drizzle/schema";
+import { randomBytes, randomUUID, createHash, createHmac, createCipheriv, createDecipheriv } from "node:crypto";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { authSessions, nativeRefreshRecoveries, nativeRefreshTokens } from "../../drizzle/schema";
 import { revokeNativeInstallationInTransaction } from "./nativeInstallations";
 import { getDb } from "../db";
+import { ENV } from "./env";
 
-export const NATIVE_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+export const NATIVE_SESSION_MS = 90 * 24 * 60 * 60 * 1000;
 export const NATIVE_ACCESS_SECONDS = 15 * 60;
 const REFRESH_RECOVERY_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_REFRESH_RECOVERY_ENTRIES = 10_000;
@@ -25,34 +26,71 @@ type PendingRotationRecovery = {
   expiresAtMs: number;
 };
 
-// Ephemeral process-scoped AES-256-GCM key protects in-flight refresh recovery entries in RAM.
+// Ephemeral fallback key only when SESSION_SECRET is unset (e.g., isolated unit tests).
 const ephemeralRecoveryKey = randomBytes(32);
 const recoveryByKey = new Map<string, PendingRotationRecovery>();
 const recoveryKeyBySession = new Map<string, string>();
 
-function buildRecoveryKey(consumedHash: string, clientRequestId: string) {
+function getRecoveryEncryptionKey(): Buffer {
+  const secret = ENV.sessionSecret;
+  if (!secret) return ephemeralRecoveryKey;
+  return createHmac("sha256", secret).update("nm-native-refresh-recovery:v1").digest();
+}
+
+export function buildRefreshRecoveryKey(consumedHash: string, clientRequestId: string) {
   return createHash("sha256")
     .update(`nm-refresh-retry:v1:${consumedHash}:${clientRequestId}`)
     .digest("hex");
 }
 
-function sealRecoveryToken(sessionId: string, consumedHash: string, nextRefreshToken: string) {
+function buildRecoveryKey(consumedHash: string, clientRequestId: string) {
+  return buildRefreshRecoveryKey(consumedHash, clientRequestId);
+}
+
+export function serializeSealedRecovery(sealed: { iv: Buffer; tag: Buffer; ciphertext: Buffer }): string {
+  return `v1.${sealed.iv.toString("base64url")}.${sealed.tag.toString("base64url")}.${sealed.ciphertext.toString("base64url")}`;
+}
+
+export function deserializeSealedRecovery(raw: string): { iv: Buffer; tag: Buffer; ciphertext: Buffer } | null {
+  if (typeof raw !== "string") return null;
+  const parts = raw.split(".");
+  if (parts.length !== 4 || parts[0] !== "v1") return null;
+  try {
+    const iv = Buffer.from(parts[1], "base64url");
+    const tag = Buffer.from(parts[2], "base64url");
+    const ciphertext = Buffer.from(parts[3], "base64url");
+    if (iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) return null;
+    return { iv, tag, ciphertext };
+  } catch {
+    return null;
+  }
+}
+
+export function sealRecoveryToken(sessionId: string, consumedHash: string, nextRefreshToken: string) {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", ephemeralRecoveryKey, iv);
+  const cipher = createCipheriv("aes-256-gcm", getRecoveryEncryptionKey(), iv);
   cipher.setAAD(Buffer.from(`${sessionId}:${consumedHash}`, "utf8"));
   const ciphertext = Buffer.concat([cipher.update(nextRefreshToken, "utf8"), cipher.final()]);
   return { iv, tag: cipher.getAuthTag(), ciphertext };
 }
 
-function unsealRecoveryToken(entry: PendingRotationRecovery, consumedHash: string): string | null {
+export function unsealRecoveryToken(
+  entry: { sessionId: string; iv: Buffer; tag: Buffer; ciphertext: Buffer },
+  consumedHash: string,
+): string | null {
   try {
-    const decipher = createDecipheriv("aes-256-gcm", ephemeralRecoveryKey, entry.iv);
+    const decipher = createDecipheriv("aes-256-gcm", getRecoveryEncryptionKey(), entry.iv);
     decipher.setAAD(Buffer.from(`${entry.sessionId}:${consumedHash}`, "utf8"));
     decipher.setAuthTag(entry.tag);
     return Buffer.concat([decipher.update(entry.ciphertext), decipher.final()]).toString("utf8");
   } catch {
     return null;
   }
+}
+
+export function clearNativeRefreshRecoveryMemoryForTests() {
+  recoveryByKey.clear();
+  recoveryKeyBySession.clear();
 }
 
 function pruneExpiredRecoveries(nowMs: number) {
@@ -85,6 +123,16 @@ export function evictNativeRefreshRecoveryByUser(userId: number) {
   }
 }
 
+export async function evictNativeRefreshRecoveryBySessionInTransaction(sessionId: string, tx: RefreshTransaction) {
+  await tx.delete(nativeRefreshRecoveries).where(eq(nativeRefreshRecoveries.sessionId, sessionId));
+  evictNativeRefreshRecoveryBySession(sessionId);
+}
+
+export async function evictNativeRefreshRecoveryByUserInTransaction(userId: number, tx: RefreshTransaction) {
+  await tx.delete(nativeRefreshRecoveries).where(eq(nativeRefreshRecoveries.userId, userId));
+  evictNativeRefreshRecoveryByUser(userId);
+}
+
 function storePendingRefreshRecovery(params: {
   sessionId: string;
   userId: number;
@@ -92,6 +140,8 @@ function storePendingRefreshRecovery(params: {
   clientRequestId: string;
   nextRefreshToken: string;
   nextTokenHash: string;
+  sealed?: { iv: Buffer; tag: Buffer; ciphertext: Buffer };
+  expiresAtMs?: number;
 }) {
   const nowMs = Date.now();
   evictNativeRefreshRecoveryBySession(params.sessionId);
@@ -108,13 +158,13 @@ function storePendingRefreshRecovery(params: {
     }
   }
   const key = buildRecoveryKey(params.consumedHash, params.clientRequestId);
-  const sealed = sealRecoveryToken(params.sessionId, params.consumedHash, params.nextRefreshToken);
+  const sealed = params.sealed ?? sealRecoveryToken(params.sessionId, params.consumedHash, params.nextRefreshToken);
   recoveryByKey.set(key, {
     sessionId: params.sessionId,
     userId: params.userId,
     nextTokenHash: params.nextTokenHash,
     ...sealed,
-    expiresAtMs: nowMs + REFRESH_RECOVERY_TTL_MS,
+    expiresAtMs: params.expiresAtMs ?? (nowMs + REFRESH_RECOVERY_TTL_MS),
   });
   recoveryKeyBySession.set(params.sessionId, key);
   return key;
@@ -253,7 +303,33 @@ export async function rotateNativeRefreshToken(
           ? "replay_recovery_miss"
           : "replay_no_client_request_id";
         if (clientRequestId) {
-          const recovery = lookupPendingRefreshRecovery(hash, clientRequestId, session.id, session.userId);
+          let recovery: { sessionId: string; userId: number; nextTokenHash: string; iv: Buffer; tag: Buffer; ciphertext: Buffer } | null =
+            lookupPendingRefreshRecovery(hash, clientRequestId, session.id, session.userId);
+          if (!recovery) {
+            const recoveryKey = buildRecoveryKey(hash, clientRequestId);
+            const [persisted] = await tx.select({
+              sessionId: nativeRefreshRecoveries.sessionId,
+              userId: nativeRefreshRecoveries.userId,
+              nextTokenHash: nativeRefreshRecoveries.nextTokenHash,
+              sealedToken: nativeRefreshRecoveries.sealedToken,
+            }).from(nativeRefreshRecoveries).where(and(
+              eq(nativeRefreshRecoveries.recoveryKey, recoveryKey),
+              eq(nativeRefreshRecoveries.sessionId, session.id),
+              eq(nativeRefreshRecoveries.userId, session.userId),
+              gt(nativeRefreshRecoveries.expiresAt, sql`clock_timestamp()`),
+            )).limit(1);
+            if (persisted) {
+              const unserialized = deserializeSealedRecovery(persisted.sealedToken);
+              if (unserialized) {
+                recovery = {
+                  sessionId: persisted.sessionId,
+                  userId: persisted.userId,
+                  nextTokenHash: persisted.nextTokenHash,
+                  ...unserialized,
+                };
+              }
+            }
+          }
           if (recovery) {
             const [replacement] = await tx.select({
               consumedAt: nativeRefreshTokens.consumedAt,
@@ -264,23 +340,33 @@ export async function rotateNativeRefreshToken(
             )).limit(1);
             if (replacement && !replacement.consumedAt) {
               if (!(await active())) {
-                evictNativeRefreshRecoveryBySession(session.id);
+                await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
                 emitReject("recovery_session_expired", session);
                 return null;
               }
               if (!(await authorize(session.userId, tx, replacement.deviceHash))) {
-                evictNativeRefreshRecoveryBySession(session.id);
+                await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
                 emitReject("recovery_authz_denied", session);
                 return null;
               }
               if (!(await active())) {
-                evictNativeRefreshRecoveryBySession(session.id);
+                await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
                 emitReject("recovery_session_expired", session);
                 return null;
               }
               const nextRefreshToken = unsealRecoveryToken(recovery, hash);
               if (nextRefreshToken) {
-                return { session, refreshToken: nextRefreshToken, deviceHash: replacement.deviceHash, recovered: true as const };
+                const nextExpiresAt = new Date(Date.now() + NATIVE_SESSION_MS);
+                const [extendedSession] = await tx.update(authSessions)
+                  .set({ expiresAt: nextExpiresAt })
+                  .where(and(eq(authSessions.id, session.id), isNull(authSessions.revokedAt)))
+                  .returning();
+                if (!extendedSession) {
+                  await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
+                  emitReject("session_revoked", session);
+                  return null;
+                }
+                return { session: extendedSession, refreshToken: nextRefreshToken, deviceHash: replacement.deviceHash, recovered: true as const };
               }
             } else if (replacement?.consumedAt) {
               replayReason = "replay_replacement_already_used";
@@ -291,7 +377,7 @@ export async function rotateNativeRefreshToken(
           .where(eq(authSessions.id, session.id));
         // Refresh-token replay revokes the session; release its FCM claim atomically too.
         await revokeNativeInstallationInTransaction(session.id, tx);
-        evictNativeRefreshRecoveryBySession(session.id);
+        await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
         emitReject(replayReason, session);
         console.warn("[NativeAuth] refresh replay detected; session revoked", {
           userId: session.userId,
@@ -304,7 +390,7 @@ export async function rotateNativeRefreshToken(
       }
 
       // The client presented the newest unconsumed token, proving any prior rotation succeeded.
-      evictNativeRefreshRecoveryBySession(session.id);
+      await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
 
       if (!(await active())) {
         emitReject("session_expired", session);
@@ -318,12 +404,42 @@ export async function rotateNativeRefreshToken(
         emitReject("session_expired", session);
         return null;
       }
+      const nextExpiresAt = new Date(Date.now() + NATIVE_SESSION_MS);
+      const [extendedSession] = await tx.update(authSessions)
+        .set({ expiresAt: nextExpiresAt })
+        .where(and(eq(authSessions.id, session.id), isNull(authSessions.revokedAt)))
+        .returning();
+      if (!extendedSession) {
+        emitReject("session_revoked", session);
+        return null;
+      }
       const refreshToken = newRefreshToken();
       const nextTokenHash = refreshHash(refreshToken);
       await tx.update(nativeRefreshTokens).set({ consumedAt: sql`clock_timestamp()` })
         .where(eq(nativeRefreshTokens.tokenHash, hash));
       await tx.insert(nativeRefreshTokens).values({ sessionId: session.id, tokenHash: nextTokenHash, deviceHash: credential.deviceHash });
       if (clientRequestId) {
+        const recoveryKey = buildRecoveryKey(hash, clientRequestId);
+        const sealed = sealRecoveryToken(session.id, hash, refreshToken);
+        const recoveryExpiresAt = new Date(Date.now() + REFRESH_RECOVERY_TTL_MS);
+        await tx.insert(nativeRefreshRecoveries).values({
+          recoveryKey,
+          sessionId: session.id,
+          userId: session.userId,
+          nextTokenHash,
+          sealedToken: serializeSealedRecovery(sealed),
+          expiresAt: recoveryExpiresAt,
+        }).onConflictDoUpdate({
+          target: nativeRefreshRecoveries.recoveryKey,
+          set: {
+            sessionId: session.id,
+            userId: session.userId,
+            nextTokenHash,
+            sealedToken: serializeSealedRecovery(sealed),
+            expiresAt: recoveryExpiresAt,
+          },
+        });
+        await tx.delete(nativeRefreshRecoveries).where(lt(nativeRefreshRecoveries.expiresAt, sql`clock_timestamp()`));
         storedSessionId = session.id;
         storedRecoveryKey = storePendingRefreshRecovery({
           sessionId: session.id,
@@ -332,9 +448,11 @@ export async function rotateNativeRefreshToken(
           clientRequestId,
           nextRefreshToken: refreshToken,
           nextTokenHash,
+          sealed,
+          expiresAtMs: recoveryExpiresAt.getTime(),
         });
       }
-      return { session, refreshToken, deviceHash: credential.deviceHash, recovered: false as const };
+      return { session: extendedSession, refreshToken, deviceHash: credential.deviceHash, recovered: false as const };
     });
   } catch (error) {
     if (storedRecoveryKey && storedSessionId) {
@@ -364,7 +482,7 @@ export async function revokeNativeRefreshSession(token: unknown) {
     // Otherwise the next login gets a new installation but the unchanged FCM
     // token remains owned by the old installation and cannot be rebound.
     await revokeNativeInstallationInTransaction(session.id, tx);
-    evictNativeRefreshRecoveryBySession(session.id);
+    await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
     return true;
   });
 }

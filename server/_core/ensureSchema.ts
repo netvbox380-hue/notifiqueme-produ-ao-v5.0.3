@@ -21,6 +21,18 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
 `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS native_refresh_tokens_session_idx ON native_refresh_tokens(session_id);`);
 
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS native_refresh_recoveries (
+  recovery_key varchar(64) PRIMARY KEY,
+  session_id uuid NOT NULL REFERENCES auth_sessions(id) ON DELETE CASCADE,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  next_token_hash varchar(64) NOT NULL,
+  sealed_token text NOT NULL,
+  expires_at timestamptz NOT NULL
+);`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS native_refresh_recoveries_session_idx ON native_refresh_recoveries(session_id);`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS native_refresh_recoveries_user_idx ON native_refresh_recoveries(user_id);`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS native_refresh_recoveries_expiry_idx ON native_refresh_recoveries(expires_at);`);
+
 
   await db.execute(sql`CREATE TABLE IF NOT EXISTS native_device_challenges (
   id uuid PRIMARY KEY,

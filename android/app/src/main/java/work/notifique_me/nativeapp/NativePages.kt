@@ -46,12 +46,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillNode
+import androidx.compose.ui.autofill.AutofillType
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalAutofill
+import androidx.compose.ui.platform.LocalAutofillTree
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -62,6 +74,7 @@ import work.notifique_me.nativeapp.auth.NativeBillingUiState
 import work.notifique_me.nativeapp.auth.NativeDashboardUiState
 import work.notifique_me.nativeapp.auth.NativeFeedbackPreset
 import work.notifique_me.nativeapp.auth.NativeInboxAttachment
+import work.notifique_me.nativeapp.auth.NativeInboxUiState
 import work.notifique_me.nativeapp.auth.NativeLogsUiState
 import work.notifique_me.nativeapp.auth.NativeManagementUiState
 import work.notifique_me.nativeapp.auth.NativeMarketingUiState
@@ -164,6 +177,23 @@ internal data class NativeAppActions(
     val prefillUserId: Long? = null,
     val onPrefillConsumed: () -> Unit = {},
     val onNavigate: (NativePage) -> Unit = { _ -> },
+    val onInboxRefresh: () -> Unit = {},
+    val onInboxMarkRead: (Long) -> Unit = { _ -> },
+    val onInboxLoadMore: () -> Unit = {},
+    val onInboxMarkAllRead: () -> Unit = {},
+    val onInboxClearAll: () -> Unit = {},
+    val onInboxSetFeedback: (Long, String) -> Unit = { _, _ -> },
+    val onInboxLoadImagePreview: (Long) -> Unit = { _ -> },
+    val onInboxLoadAttachments: (Long) -> Unit = { _ -> },
+    val onInboxCloseAttachments: () -> Unit = {},
+    val onInboxLoadAttachmentPreview: (Long, String, String) -> Unit = { _, _, _ -> },
+    val onInboxCloseImagePreview: () -> Unit = {},
+    val onInboxPlayMedia: (Long, String, String) -> Unit = { _, _, _ -> },
+    val onInboxRetryMedia: () -> Unit = {},
+    val onInboxCloseMedia: () -> Unit = {},
+    val onInboxLogout: () -> Unit = {},
+    val focusDeliveryId: Long? = null,
+    val onFocusDeliveryConsumed: () -> Unit = {},
 )
 
 /** Inner padding of DashboardLayout `<main className="p-3 md:p-6">`. */
@@ -275,18 +305,48 @@ private fun LoginSurface(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun LoginCard(error: String?, onLogin: (String, String) -> Unit) {
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    val submitLogin: () -> Unit = {
+        val secret = password
+        password = ""
+        onLogin(login, secret)
+    }
     LoginSurface {
         PwaText("Entrar", style = Pwa.H2.copy(fontFamily = Pwa.Sans), color = Pwa.Foreground)
         Spacer(Modifier.height(4.dp))
         PwaText("Use seu usuário e senha.", style = Pwa.BodySm, color = Pwa.MutedForeground)
         Spacer(Modifier.height(16.dp))
-        LoginField(login, { login = it.take(254) }, "Usuário ou e-mail", Icons.Outlined.Person, false, "login-id")
+        LoginField(
+            value = login,
+            onValueChange = { login = it.take(254) },
+            label = "Usuário ou e-mail",
+            icon = Icons.Outlined.Person,
+            isPassword = false,
+            tag = "login-id",
+            autofillType = AutofillType.Username,
+            imeAction = ImeAction.Next,
+            onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
+        )
         Spacer(Modifier.height(16.dp))
-        LoginField(password, { password = it.take(1024) }, "Senha", Icons.Outlined.Lock, true, "login-password")
+        LoginField(
+            value = password,
+            onValueChange = { password = it.take(1024) },
+            label = "Senha",
+            icon = Icons.Outlined.Lock,
+            isPassword = true,
+            tag = "login-password",
+            autofillType = AutofillType.Password,
+            imeAction = ImeAction.Done,
+            onImeAction = {
+                if (login.isNotBlank() && password.isNotEmpty()) submitLogin()
+                else focusManager.clearFocus()
+            },
+        )
         error?.let {
             Spacer(Modifier.height(12.dp))
             PwaText(it, style = Pwa.BodySm, color = Pwa.Primary)
@@ -296,7 +356,7 @@ private fun LoginCard(error: String?, onLogin: (String, String) -> Unit) {
         // empty-field case is sent to the server, which returns the error message.
         PwaPrimaryButton(
             text = "Entrar",
-            onClick = { val secret = password; password = ""; onLogin(login, secret) },
+            onClick = submitLogin,
             enabled = true,
             modifier = Modifier.fillMaxWidth().testTag("login-submit"),
         )
@@ -304,6 +364,7 @@ private fun LoginCard(error: String?, onLogin: (String, String) -> Unit) {
 }
 
 /** Label row (icon + text) above a square 40dp input, as in the PWA Login form. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun LoginField(
     value: String,
@@ -312,7 +373,23 @@ private fun LoginField(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     isPassword: Boolean,
     tag: String,
+    autofillType: AutofillType? = null,
+    imeAction: ImeAction = ImeAction.Done,
+    onImeAction: (() -> Unit)? = null,
 ) {
+    val autofill = LocalAutofill.current
+    val autofillTree = LocalAutofillTree.current
+    val autofillNode = remember(autofillType) {
+        autofillType?.let {
+            AutofillNode(
+                autofillTypes = listOf(it),
+                onFill = onValueChange,
+            )
+        }
+    }
+    if (autofillNode != null) {
+        autofillTree += autofillNode
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(icon, contentDescription = null, tint = Pwa.Foreground, modifier = Modifier.size(14.dp))
@@ -324,8 +401,12 @@ private fun LoginField(
             onValueChange = onValueChange,
             singleLine = true,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = if (isPassword) androidx.compose.ui.text.input.KeyboardType.Password else androidx.compose.ui.text.input.KeyboardType.Text,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Email,
+                imeAction = imeAction,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                onNext = { onImeAction?.invoke() },
+                onDone = { onImeAction?.invoke() },
             ),
             textStyle = Pwa.Body.copy(color = Pwa.Foreground),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(Pwa.Primary),
@@ -336,6 +417,15 @@ private fun LoginField(
                 .background(Pwa.Background)
                 .border(1.dp, Pwa.Border, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
                 .padding(horizontal = 12.dp)
+                .onGloballyPositioned { coords ->
+                    autofillNode?.boundingBox = coords.boundsInWindow()
+                }
+                .onFocusChanged { focusState ->
+                    if (autofillNode != null) {
+                        if (focusState.isFocused) autofill?.requestAutofillForNode(autofillNode)
+                        else autofill?.cancelAutofillForNode(autofillNode)
+                    }
+                }
                 .testTag(tag),
             decorationBox = { inner ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { inner() }
@@ -344,6 +434,7 @@ private fun LoginField(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ChallengeCard(state: AuthScreenState.Challenge, authorize: (String) -> Unit, cancel: () -> Unit) {
     var key by remember { mutableStateOf("") }
@@ -375,6 +466,7 @@ private fun ChallengeCard(state: AuthScreenState.Challenge, authorize: (String) 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NativeSignedInContent(
     page: NativePage,
@@ -395,6 +487,8 @@ internal fun NativeSignedInContent(
     selectedTenantId: Long? = null,
     onSelectTenant: (Long) -> Unit = {},
     stickersState: NativeStickersUiState = NativeStickersUiState(),
+    inboxState: NativeInboxUiState = NativeInboxUiState.Hidden,
+    notificationSettings: (@Composable (Boolean, Boolean) -> Unit)? = null,
     actions: NativeAppActions,
 ) {
     when (page) {
@@ -628,7 +722,66 @@ internal fun NativeSignedInContent(
             window = window,
             actions = actions,
         )
-        NativePage.Inbox -> PwaEmptyState("Abrindo notificações…")
+        NativePage.Inbox -> {
+            NativeInboxContent(
+                state = inboxState,
+                onRefresh = actions.onInboxRefresh,
+                onMarkRead = actions.onInboxMarkRead,
+                onLoadMore = actions.onInboxLoadMore,
+                onMarkAllRead = actions.onInboxMarkAllRead,
+                onClearAll = actions.onInboxClearAll,
+                onLogout = actions.onInboxLogout,
+                onSetFeedback = actions.onInboxSetFeedback,
+                onLoadImagePreview = actions.onInboxLoadImagePreview,
+                onLoadAttachments = actions.onInboxLoadAttachments,
+                onCloseAttachments = actions.onInboxCloseAttachments,
+                onLoadAttachmentPreview = actions.onInboxLoadAttachmentPreview,
+                onCloseImagePreview = actions.onInboxCloseImagePreview,
+                onPlayMedia = actions.onInboxPlayMedia,
+                onRetryMedia = actions.onInboxRetryMedia,
+                onCloseMedia = actions.onInboxCloseMedia,
+                focusDeliveryId = actions.focusDeliveryId,
+                onFocusDeliveryConsumed = actions.onFocusDeliveryConsumed,
+                modifier = Modifier.fillMaxSize(),
+                headerContent = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Pwa.Card)
+                            .border(2.dp, Pwa.Border)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            PwaText("AVISOS E AGENDAMENTOS", style = Pwa.H3, color = Pwa.Foreground)
+                            PwaText(
+                                "Alertas de envio e falhas dos seus agendamentos.",
+                                style = Pwa.BodySm,
+                                color = Pwa.MutedForeground,
+                            )
+                        }
+                        PwaFlowRow(horizontalGap = 8.dp, verticalGap = 8.dp) {
+                            PwaPrimaryButton(
+                                text = "Voltar ao Painel",
+                                onClick = { actions.onNavigate(NativePage.Dashboard) },
+                            )
+                            PwaOutlineButton(
+                                text = "Agendamentos",
+                                onClick = { actions.onNavigate(NativePage.Schedule) },
+                            )
+                        }
+                    }
+                },
+                footerContent = notificationSettings?.let { settings ->
+                    {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            settings(!user.installationRevoked, user.installationRegistered)
+                            user.installationStatus?.let { PwaText(it, style = Pwa.BodyXs, color = Pwa.MutedForeground) }
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 

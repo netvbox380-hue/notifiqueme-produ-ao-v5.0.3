@@ -185,6 +185,20 @@ export const nativeRefreshTokens = pgTable("native_refresh_tokens", {
   sessionIdx: index("native_refresh_tokens_session_idx").on(t.sessionId),
 }));
 
+// Encrypted, short-lived recovery entries so dropped refresh responses survive Render restarts/sleeps.
+export const nativeRefreshRecoveries = pgTable("native_refresh_recoveries", {
+  recoveryKey: varchar("recovery_key", { length: 64 }).primaryKey(),
+  sessionId: uuid("session_id").notNull().references(() => authSessions.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  nextTokenHash: varchar("next_token_hash", { length: 64 }).notNull(),
+  sealedToken: text("sealed_token").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (t) => ({
+  sessionIdx: index("native_refresh_recoveries_session_idx").on(t.sessionId),
+  userIdx: index("native_refresh_recoveries_user_idx").on(t.userId),
+  expiryIdx: index("native_refresh_recoveries_expiry_idx").on(t.expiresAt),
+}));
+
 // A native installation registration is scoped to one revocable session.
 // No provider token or delivery status is stored at this foundation stage.
 export const nativeInstallations = pgTable("native_installations", {

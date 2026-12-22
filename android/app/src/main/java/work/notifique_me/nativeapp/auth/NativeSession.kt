@@ -17,6 +17,10 @@ internal class NativeSession(
     val installationId: String? = null,
     val installationRevoked: Boolean = false,
     val pendingRefreshAttemptId: String? = null,
+    val cachedUserId: Long = 0L,
+    val cachedName: String? = null,
+    val cachedRole: String? = null,
+    val cachedEmail: String? = null,
 ) {
     init {
         require(accessToken.length in 1..8192 && accessToken.matches(Regex("[A-Za-z0-9._~-]+")))
@@ -25,12 +29,15 @@ internal class NativeSession(
         require(accessExpiresAtMs > 0)
         require(installationId == null || runCatching { java.util.UUID.fromString(installationId).toString() == installationId }.getOrDefault(false))
         require(pendingRefreshAttemptId == null || isOpaqueToken(pendingRefreshAttemptId))
+        require(cachedUserId >= 0L)
+        require(cachedRole == null || cachedRole in ALLOWED_ROLES)
     }
 
     override fun toString() = "NativeSession(redacted)"
 
     companion object {
         private val secureRandom = SecureRandom()
+        private val ALLOWED_ROLES = setOf("user", "admin", "owner", "reseller")
 
         fun generateOpaqueToken(): String {
             val bytes = ByteArray(32)
@@ -46,8 +53,9 @@ internal class NativeSession(
 internal object SessionCodec {
     fun encode(session: NativeSession): ByteArray {
         val buffer = ByteArrayOutputStream()
+        val hasCachedProfile = session.cachedUserId > 0L && session.cachedRole != null
         DataOutputStream(buffer).use {
-            it.writeByte(5)
+            it.writeByte(6)
             it.writeUTF(session.accessToken)
             it.writeUTF(session.refreshToken)
             it.writeBoolean(session.deviceToken != null)
@@ -59,6 +67,13 @@ internal object SessionCodec {
             it.writeBoolean(session.installationRevoked)
             it.writeBoolean(session.pendingRefreshAttemptId != null)
             session.pendingRefreshAttemptId?.let(it::writeUTF)
+            it.writeBoolean(hasCachedProfile)
+            if (hasCachedProfile) {
+                it.writeLong(session.cachedUserId)
+                it.writeUTF((session.cachedName ?: "").take(254))
+                it.writeUTF(session.cachedRole!!)
+                it.writeUTF((session.cachedEmail ?: "").take(254))
+            }
         }
         return buffer.toByteArray()
     }
@@ -67,7 +82,7 @@ internal object SessionCodec {
         require(bytes.size in 1..32768)
         return DataInputStream(ByteArrayInputStream(bytes)).use {
             val version = it.readUnsignedByte()
-            require(version in 1..5)
+            require(version in 1..6)
             val access = it.readUTF()
             val refresh = it.readUTF()
             val device = if (it.readBoolean()) it.readUTF() else null
@@ -76,8 +91,14 @@ internal object SessionCodec {
             val installation = if (version >= 3 && it.readBoolean()) it.readUTF() else null
             val installationRevoked = version >= 4 && it.readBoolean()
             val pendingRefreshAttempt = if (version >= 5 && it.readBoolean()) it.readUTF() else null
+            val hasCachedProfile = version >= 6 && it.readBoolean()
+            val cachedUserId = if (hasCachedProfile) it.readLong() else 0L
+            val cachedName = if (hasCachedProfile) it.readUTF().ifEmpty { null } else null
+            val cachedRole = if (hasCachedProfile) it.readUTF().ifEmpty { null } else null
+            val cachedEmail = if (hasCachedProfile) it.readUTF().ifEmpty { null } else null
             val result = NativeSession(
                 access, refresh, device, expires, pending, installation, installationRevoked, pendingRefreshAttempt,
+                cachedUserId, cachedName, cachedRole, cachedEmail,
             )
             require(it.read() == -1)
             result

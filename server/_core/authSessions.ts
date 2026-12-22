@@ -4,8 +4,8 @@ import { authSessions, nativeDeviceChallenges, nativeRefreshTokens, pushSubscrip
 import { revokeNativeInstallationInTransaction } from "./nativeInstallations";
 import { getDb } from "../db";
 import {
-  evictNativeRefreshRecoveryBySession,
-  evictNativeRefreshRecoveryByUser,
+  evictNativeRefreshRecoveryBySessionInTransaction,
+  evictNativeRefreshRecoveryByUserInTransaction,
   type RefreshTransaction,
 } from "./nativeRefresh";
 
@@ -67,6 +67,23 @@ export async function findActiveAuthSession(id: string, userId: number) {
   return session ?? null;
 }
 
+/** Extend an active, unrevoked session for rolling/sliding expiry. */
+export async function extendAuthSession(id: string, userId: number, expiresAt: Date) {
+  if (!validSessionId(id) || !validUserId(userId) || !(expiresAt instanceof Date) ||
+      !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+    return null;
+  }
+  const db = await getDb();
+  const [session] = await db.update(authSessions)
+    .set({ expiresAt })
+    .where(and(
+      eq(authSessions.id, id), eq(authSessions.userId, userId),
+      isNull(authSessions.revokedAt), gt(authSessions.expiresAt, sql`now()`),
+    ))
+    .returning();
+  return session ?? null;
+}
+
 /** Idempotent, scoped revocation; concurrent calls cannot overwrite the first timestamp. */
 export async function revokeAuthSession(id: string, userId: number) {
   if (!validSessionId(id) || !validUserId(userId)) return false;
@@ -81,7 +98,7 @@ export async function revokeAuthSession(id: string, userId: number) {
     }
     // Keep every revocation path consistent, including administrative/session-wide revocation.
     await revokeNativeInstallationInTransaction(id, tx);
-    evictNativeRefreshRecoveryBySession(id);
+    await evictNativeRefreshRecoveryBySessionInTransaction(id, tx);
     return !session.revokedAt;
   });
 }
@@ -114,9 +131,9 @@ export async function resetPasswordAndRevokeSessionsInTransaction(
   }).where(eq(authSessions.userId, userId));
   for (const session of sessions) {
     await revokeNativeInstallationInTransaction(session.id, tx);
-    evictNativeRefreshRecoveryBySession(session.id);
+    await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
   }
-  evictNativeRefreshRecoveryByUser(userId);
+  await evictNativeRefreshRecoveryByUserInTransaction(userId, tx);
   await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
 
   await tx.update(nativeDeviceChallenges).set({
@@ -137,9 +154,9 @@ export async function revokeAllUserSessionsInTransaction(
   }).where(eq(authSessions.userId, userId));
   for (const session of sessions) {
     await revokeNativeInstallationInTransaction(session.id, tx);
-    evictNativeRefreshRecoveryBySession(session.id);
+    await evictNativeRefreshRecoveryBySessionInTransaction(session.id, tx);
   }
-  evictNativeRefreshRecoveryByUser(userId);
+  await evictNativeRefreshRecoveryByUserInTransaction(userId, tx);
   await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
   await tx.update(nativeDeviceChallenges).set({
     consumedAt: sql`coalesce(${nativeDeviceChallenges.consumedAt}, clock_timestamp())`,
@@ -167,6 +184,6 @@ export async function revokeSessionsByDeviceHashesInTransaction(
   }).where(and(eq(authSessions.userId, userId), inArray(authSessions.id, sessionIds)));
   for (const sid of sessionIds) {
     await revokeNativeInstallationInTransaction(sid, tx);
-    evictNativeRefreshRecoveryBySession(sid);
+    await evictNativeRefreshRecoveryBySessionInTransaction(sid, tx);
   }
 }

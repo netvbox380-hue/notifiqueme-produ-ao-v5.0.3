@@ -42,6 +42,7 @@ export async function createContext(
           userId: auth.user.id,
           tenantId: auth.user.tenantId ?? null,
         });
+        await sdk.maybeRenewWebSession(opts.req, opts.res, auth);
       }
     } catch (error) {
       user = null;

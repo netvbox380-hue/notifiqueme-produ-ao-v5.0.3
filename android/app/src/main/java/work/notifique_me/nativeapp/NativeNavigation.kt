@@ -48,6 +48,7 @@ internal data class NativeNavItem(
     val label: String,
     val icon: ImageVector,
     val ownerOnly: Boolean = false,
+    val badgeCount: Int = 0,
 )
 
 /** Subscription data rendered by the PWA shell (brand, plan, gating flags). */
@@ -71,7 +72,7 @@ internal const val NATIVE_BRAND_FALLBACK = "NOTIFIQUE-ME"
  * Navigation exactly as DashboardLayout.tsx builds it:
  * base items in order, owner appends "Área do Dono", reseller replaces the list.
  */
-internal fun nativeNavItems(role: String, info: NativeShellInfo?): List<NativeNavItem> {
+internal fun nativeNavItems(role: String, info: NativeShellInfo?, unreadInboxCount: Int = 0): List<NativeNavItem> {
     if (role == "user") {
         return listOf(NativeNavItem(NativePage.Inbox, "Minhas notificações", Icons.Outlined.Notifications))
     }
@@ -83,6 +84,9 @@ internal fun nativeNavItems(role: String, info: NativeShellInfo?): List<NativeNa
     }
     val base = buildList {
         add(NativeNavItem(NativePage.Dashboard, "Dashboard", Icons.Outlined.Dashboard))
+        if (role == "admin") {
+            add(NativeNavItem(NativePage.Inbox, "Avisos", Icons.Outlined.Notifications, badgeCount = unreadInboxCount))
+        }
         add(NativeNavItem(NativePage.Users, "Usuários", Icons.Outlined.People))
         add(NativeNavItem(NativePage.Groups, "Grupos", Icons.Outlined.Groups))
         add(NativeNavItem(NativePage.Messages, "Mensagens", Icons.Outlined.Send))

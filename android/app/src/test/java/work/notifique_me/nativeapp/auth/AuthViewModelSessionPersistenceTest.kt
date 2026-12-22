@@ -256,23 +256,92 @@ class AuthViewModelSessionPersistenceTest {
         assertEquals("Admin A", recovered.name)
         assertEquals(0, remote.logoutCalls)
 
-        // 2 hours later, phone starts completely offline -> session MUST remain preserved (not logged out!).
+        // 2 hours later, phone starts completely offline -> WITH cached profile, app opens cleanly
+        // in offline-cached mode without locking out the user or losing the session.
         clock.addAndGet(2 * 60 * 60_000L)
+        remote.offline = true
+        val offlineLaunch = AuthViewModel(app(), remote, store, clock::get, restoreRetryDelayMs = 0L)
+        val cachedSignedIn = waitForState(offlineLaunch) { it is AuthScreenState.SignedIn } as AuthScreenState.SignedIn
+        assertEquals("Admin A", cachedSignedIn.name)
+        assertEquals("admin", cachedSignedIn.role)
+        assertTrue(cachedSignedIn.isOfflineCached)
+        assertNotNull(store.read())
+        assertFalse(store.read()!!.logoutPending)
+
+        // Internet returns -> revalidateIfSignedIn() refreshes silently to live online state!
+        remote.offline = false
+        offlineLaunch.revalidateIfSignedIn()
+        val restoredOnline = waitForState(offlineLaunch) {
+            it is AuthScreenState.SignedIn && !it.isOfflineCached
+        } as AuthScreenState.SignedIn
+        assertEquals("Admin A", restoredOnline.name)
+        assertEquals(1, remote.loginCalls)
+        assertEquals(0, remote.logoutCalls)
+    }
+
+    @Test
+    fun legacySessionWithoutCachedProfileBlocksSafelyOfflineAndRecoversOnline() {
+        val clock = AtomicLong(1_700_000_000_000L)
+        val store = DiskBackedTestStore()
+        val remote = FakeNativeAuthRemote(clock)
+
+        val firstLaunch = AuthViewModel(app(), remote, store, clock::get, restoreRetryDelayMs = 0L)
+        waitForState(firstLaunch) { it is AuthScreenState.Login }
+        firstLaunch.login("admin1", "SenhaForte#123")
+        waitForState(firstLaunch) { it is AuthScreenState.Challenge }
+        firstLaunch.authorize("ABCD-EFGH-IJKL-MNOP")
+        waitForState(firstLaunch) { it is AuthScreenState.SignedIn }
+
+        // Strip cached profile to simulate an upgraded v5 vault already on disk.
+        val existing = store.read()!!
+        store.write(
+            NativeSession(
+                accessToken = existing.accessToken,
+                refreshToken = existing.refreshToken,
+                deviceToken = existing.deviceToken,
+                accessExpiresAtMs = existing.accessExpiresAtMs,
+                logoutPending = false,
+                installationId = existing.installationId,
+                installationRevoked = existing.installationRevoked,
+            ),
+        )
         remote.offline = true
         val offlineLaunch = AuthViewModel(app(), remote, store, clock::get, restoreRetryDelayMs = 0L)
         val blocked = waitForState(offlineLaunch) { it is AuthScreenState.Blocked } as AuthScreenState.Blocked
         assertFalse(blocked.logoutPending)
         assertTrue(blocked.isConnectivityIssue)
         assertNotNull(store.read())
-        assertFalse(store.read()!!.logoutPending)
 
-        // Internet returns -> restore() recovers SignedIn with ZERO re-login or device challenge!
         remote.offline = false
         offlineLaunch.restore()
-        val restoredOnline = waitForState(offlineLaunch) { it is AuthScreenState.SignedIn } as AuthScreenState.SignedIn
-        assertEquals("Admin A", restoredOnline.name)
-        assertEquals(1, remote.loginCalls)
-        assertEquals(0, remote.logoutCalls)
+        val recovered = waitForState(offlineLaunch) { it is AuthScreenState.SignedIn } as AuthScreenState.SignedIn
+        assertEquals("Admin A", recovered.name)
+        assertFalse(recovered.isOfflineCached)
+        assertEquals(1L, store.read()!!.cachedUserId)
+    }
+
+    @Test
+    fun offlineCachedSessionStillEvictsToLoginWhenServerRevokesSession() {
+        val clock = AtomicLong(1_700_000_000_000L)
+        val store = DiskBackedTestStore()
+        val remote = FakeNativeAuthRemote(clock)
+
+        val firstLaunch = AuthViewModel(app(), remote, store, clock::get, restoreRetryDelayMs = 0L)
+        waitForState(firstLaunch) { it is AuthScreenState.Login }
+        firstLaunch.login("usera", "SenhaForte#123")
+        waitForState(firstLaunch) { it is AuthScreenState.SignedIn }
+
+        remote.offline = true
+        val offlineLaunch = AuthViewModel(app(), remote, store, clock::get, restoreRetryDelayMs = 0L)
+        val cached = waitForState(offlineLaunch) { it is AuthScreenState.SignedIn } as AuthScreenState.SignedIn
+        assertTrue(cached.isOfflineCached)
+
+        remote.offline = false
+        remote.sessionRevokedOnServer = true
+        offlineLaunch.revalidateIfSignedIn()
+        val loginState = waitForState(offlineLaunch) { it is AuthScreenState.Login } as AuthScreenState.Login
+        assertEquals("Sua sessão expirou. Entre novamente.", loginState.error)
+        assertNull(store.read())
     }
 
     @Test

@@ -81,6 +81,8 @@ internal fun NativePwaFrame(
     onNavigate: (NativePage) -> Unit,
     onLogout: () -> Unit,
     fullscreen: Boolean = false,
+    unreadInboxCount: Int = 0,
+    onOpenInbox: (() -> Unit)? = null,
     content: @Composable (PwaWindowInfo) -> Unit,
 ) {
     BoxWithConstraints(
@@ -125,7 +127,14 @@ internal fun NativePwaFrame(
                 },
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    MobileTopBar(user = user, info = info, onMenu = { scope.launch { drawerState.open() } }, onLogout = onLogout)
+                    MobileTopBar(
+                        user = user,
+                        info = info,
+                        onMenu = { scope.launch { drawerState.open() } },
+                        onLogout = onLogout,
+                        unreadInboxCount = unreadInboxCount,
+                        onOpenInbox = onOpenInbox,
+                    )
                     Box(Modifier.weight(1f).fillMaxWidth()) { content(window) }
                 }
             }
@@ -264,6 +273,23 @@ private fun SidebarNavItem(item: NativeNavItem, active: Boolean, onClick: () -> 
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (item.badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .background(
+                        if (active) Color.White else Pwa.Primary,
+                        androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                PwaText(
+                    if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
+                    style = Pwa.Caption.copy(fontWeight = FontWeight.Bold),
+                    color = if (active) Pwa.Primary else Color.White,
+                )
+            }
+        }
         if (item.ownerOnly) {
             Icon(Icons.Outlined.Star, contentDescription = null, tint = if (active) Color.White else Pwa.Primary, modifier = Modifier.size(14.dp))
         }
@@ -287,6 +313,8 @@ private fun MobileTopBar(
     info: NativeShellInfo?,
     onMenu: () -> Unit,
     onLogout: () -> Unit,
+    unreadInboxCount: Int = 0,
+    onOpenInbox: (() -> Unit)? = null,
 ) {
     val brandColor = info?.brandPrimaryColor?.let(::parseHexColor)
     Column(Modifier.fillMaxWidth().background(Pwa.Background)) {
@@ -310,6 +338,31 @@ private fun MobileTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 PwaText(user.email.nativeDisplay(""), style = Pwa.Caption, color = Pwa.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (user.role == "admin" && onOpenInbox != null) {
+                Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = onOpenInbox, modifier = Modifier.size(40.dp).testTag("topbar-admin-inbox")) {
+                        Icon(
+                            Icons.Outlined.Notifications,
+                            contentDescription = "Avisos",
+                            tint = if (unreadInboxCount > 0) Pwa.Primary else Pwa.Foreground,
+                        )
+                    }
+                    if (unreadInboxCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .background(Pwa.Primary, androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            PwaText(
+                                if (unreadInboxCount > 99) "99+" else unreadInboxCount.toString(),
+                                style = Pwa.Caption.copy(fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
             }
             PwaOutlineButton("Sair", onLogout)
         }

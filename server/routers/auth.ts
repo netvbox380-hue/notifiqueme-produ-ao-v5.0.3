@@ -45,7 +45,7 @@ function clearCookie(name:string,opts?:{secure?:boolean;sameSite?:SameSite}) {
 function requireRes(ctx:any){ const res=ctx?.res; if(!res||typeof res.setHeader!=="function") throw new TRPCError({code:"INTERNAL_SERVER_ERROR",message:"Contexto sem resposta HTTP"}); return res; }
 function sessionCookieName(){ return (sdk as any).COOKIE_NAME?String((sdk as any).COOKIE_NAME):(ENV.sessionCookieName||"app_session_id").trim(); }
 async function finishLogin(ctx:any,user:any,deviceCookie?:string,beforeCreate?:(tx:RefreshTransaction)=>Promise<void>){
-  const res=requireRes(ctx); const maxAge=60*60*24*30;
+  const res=requireRes(ctx); const maxAge=Math.floor(sdk.WEB_SESSION_MS/1000);
   if(!user.passwordHash) throw new TRPCError({code:"UNAUTHORIZED",message:"Usuário ou senha incorretos"});
   await ensureTenantAccessOrThrow(user);
   await upsertUser({openId:user.openId,name:user.name,email:user.email,loginMethod:user.loginMethod||"local",lastSignedIn:new Date()} as any);

@@ -1,15 +1,17 @@
 // server/_core/sdk.ts
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { SignJWT, jwtVerify } from "jose";
 import { ENV } from "./env";
 import { getUserByOpenId } from "../db";
-import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
+import { createAuthSession, extendAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
 import { requiresDeviceProtection, isTrustedDevice } from "./deviceSecurity";
+import { getSessionCookieOptions } from "./cookies";
 
 import { NATIVE_ACCESS_SECONDS, validRefreshToken, refreshHash } from "./nativeRefresh";
 import type { RefreshTransaction } from "./nativeRefresh";
 
-const WEB_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+export const WEB_SESSION_MS = 90 * 24 * 60 * 60 * 1000;
+export const WEB_SESSION_RENEW_THRESHOLD_MS = 24 * 60 * 60 * 1000;
 
 type CreateTokenOptions = {
   expiresInMs?: number; // default 30d
@@ -123,6 +125,50 @@ async function createNativeSessionToken(openId: string, opts?: CreateTokenOption
     .sign(key);
 }
 
+async function signWebSessionToken(openId: string, sessionId: string, expiresAt: Date) {
+  const key = getJwtSecretKey();
+  const now = Math.floor(Date.now() / 1000);
+  const exp = Math.floor(expiresAt.getTime() / 1000);
+  if (!openId || !sessionId || !Number.isSafeInteger(exp) || exp <= now || exp - now > WEB_SESSION_MS / 1000) {
+    throw new Error("Invalid session lifetime");
+  }
+  return new SignJWT({ kind: "web-session-v1" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(openId)
+    .setJti(sessionId)
+    .setIssuedAt(now)
+    .setExpirationTime(exp)
+    .sign(key);
+}
+
+/** Rolling/sliding renewal for active web cookie sessions; never touches native bearer requests. */
+async function maybeRenewWebSession(
+  req: Request,
+  res: Response | undefined,
+  auth: { openId: string; user: { id: number }; sessionId: string; sessionExpiresAt: Date; tokenKind: string },
+): Promise<boolean> {
+  if (auth.tokenKind !== "web-session-v1") return false;
+  if (!res || res.headersSent || typeof res.cookie !== "function") return false;
+  const nowMs = Date.now();
+  if (auth.sessionExpiresAt.getTime() >= nowMs + WEB_SESSION_MS - WEB_SESSION_RENEW_THRESHOLD_MS) {
+    return false;
+  }
+  try {
+    const nextExpiresAt = new Date(Math.floor((nowMs + WEB_SESSION_MS) / 1000) * 1000);
+    const extended = await extendAuthSession(auth.sessionId, auth.user.id, nextExpiresAt);
+    if (!extended) return false;
+    const token = await signWebSessionToken(auth.openId, extended.id, extended.expiresAt);
+    const cookieOpts = getSessionCookieOptions(req);
+    res.cookie(COOKIE_NAME, token, {
+      ...cookieOpts,
+      maxAge: WEB_SESSION_MS,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Sign only an already-persisted native refresh session; never extend its expiry. */
 async function signNativeAccessToken(openId: string, session: { id: string; expiresAt: Date }, deviceHash: string | null = null) {
   const now = Math.floor(Date.now() / 1000);
@@ -186,7 +232,7 @@ async function authenticateRequest(req: Request) {
     if (refreshHash(device) !== payload.deviceHash) return fail("device_hash_mismatch", user.id);
     if (!(await isTrustedDevice(user.id, device))) return fail("trusted_device_revoked", user.id);
   }
-  return { openId, user, sessionId: session.id };
+  return { openId, user, sessionId: session.id, sessionExpiresAt: session.expiresAt, tokenKind: payload.kind as string };
 }
 
 async function revokeRequestSession(req: Request) {
@@ -196,9 +242,12 @@ async function revokeRequestSession(req: Request) {
 
 export const sdk = {
   COOKIE_NAME,
+  WEB_SESSION_MS,
   createSessionToken,
   createNativeSessionToken,
   signNativeAccessToken,
+  signWebSessionToken,
+  maybeRenewWebSession,
   verifySessionToken,
   authenticateRequest,
   revokeRequestSession,

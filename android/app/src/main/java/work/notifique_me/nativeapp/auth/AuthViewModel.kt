@@ -36,6 +36,7 @@ internal sealed interface AuthScreenState {
         val installationRegistered: Boolean = false,
         val email: String = "",
         val userId: Long = 0L,
+        val isOfflineCached: Boolean = false,
     ) : AuthScreenState
     data class Blocked(
         val message: String,
@@ -163,7 +164,7 @@ internal class AuthViewModel internal constructor(
                         null
                     }
                 }
-                if (next != null && mutableState.value is AuthScreenState.SignedIn) {
+                if (next != null && (mutableState.value is AuthScreenState.SignedIn || next is AuthScreenState.Login)) {
                     mutableState.value = next
                 }
             } finally {
@@ -178,22 +179,39 @@ internal class AuthViewModel internal constructor(
             return AuthScreenState.Login()
         }
         manager.current() ?: return AuthScreenState.Login()
-        return try {
-            profile(api, manager, manager.refreshIfNeeded())
-        } catch (error: Exception) {
-            val transient = error is java.io.IOException ||
-                (error is NativeAuthException && error.httpStatus in setOf(502, 503, 504))
-            if (!transient || manager.hasPendingLogout() || manager.current() == null) throw error
-            if (restoreRetryDelayMs > 0L) {
+        var lastError: Exception? = null
+        val retryDelays = longArrayOf(0L, restoreRetryDelayMs, restoreRetryDelayMs * 2L)
+        for (delayMs in retryDelays) {
+            if (delayMs > 0L) {
                 try {
-                    Thread.sleep(restoreRetryDelayMs)
+                    Thread.sleep(delayMs)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    throw error
+                    throw lastError ?: java.io.IOException("Interrompido")
                 }
             }
-            profile(api, manager, manager.refreshIfNeeded())
+            try {
+                return profile(api, manager, manager.refreshIfNeeded())
+            } catch (error: Exception) {
+                val transient = error is java.io.IOException ||
+                    (error is NativeAuthException && error.httpStatus in setOf(502, 503, 504))
+                if (!transient || manager.hasPendingLogout() || manager.current() == null) throw error
+                lastError = error
+            }
         }
+        val cached = manager.current()
+        if (cached != null && cached.cachedUserId > 0L && cached.cachedRole != null) {
+            return AuthScreenState.SignedIn(
+                name = cached.cachedName ?: "Usuário",
+                role = cached.cachedRole,
+                installationRevoked = cached.installationRevoked,
+                installationRegistered = cached.installationId != null && !cached.installationRevoked,
+                email = cached.cachedEmail.orEmpty(),
+                userId = cached.cachedUserId,
+                isOfflineCached = true,
+            )
+        }
+        throw lastError ?: java.io.IOException("Sem conexão")
     }
 
     private fun profile(api: NativeAuthRemote, manager: NativeSessionManager, session: NativeSession): AuthScreenState {
@@ -216,13 +234,20 @@ internal class AuthViewModel internal constructor(
         val role = user.getString("role")
         require(role in setOf("user", "admin", "owner", "reseller"))
         // stringOrNull avoids org.json's optString("null") literal when the column is NULL.
+        val name = user.stringOrNull("name") ?: user.stringOrNull("openId") ?: "Usuário"
+        val email = user.stringOrNull("email").orEmpty()
+        val userId = user.optLong("id", 0L)
+        if (userId > 0L) {
+            runCatching { manager.updateCachedProfile(userId, name, role, email) }
+        }
         return AuthScreenState.SignedIn(
-            name = user.stringOrNull("name") ?: user.stringOrNull("openId") ?: "Usuário",
+            name = name,
             role = role,
             installationRevoked = activeSession.installationRevoked,
             installationRegistered = activeSession.installationId != null && !activeSession.installationRevoked,
-            email = user.stringOrNull("email").orEmpty(),
-            userId = user.optLong("id", 0L),
+            email = email,
+            userId = userId,
+            isOfflineCached = false,
         )
     }
 
@@ -445,7 +470,7 @@ internal class AuthViewModel internal constructor(
             mgr.bindInstallation(registration.installationId)
             val app = getApplication<Application>()
             work.notifique_me.nativeapp.NativeNotificationChannels.ensure(app)
-            if (previous.role == "user") {
+            if (previous.role == "user" || previous.role == "admin") {
                 seedBaselineWatermark(app, remote, mgr)
             }
 
@@ -510,7 +535,7 @@ internal class AuthViewModel internal constructor(
                             remote.registerInstallation(mgr.refreshIfNeeded(session.accessToken))
                         }
                         mgr.bindInstallation(registration.installationId)
-                        if (signedIn.role == "user") {
+                        if (signedIn.role == "user" || signedIn.role == "admin") {
                             seedBaselineWatermark(app, remote, mgr)
                         }
                         if (NativeMessagingAvailability.hasDefaultApp(app)) {

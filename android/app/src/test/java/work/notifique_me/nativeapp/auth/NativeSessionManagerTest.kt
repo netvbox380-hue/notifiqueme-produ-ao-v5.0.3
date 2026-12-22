@@ -287,4 +287,45 @@ class NativeSessionManagerTest {
         assertEquals(original.refreshToken, decoded.refreshToken)
         assertNull(decoded.pendingRefreshAttemptId)
     }
+
+    @Test fun decodesLegacyV5SessionPayloadAndPreservesCachedProfileAcrossRefresh() {
+        val attempt = "C".repeat(42) + "A"
+        val buffer = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(buffer).use {
+            it.writeByte(5)
+            it.writeUTF(original.accessToken)
+            it.writeUTF(original.refreshToken)
+            it.writeBoolean(false)
+            it.writeLong(original.accessExpiresAtMs)
+            it.writeBoolean(false)
+            it.writeBoolean(false)
+            it.writeBoolean(false)
+            it.writeBoolean(true)
+            it.writeUTF(attempt)
+        }
+        val legacy = SessionCodec.decode(buffer.toByteArray())
+        assertEquals(attempt, legacy.pendingRefreshAttemptId)
+        assertEquals(0L, legacy.cachedUserId)
+        assertNull(legacy.cachedRole)
+
+        val store = MemoryStore(original)
+        val api = object : SessionRemote {
+            override fun refresh(session: NativeSession) = rotated
+            override fun logout(session: NativeSession) {}
+        }
+        val manager = NativeSessionManager(api, store) { 1_000L }
+        manager.updateCachedProfile(42L, "Admin Loja", "admin", "admin@loja.com")
+        val afterRoundTrip = SessionCodec.decode(SessionCodec.encode(store.value!!))
+        assertEquals(42L, afterRoundTrip.cachedUserId)
+        assertEquals("Admin Loja", afterRoundTrip.cachedName)
+        assertEquals("admin", afterRoundTrip.cachedRole)
+        assertEquals("admin@loja.com", afterRoundTrip.cachedEmail)
+
+        val refreshed = manager.refreshIfNeeded()
+        assertEquals("new.jwt", refreshed.accessToken)
+        assertEquals(42L, refreshed.cachedUserId)
+        assertEquals("Admin Loja", refreshed.cachedName)
+        assertEquals("admin", refreshed.cachedRole)
+        assertEquals("admin@loja.com", refreshed.cachedEmail)
+    }
 }

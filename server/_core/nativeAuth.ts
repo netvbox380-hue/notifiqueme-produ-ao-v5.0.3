@@ -435,7 +435,7 @@ export function registerNativeAuthRoutes(app: Express) {
       const auth = await sdk.authenticateRequest(req);
       if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
       await assertAuthenticatedAccess(auth.user as any, req as any);
-      if (auth.user.role !== "user" || !Number.isSafeInteger(auth.user.tenantId) || Number(auth.user.tenantId) <= 0) return res.status(403).json({ error: "Acesso não autorizado" });
+      if ((auth.user.role !== "user" && auth.user.role !== "admin") || !Number.isSafeInteger(auth.user.tenantId) || Number(auth.user.tenantId) <= 0) return res.status(403).json({ error: "Acesso não autorizado" });
       const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
       const beforeId = req.query.beforeDeliveryId === undefined ? null : Number(req.query.beforeDeliveryId);
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (beforeId !== null && (!Number.isSafeInteger(beforeId) || beforeId <= 0))) return res.status(400).json({ error: "Parâmetros inválidos" });
@@ -457,7 +457,7 @@ export function registerNativeAuthRoutes(app: Express) {
       const auth = await sdk.authenticateRequest(req);
       if (!auth) return res.status(401).json({ error: "Sessão inválida ou revogada" });
       await assertAuthenticatedAccess(auth.user as any, req as any);
-      if (auth.user.role !== "user" || !Number.isSafeInteger(auth.user.tenantId) || Number(auth.user.tenantId) <= 0) return res.status(403).json({ error: "Acesso não autorizado" });
+      if ((auth.user.role !== "user" && auth.user.role !== "admin") || !Number.isSafeInteger(auth.user.tenantId) || Number(auth.user.tenantId) <= 0) return res.status(403).json({ error: "Acesso não autorizado" });
       const deliveryId = req.body?.deliveryId;
       if (!Number.isSafeInteger(deliveryId) || deliveryId <= 0) return res.status(400).json({ error: "Parâmetros inválidos" });
       const db = await getDb();

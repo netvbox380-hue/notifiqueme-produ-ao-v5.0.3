@@ -206,7 +206,7 @@ private fun NotifiqueMeApp(
         }
     }
     LaunchedEffect(inboxIdentity) {
-        if (inboxIdentity?.role == "user") {
+        if (inboxIdentity?.role == "user" || inboxIdentity?.role == "admin") {
             NativeInboxSyncScheduler.ensurePeriodic(context)
             inboxModel.refresh()
         } else {
@@ -215,13 +215,13 @@ private fun NotifiqueMeApp(
         }
     }
     LaunchedEffect(signedInRole, openDeliveryId) {
-        if (signedInRole == "user" && openDeliveryId != null) {
+        if ((signedInRole == "user" || signedInRole == "admin") && openDeliveryId != null) {
             inboxModel.refresh()
         }
     }
     // Live wake-up when an FCM hint arrives while the app is open in foreground.
     LaunchedEffect(signedInRole) {
-        if (signedInRole != "user") return@LaunchedEffect
+        if (signedInRole != "user" && signedInRole != "admin") return@LaunchedEffect
         NativeInboxLiveEvents.events.collect {
             inboxModel.refresh(alertOnNew = true)
         }
@@ -229,7 +229,7 @@ private fun NotifiqueMeApp(
     // Lightweight foreground polling fallback (mirrors PWA's 15s active check).
     // Pauses while fullscreen video/audio/image media is actively open so playback is never interrupted.
     LaunchedEffect(signedInIdentity) {
-        if (signedInRole != "user") return@LaunchedEffect
+        if (signedInRole != "user" && signedInRole != "admin") return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(20_000L)
             val currentInbox = inboxModel.state.value as? NativeInboxUiState.Loaded
@@ -339,14 +339,18 @@ private fun NotifiqueMeApp(
                     model.ensureInstallationRegistered(forceTokenSync = false)
                     when ((model.state.value as? AuthScreenState.SignedIn)?.role) {
                         "user" -> inboxModel.refresh(alertOnNew = true)
-                        "admin" -> messagesModel.refresh()
+                        "admin" -> {
+                            inboxModel.refresh(alertOnNew = true)
+                            messagesModel.refresh()
+                        }
                         "owner" -> ownerTenantId?.let { messagesModel.refresh(it) }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     // The visible Inbox has had the foreground opportunity to load first.
                     // Background reconciliation now owns notification watermark advancement.
-                    if ((model.state.value as? AuthScreenState.SignedIn)?.role == "user") {
+                    val activeRole = (model.state.value as? AuthScreenState.SignedIn)?.role
+                    if (activeRole == "user" || activeRole == "admin") {
                         NativeInboxSyncScheduler.enqueue(context)
                     }
                 }
@@ -367,8 +371,13 @@ private fun NotifiqueMeApp(
                     capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 if (hasInternet && validated.compareAndSet(false, true)) {
                     main.post {
-                        if (active.get() && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
-                            model.state.value is AuthScreenState.Blocked) model.restore()
+                        if (active.get() && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                            when (val current = model.state.value) {
+                                is AuthScreenState.Blocked -> model.restore()
+                                is AuthScreenState.SignedIn -> if (current.isOfflineCached) model.revalidateIfSignedIn()
+                                else -> Unit
+                            }
+                        }
                     }
                 } else if (!hasInternet) validated.set(false)
             }
@@ -745,11 +754,30 @@ internal fun AuthContent(
                 return@Scaffold
             }
             val landing = if (user != null) nativeLandingPage(user.role) else NativePage.Dashboard
+            val adminUnreadCount = if (user?.role == "admin") {
+                (inboxState as? NativeInboxUiState.Loaded)?.unreadCount ?: 0
+            } else 0
             var currentPage by rememberSaveable(user?.userId, user?.role) { mutableStateOf(landing) }
-            val navItems = nativeNavItems(user?.role ?: "", shellInfo)
+            var adminInboxAutoRedirected by rememberSaveable(user?.userId) { mutableStateOf(false) }
+            val navItems = nativeNavItems(user?.role ?: "", shellInfo, unreadInboxCount = adminUnreadCount)
             val navigateTo: (NativePage) -> Unit = { target ->
                 currentPage = target
                 onNavigate(target)
+            }
+            LaunchedEffect(user?.userId, user?.role, focusDeliveryId) {
+                if (user?.role == "admin" && focusDeliveryId != null) {
+                    adminInboxAutoRedirected = true
+                    currentPage = NativePage.Inbox
+                }
+            }
+            LaunchedEffect(user?.userId, user?.role, adminUnreadCount) {
+                if (user?.role != "admin") return@LaunchedEffect
+                if (adminUnreadCount == 0) {
+                    adminInboxAutoRedirected = false
+                } else if (!adminInboxAutoRedirected && currentPage == landing) {
+                    adminInboxAutoRedirected = true
+                    currentPage = NativePage.Inbox
+                }
             }
             LaunchedEffect(user?.userId, user?.role, navItems) {
                 if (user != null && navItems.none { it.page == currentPage }) {
@@ -765,6 +793,8 @@ internal fun AuthContent(
                 onNavigate = navigateTo,
                 onLogout = onLogout,
                 fullscreen = currentPage == NativePage.Messages,
+                unreadInboxCount = adminUnreadCount,
+                onOpenInbox = if (user?.role == "admin") ({ navigateTo(NativePage.Inbox) }) else null,
             ) { window ->
                 Box(Modifier.fillMaxSize().padding(insets)) {
                     if (user == null) {
@@ -789,6 +819,8 @@ internal fun AuthContent(
                             selectedTenantId = selectedTenantId,
                             onSelectTenant = onSelectTenant,
                             stickersState = stickersState,
+                            inboxState = inboxState,
+                            notificationSettings = notificationSettings,
                             actions = NativeAppActions(
                                 onMessagesRefresh = onMessagesRefresh,
                                 onMessagesPreviousPage = onMessagesPreviousPage,
@@ -881,6 +913,23 @@ internal fun AuthContent(
                                 prefillUserId = prefillUserId,
                                 onPrefillConsumed = { onSetPrefillUserId(null) },
                                 onNavigate = navigateTo,
+                                onInboxRefresh = onInboxRefresh,
+                                onInboxMarkRead = onInboxMarkRead,
+                                onInboxLoadMore = onInboxLoadMore,
+                                onInboxMarkAllRead = onInboxMarkAllRead,
+                                onInboxClearAll = onInboxClearAll,
+                                onInboxSetFeedback = onInboxSetFeedback,
+                                onInboxLoadImagePreview = onInboxLoadImagePreview,
+                                onInboxLoadAttachments = onInboxLoadAttachments,
+                                onInboxCloseAttachments = onInboxCloseAttachments,
+                                onInboxLoadAttachmentPreview = onInboxLoadAttachmentPreview,
+                                onInboxCloseImagePreview = onInboxCloseImagePreview,
+                                onInboxPlayMedia = onInboxPlayMedia,
+                                onInboxRetryMedia = onInboxRetryMedia,
+                                onInboxCloseMedia = onInboxCloseMedia,
+                                onInboxLogout = onLogout,
+                                focusDeliveryId = focusDeliveryId,
+                                onFocusDeliveryConsumed = onFocusDeliveryConsumed,
                             ),
                         )
                     }

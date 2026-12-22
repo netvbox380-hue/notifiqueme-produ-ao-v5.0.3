@@ -4,12 +4,12 @@ import type { Request } from "express";
 vi.mock("./env", () => ({ ENV: { sessionSecret: "test-only-session-secret", sessionCookieName: "app_session_id" } }));
 vi.mock("../db", () => ({ getUserByOpenId: vi.fn() }));
 vi.mock("./authSessions", () => ({
-  createAuthSession: vi.fn(), findActiveAuthSession: vi.fn(),
+  createAuthSession: vi.fn(), extendAuthSession: vi.fn(), findActiveAuthSession: vi.fn(),
   revokeAuthSession: vi.fn(),
 }));
 import { sdk } from "./sdk";
 import { getUserByOpenId } from "../db";
-import { createAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
+import { createAuthSession, extendAuthSession, findActiveAuthSession, revokeAuthSession } from "./authSessions";
 const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const user = { id: 42, openId: "test-user" };
 const row = { id, userId: 42, createdAt: new Date(), expiresAt: new Date(Date.now()+60000), revokedAt: null };
@@ -126,5 +126,64 @@ describe("native V1 retirement", () => {
     const web = await sdk.createSessionToken(user.openId);
     expect(await sdk.authenticateRequest({ headers: { authorization: "Bearer invalid token", cookie: `app_session_id=${web}` } } as Request)).toBeNull();
     expect(await sdk.authenticateRequest(request(web))).not.toBeNull();
+  });
+});
+
+describe("sliding 90-day web sessions", () => {
+  it("uses a 90-day web session lifetime", () => {
+    expect(sdk.WEB_SESSION_MS).toBe(90 * 24 * 60 * 60 * 1000);
+  });
+
+  it("renews an active web session older than 24 hours and sets a fresh cookie", async () => {
+    const olderExpiresAt = new Date(Date.now() + sdk.WEB_SESSION_MS - 2 * 24 * 60 * 60 * 1000);
+    const extendedExpiresAt = new Date(Math.floor((Date.now() + sdk.WEB_SESSION_MS) / 1000) * 1000);
+    vi.mocked(extendAuthSession).mockResolvedValue({
+      ...row,
+      expiresAt: extendedExpiresAt,
+    });
+    const res = { headersSent: false, cookie: vi.fn() } as any;
+    const req = { protocol: "https", headers: {} } as Request;
+
+    const renewed = await sdk.maybeRenewWebSession(req, res, {
+      openId: user.openId,
+      user: { id: user.id },
+      sessionId: id,
+      sessionExpiresAt: olderExpiresAt,
+      tokenKind: "web-session-v1",
+    });
+
+    expect(renewed).toBe(true);
+    expect(extendAuthSession).toHaveBeenCalledWith(id, user.id, expect.any(Date));
+    expect(res.cookie).toHaveBeenCalledWith(
+      "app_session_id",
+      expect.any(String),
+      expect.objectContaining({ maxAge: sdk.WEB_SESSION_MS, httpOnly: true, secure: true }),
+    );
+  });
+
+  it("skips renewal when web session is fresh (<24h old) or request is native bearer", async () => {
+    const freshExpiresAt = new Date(Date.now() + sdk.WEB_SESSION_MS - 60_000);
+    const oldExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const res = { headersSent: false, cookie: vi.fn() } as any;
+    const req = { protocol: "https", headers: {} } as Request;
+
+    expect(await sdk.maybeRenewWebSession(req, res, {
+      openId: user.openId,
+      user: { id: user.id },
+      sessionId: id,
+      sessionExpiresAt: freshExpiresAt,
+      tokenKind: "web-session-v1",
+    })).toBe(false);
+
+    expect(await sdk.maybeRenewWebSession(req, res, {
+      openId: user.openId,
+      user: { id: user.id },
+      sessionId: id,
+      sessionExpiresAt: oldExpiresAt,
+      tokenKind: "native-access-v2",
+    })).toBe(false);
+
+    expect(extendAuthSession).not.toHaveBeenCalled();
+    expect(res.cookie).not.toHaveBeenCalled();
   });
 });

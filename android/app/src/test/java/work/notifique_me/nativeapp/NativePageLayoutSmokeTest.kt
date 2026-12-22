@@ -369,4 +369,19 @@ class NativePageLayoutSmokeTest {
 
     @Test
     fun rendersInboxForUserAt1024dp() = render("user", NativePage.Inbox, 1024)
+
+    @Test
+    fun rendersInboxForAdminAt320dp() = render("admin", NativePage.Inbox, 320)
+
+    @Test
+    fun rendersInboxForAdminAt1024dp() = render("admin", NativePage.Inbox, 1024)
+
+    @Test
+    fun adminNavItemsIncludeInboxWithUnreadBadge() {
+        val items = nativeNavItems("admin", info = null, unreadInboxCount = 4)
+        val inboxItem = items.firstOrNull { it.page == NativePage.Inbox }
+        org.junit.Assert.assertNotNull(inboxItem)
+        org.junit.Assert.assertEquals("Avisos", inboxItem!!.label)
+        org.junit.Assert.assertEquals(4, inboxItem.badgeCount)
+    }
 }
