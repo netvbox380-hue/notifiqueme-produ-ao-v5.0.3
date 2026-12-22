@@ -101,8 +101,8 @@ jobs:
           MANIFEST="$(find app/build/intermediates -path '*merged_manifest*release*' -name AndroidManifest.xml | head -n 1)"
           test -f "$MANIFEST"
           grep -F 'package="work.notifique_me.twa"' "$MANIFEST"
-          grep -F 'android:versionCode="15"' "$MANIFEST"
-          grep -F 'android:versionName="15.0"' "$MANIFEST"
+          grep -F 'android:versionCode="16"' "$MANIFEST"
+          grep -F 'android:versionName="15.1"' "$MANIFEST"
           if grep -q 'MediaPlaybackHostActivity' "$MANIFEST"; then
             echo "debug-only homologation activity leaked into the release manifest" >&2
             exit 1
