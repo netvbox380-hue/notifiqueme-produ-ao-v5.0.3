@@ -20,17 +20,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
@@ -76,7 +83,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -86,6 +95,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -373,6 +384,7 @@ internal fun NativeComposerPage(
     onAttachImage: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
+    onUploadUri: ((android.net.Uri, String, String, Long, ByteArray?, Long?) -> Unit)? = null,
     initialComposerImage: NativeComposerImage? = null,
     onBack: (() -> Unit)? = null,
     headerExtra: (@Composable () -> Unit)? = null,
@@ -399,7 +411,7 @@ internal fun NativeComposerPage(
     }
 
     val rootModifier = if (fillViewport) {
-        Modifier.fillMaxSize().background(Pwa.Background).imePadding()
+        Modifier.fillMaxSize().background(Pwa.Background)
     } else {
         Modifier.fillMaxWidth()
     }
@@ -533,6 +545,7 @@ internal fun NativeComposerPage(
                     onAttachImage = onAttachImage,
                     onRestoreOriginalAttachment = onRestoreOriginalAttachment,
                     onUploadWithMeta = onUploadWithMeta,
+                    onUploadUri = onUploadUri,
                     initialComposerImage = initialComposerImage,
                     modifier = if (fillViewport) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
                 )
@@ -642,6 +655,7 @@ private fun SendPanel(
     onAttachImage: (String, String, ByteArray, Long?, Boolean) -> Unit = { name, mime, bytes, _, _ -> onUpload(name, mime, bytes) },
     onRestoreOriginalAttachment: (Long) -> Unit = {},
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
+    onUploadUri: ((android.net.Uri, String, String, Long, ByteArray?, Long?) -> Unit)? = null,
     initialComposerImage: NativeComposerImage? = null,
     content: String? = null,
     onContentChange: ((String) -> Unit)? = null,
@@ -727,38 +741,90 @@ private fun SendPanel(
             uris.take(remainingSlots).forEach { uri ->
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                            if (cursor.moveToFirst()) cursor.getString(0) else null
-                        }?.takeIf { it.isNotBlank() } ?: "anexo"
+                        var name = "anexo"
+                        var reportedSize = -1L
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                            null,
+                            null,
+                            null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (nameIdx >= 0) {
+                                    cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { name = it }
+                                }
+                                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                                    reportedSize = cursor.getLong(sizeIdx)
+                                }
+                            }
+                        }
                         val mime = resolveUploadMime(context, uri, name)
                             ?: error("Formato não suportado. Envie imagem (JPG/PNG/GIF/WebP), vídeo (MP4/WebM/MOV) ou áudio (MP3/WAV/OGG).")
-                        val bytes = readUriBounded(context, uri, MAX_ATTACHMENT_READ_BYTES)
-                        if (bytes.isEmpty()) error("O arquivo \"$name\" está vazio.")
                         var videoThumbBytes: ByteArray? = null
                         var videoDurationMs: Long? = null
+                        val isVideo = mime.startsWith("video/")
+                        val isAudio = mime.startsWith("audio/")
+
+                        // Streaming path for video/audio when ContentResolver reports a valid size:
+                        // avoids holding multi-megabyte media payloads in RAM while queued or uploading.
+                        if (onUploadUri != null && (isVideo || isAudio) && reportedSize in 1L..MAX_ATTACHMENT_READ_BYTES.toLong()) {
+                            if (isVideo) {
+                                val extracted = NativeVideoThumbnails.extractFromLocalUri(context, uri, 512)
+                                videoThumbBytes = extracted?.jpegBytes
+                                videoDurationMs = extracted?.durationMs
+                                extracted?.bitmap?.recycle()
+                            }
+                            return@runCatching PickedAttachmentData(
+                                name = name,
+                                mime = mime,
+                                bytes = ByteArray(0),
+                                videoThumbBytes = videoThumbBytes,
+                                videoDurationMs = videoDurationMs,
+                                localVideoUri = uri.toString(),
+                            ) to (uri to reportedSize)
+                        }
+                        if (reportedSize > MAX_ATTACHMENT_READ_BYTES.toLong()) {
+                            error("Arquivo excede o limite permitido de ${MAX_ATTACHMENT_READ_BYTES / (1024 * 1024)} MB.")
+                        }
+                        val bytes = readUriBounded(context, uri, MAX_ATTACHMENT_READ_BYTES)
+                        if (bytes.isEmpty()) error("O arquivo \"$name\" está vazio.")
                         var localMediaUri: String? = null
-                        if (mime.startsWith("video/")) {
+                        if (isVideo) {
                             localMediaUri = uri.toString()
                             val extracted = NativeVideoThumbnails.extractFromLocalUri(context, uri, 512)
                                 ?: NativeVideoThumbnails.extractFromBytes(context, bytes, mime, 512)
                             videoThumbBytes = extracted?.jpegBytes
                             videoDurationMs = extracted?.durationMs
                             extracted?.bitmap?.recycle()
-                        } else if (mime.startsWith("audio/")) {
+                        } else if (isAudio) {
                             localMediaUri = uri.toString()
                         }
-                        PickedAttachmentData(name, mime, bytes, videoThumbBytes, videoDurationMs, localMediaUri)
+                        PickedAttachmentData(name, mime, bytes, videoThumbBytes, videoDurationMs, localMediaUri) to null
                     }
                 }
-                result.onSuccess { picked ->
-                    onUploadWithMeta(
-                        picked.name,
-                        picked.mime,
-                        picked.bytes,
-                        picked.videoThumbBytes,
-                        picked.videoDurationMs,
-                        picked.localVideoUri,
-                    )
+                result.onSuccess { (picked, streamRef) ->
+                    if (streamRef != null && onUploadUri != null) {
+                        onUploadUri(
+                            streamRef.first,
+                            picked.name,
+                            picked.mime,
+                            streamRef.second,
+                            picked.videoThumbBytes,
+                            picked.videoDurationMs,
+                        )
+                    } else {
+                        onUploadWithMeta(
+                            picked.name,
+                            picked.mime,
+                            picked.bytes,
+                            picked.videoThumbBytes,
+                            picked.videoDurationMs,
+                            picked.localVideoUri,
+                        )
+                    }
                 }
                     .onFailure { err -> onUploadError(err.message ?: "Falha ao ler anexo selecionado.") }
             }
@@ -1122,7 +1188,12 @@ private fun SendPanel(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Pwa.Primary)
-                                Text("Enviando anexo…", style = MaterialTheme.typography.bodySmall, color = Pwa.Foreground)
+                                val uploadLabel = if (data.uploadQueueCount > 1) {
+                                    "Enviando anexo (${data.uploadQueueCount} na fila)…"
+                                } else {
+                                    "Enviando anexo…"
+                                }
+                                Text(uploadLabel, style = MaterialTheme.typography.bodySmall, color = Pwa.Foreground)
                             }
                         }
                         data.attachments.chunked(2).forEach { rowItems ->
@@ -1324,7 +1395,16 @@ private fun SendPanel(
     val canOpenMedia = !data.uploadPending && data.pendingAction == null && data.attachments.size < 20
 
     val footerBar: @Composable () -> Unit = {
-        Surface(color = Pwa.Background, modifier = Modifier.fillMaxWidth()) {
+        val barInsetsModifier = if (fillViewport) {
+            Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+        } else {
+            Modifier
+        }
+        var inputFocused by remember { mutableStateOf(false) }
+        Surface(
+            color = Pwa.Background,
+            modifier = Modifier.fillMaxWidth().then(barInsetsModifier),
+        ) {
             Column(Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = Pwa.Border)
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1334,7 +1414,7 @@ private fun SendPanel(
                             .fillMaxWidth()
                             .padding(
                                 horizontal = if (fillViewport) contentHorizontalPadding.coerceAtLeast(12.dp) else 0.dp,
-                                vertical = 10.dp,
+                                vertical = 8.dp,
                             ),
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1358,25 +1438,52 @@ private fun SendPanel(
                             }
                         }
 
-                        // CENTRO: campo pílula "Mensagem"
-                        OutlinedTextField(
-                            value = activeContent,
-                            onValueChange = { setContent(it) },
-                            modifier = Modifier.weight(1f).testTag("composer-message-input"),
-                            placeholder = { Text("Mensagem", color = Pwa.MutedForeground) },
-                            minLines = 1,
-                            maxLines = 5,
-                            shape = RoundedCornerShape(22.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Pwa.Card,
-                                unfocusedContainerColor = Pwa.Card,
-                                focusedBorderColor = Pwa.Primary,
-                                unfocusedBorderColor = Pwa.Border,
-                                focusedTextColor = Pwa.Foreground,
-                                unfocusedTextColor = Pwa.Foreground,
-                                cursorColor = Pwa.Primary,
-                            ),
-                        )
+                        // CENTRO: caixa estilo Telegram (pílula expansível 1→5 linhas com IME nativo sem salto)
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = Pwa.Card,
+                            border = BorderStroke(1.dp, if (inputFocused) Pwa.Primary else Pwa.Border),
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 132.dp),
+                        ) {
+                            BasicTextField(
+                                value = activeContent,
+                                onValueChange = { setContent(it) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { inputFocused = it.isFocused }
+                                    .testTag("composer-message-input"),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = Pwa.Foreground,
+                                    lineHeight = 20.sp,
+                                ),
+                                cursorBrush = SolidColor(Pwa.Primary),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    autoCorrectEnabled = true,
+                                    imeAction = ImeAction.Default,
+                                ),
+                                minLines = 1,
+                                maxLines = 5,
+                                decorationBox = { innerTextField ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 44.dp, max = 132.dp)
+                                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                                        contentAlignment = if (activeContent.contains('\n')) Alignment.TopStart else Alignment.CenterStart,
+                                    ) {
+                                        if (activeContent.isEmpty()) {
+                                            Text(
+                                                text = "Mensagem",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Pwa.MutedForeground,
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                },
+                            )
+                        }
 
                         // DIREITA: botão circular Enviar
                         val sendLabel = if (sending) "Enviando…" else "Enviar mensagem"

@@ -80,8 +80,19 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
 
     /** Uploada bytes para a URL presignada devolvida por upload.createPutUrl. */
     fun putBytes(putUrl: String, bytes: ByteArray, headers: Map<String, String>) {
+        putStream(putUrl, bytes.size.toLong(), headers) { bytes.inputStream() }
+    }
+
+    /** Uploada um fluxo (ex.: vídeo/áudio via ContentResolver) sem carregar o arquivo inteiro em RAM. */
+    fun putStream(
+        putUrl: String,
+        contentLength: Long,
+        headers: Map<String, String>,
+        openStream: () -> java.io.InputStream,
+    ) {
         val parsed = URL(putUrl)
         require(parsed.protocol.equals("https", true) && parsed.userInfo == null) { "URL de upload inválida" }
+        require(contentLength >= 0L) { "Tamanho de upload inválido" }
         val connection = (parsed.openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
             connectTimeout = 20_000
@@ -92,8 +103,18 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
             headers.forEach { (key, value) -> setRequestProperty(key, value) }
         }
         try {
-            connection.setFixedLengthStreamingMode(bytes.size)
-            connection.outputStream.use { it.write(bytes) }
+            connection.setFixedLengthStreamingMode(contentLength)
+            openStream().use { input ->
+                connection.outputStream.use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                    }
+                    output.flush()
+                }
+            }
             val status = connection.responseCode
             if (status !in 200..299) throw IOException("Upload recusado pelo armazenamento ($status)")
         } finally {

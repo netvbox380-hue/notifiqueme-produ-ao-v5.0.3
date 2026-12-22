@@ -91,6 +91,7 @@ internal data class NativeAdminUiData(
     val feedbackSegments: List<String> = listOf("generic"),
     val attachments: List<NativeAdminAttachment> = emptyList(),
     val uploadPending: Boolean = false,
+    val uploadQueueCount: Int = 0,
     val successMessage: String? = null,
 )
 
@@ -120,21 +121,27 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     private data class PendingUpload(
         val filename: String,
         val mimeType: String,
-        val bytes: ByteArray,
+        val bytes: ByteArray? = null,
+        val sourceUri: android.net.Uri? = null,
+        val fileSize: Long = bytes?.size?.toLong() ?: 0L,
         val replaceFileId: Long? = null,
         val isSticker: Boolean = false,
         val isEdited: Boolean = false,
         val videoThumbnailBytes: ByteArray? = null,
         val durationMs: Long? = null,
         val localVideoUri: String? = null,
-    )
+    ) {
+        fun clearBytes() {
+            bytes?.fill(0)
+        }
+    }
     private val pendingUploads = ArrayDeque<PendingUpload>()
 
     fun clear() {
         generation++
         busy = false
         ownerTenantId = null
-        while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().bytes.fill(0)
+        while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().clearBytes()
         mutableState.value = NativeAdminUiState.Hidden
     }
 
@@ -267,12 +274,14 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             filename = filename,
             mimeType = mimeType,
             bytes = bytes,
+            fileSize = bytes.size.toLong(),
             replaceFileId = replaceFileId,
             isSticker = false,
             isEdited = isEdited,
         )
         if (current.uploadPending) {
             pendingUploads.addLast(pending)
+            mutableState.value = NativeAdminUiState.Loaded(current.copy(uploadQueueCount = pendingUploads.size + 1))
             return
         }
         beginUpload(mgr, pending)
@@ -280,6 +289,41 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
 
     fun uploadAttachment(filename: String, mimeType: String, bytes: ByteArray) {
         uploadAttachmentWithMeta(filename, mimeType, bytes, null, null, null)
+    }
+
+    fun uploadUriAttachment(
+        uri: android.net.Uri,
+        filename: String,
+        mimeType: String,
+        fileSize: Long,
+        videoThumbnailBytes: ByteArray? = null,
+        durationMs: Long? = null,
+    ) {
+        val mgr = manager ?: run { setError("Servidor não configurado."); return }
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
+        if (current.attachments.size + pendingUploads.size >= 20) {
+            setError("Limite máximo de 20 anexos por mensagem.")
+            return
+        }
+        if (fileSize <= 0L) {
+            setError("O arquivo \"$filename\" está vazio ou sem tamanho conhecido.")
+            return
+        }
+        val pending = PendingUpload(
+            filename = filename,
+            mimeType = mimeType,
+            sourceUri = uri,
+            fileSize = fileSize,
+            videoThumbnailBytes = videoThumbnailBytes,
+            durationMs = durationMs,
+            localVideoUri = uri.toString(),
+        )
+        if (current.uploadPending) {
+            pendingUploads.addLast(pending)
+            mutableState.value = NativeAdminUiState.Loaded(current.copy(uploadQueueCount = pendingUploads.size + 1))
+            return
+        }
+        beginUpload(mgr, pending)
     }
 
     fun uploadAttachmentWithMeta(
@@ -301,20 +345,28 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             filename = filename,
             mimeType = mimeType,
             bytes = bytes,
+            fileSize = bytes.size.toLong(),
             videoThumbnailBytes = videoThumbnailBytes,
             durationMs = durationMs,
             localVideoUri = localVideoUri,
         )
         if (current.uploadPending) {
             pendingUploads.addLast(pending)
+            mutableState.value = NativeAdminUiState.Loaded(current.copy(uploadQueueCount = pendingUploads.size + 1))
             return
         }
         beginUpload(mgr, pending)
     }
 
     private fun beginUpload(mgr: NativeSessionManager, pending: PendingUpload) {
-        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { pending.bytes.fill(0); return }
-        mutableState.value = NativeAdminUiState.Loaded(current.copy(uploadPending = true, error = null))
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { pending.clearBytes(); return }
+        mutableState.value = NativeAdminUiState.Loaded(
+            current.copy(
+                uploadPending = true,
+                uploadQueueCount = pendingUploads.size + 1,
+                error = null,
+            ),
+        )
         val requestGeneration = generation
         viewModelScope.launch {
             try {
@@ -322,16 +374,17 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                     val isImg = pending.mimeType.startsWith("image/")
                     val isVid = pending.mimeType.startsWith("video/")
                     var videoDurationMs = pending.durationMs
+                    val rawBytes = pending.bytes
                     val previewCopy = when {
-                        isImg -> {
-                            makeImageThumbnailBytes(pending.bytes, 420)
-                                ?: pending.bytes.takeIf { it.size <= 2 * 1024 * 1024 }?.copyOf()
+                        isImg && rawBytes != null -> {
+                            makeImageThumbnailBytes(rawBytes, 420)
+                                ?: rawBytes.takeIf { it.size <= 2 * 1024 * 1024 }?.copyOf()
                         }
                         isVid -> {
-                            pending.videoThumbnailBytes?.copyOf() ?: run {
+                            pending.videoThumbnailBytes?.copyOf() ?: rawBytes?.let {
                                 val extracted = work.notifique_me.nativeapp.NativeVideoThumbnails.extractFromBytes(
                                     getApplication(),
-                                    pending.bytes,
+                                    it,
                                     pending.mimeType,
                                     512,
                                 )
@@ -343,11 +396,19 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                         }
                         else -> null
                     }
-                    val retainedSource = if (isImg) {
-                        if (pending.bytes.size <= 6 * 1024 * 1024) pending.bytes.copyOf() else previewCopy?.copyOf()
+                    val retainedSource = if (isImg && rawBytes != null) {
+                        if (rawBytes.size <= 6 * 1024 * 1024) rawBytes.copyOf() else previewCopy?.copyOf()
                     } else null
                     val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
-                    val raw = uploadWithPutOrFallback(client, pending.filename, pending.mimeType, pending.bytes, ownerTenantId)
+                    val raw = uploadWithPutOrFallback(
+                        client = client,
+                        filename = pending.filename,
+                        mimeType = pending.mimeType,
+                        fileSize = pending.fileSize,
+                        bytes = rawBytes,
+                        sourceUri = pending.sourceUri,
+                        tenantId = ownerTenantId,
+                    )
                     raw.copy(
                         previewBytes = previewCopy,
                         originalBytes = retainedSource,
@@ -382,7 +443,11 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                             state.data.attachments + uploaded
                         }
                         mutableState.value = NativeAdminUiState.Loaded(
-                            state.data.copy(attachments = nextAttachments, uploadPending = false),
+                            state.data.copy(
+                                attachments = nextAttachments,
+                                uploadPending = false,
+                                uploadQueueCount = pendingUploads.size,
+                            ),
                         )
                     }
                 }
@@ -391,14 +456,23 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             } catch (error: Exception) {
                 if (requestGeneration == generation) {
                     val state = mutableState.value as? NativeAdminUiState.Loaded
-                    if (state != null) mutableState.value = NativeAdminUiState.Loaded(state.data.copy(uploadPending = false, error = friendlyMessage(error)))
+                    if (state != null) mutableState.value = NativeAdminUiState.Loaded(
+                        state.data.copy(
+                            uploadPending = false,
+                            uploadQueueCount = pendingUploads.size,
+                            error = friendlyMessage(error),
+                        ),
+                    )
                 }
             } finally {
-                pending.bytes.fill(0)
+                pending.clearBytes()
                 if (requestGeneration == generation && pendingUploads.isNotEmpty()) {
                     val state = mutableState.value as? NativeAdminUiState.Loaded
                     if (state != null && state.data.attachments.size < 20) beginUpload(mgr, pendingUploads.removeFirst())
-                    else while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().bytes.fill(0)
+                    else {
+                        while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().clearBytes()
+                        if (state != null) mutableState.value = NativeAdminUiState.Loaded(state.data.copy(uploadQueueCount = 0))
+                    }
                 }
             }
         }
@@ -408,23 +482,34 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         client: TrpcClient,
         filename: String,
         mimeType: String,
-        bytes: ByteArray,
+        fileSize: Long,
+        bytes: ByteArray?,
+        sourceUri: android.net.Uri?,
         tenantId: Long?,
     ): NativeAdminAttachment {
         var directPutCompleted = false
+        val app = getApplication<Application>()
         try {
             val created = client.mutation("upload.createPutUrl", JSONObject()
-                .put("filename", filename).put("mimeType", mimeType).put("fileSize", bytes.size)
+                .put("filename", filename).put("mimeType", mimeType).put("fileSize", fileSize)
                 .putOptionalLong("tenantId", tenantId)) as JSONObject
             val headers = mutableMapOf<String, String>()
             created.optJSONObject("requiredHeaders")?.keys()?.forEach { key -> headers[key] = created.optJSONObject("requiredHeaders")!!.optString(key) }
-            client.putBytes(created.getString("putUrl"), bytes, headers)
+            if (sourceUri != null) {
+                client.putStream(created.getString("putUrl"), fileSize, headers) {
+                    app.contentResolver.openInputStream(sourceUri)
+                        ?: throw IOException("Não foi possível abrir o arquivo selecionado para envio.")
+                }
+            } else {
+                val payload = bytes ?: throw IOException("Conteúdo de anexo indisponível.")
+                client.putBytes(created.getString("putUrl"), payload, headers)
+            }
             directPutCompleted = true
             val confirmationInput = JSONObject()
                 .put("fileKey", created.getString("fileKey"))
                 .put("filename", filename)
                 .put("mimeType", mimeType)
-                .put("fileSize", bytes.size)
+                .put("fileSize", fileSize)
             val createdFileId = created.optLong("fileId", 0L)
             if (createdFileId > 0L) {
                 confirmationInput.put("fileId", createdFileId)
@@ -432,18 +517,22 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             val confirmed = client.mutation("upload.confirmPutUpload", confirmationInput) as JSONObject
             val confirmedFileId = confirmed.optLong("fileId", 0L)
             if (confirmedFileId <= 0L) throw IOException("O servidor não confirmou o identificador do arquivo")
-            return NativeAdminAttachment(confirmedFileId, created.getString("fileKey"), filename, mimeType, bytes.size.toLong())
+            return NativeAdminAttachment(confirmedFileId, created.getString("fileKey"), filename, mimeType, fileSize)
         } catch (error: Exception) {
             val canFallback = !directPutCompleted &&
                 !mimeType.startsWith("video/") &&
-                bytes.size <= 4 * 1024 * 1024 &&
+                fileSize <= 4L * 1024L * 1024L &&
                 ((error is TrpcException && error.code == "PRECONDITION_FAILED") || error is IOException)
             if (!canFallback) throw error
+            val fallbackBytes = bytes ?: sourceUri?.let { uri ->
+                app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } ?: throw error
+            if (fallbackBytes.size > 4 * 1024 * 1024) throw error
             val fallback = client.mutation("upload.upload", JSONObject()
                 .put("filename", filename).put("mimeType", mimeType)
                 .putOptionalLong("tenantId", tenantId)
-                .put("fileData", Base64.encodeToString(bytes, Base64.NO_WRAP))) as JSONObject
-            return NativeAdminAttachment(fallback.getLong("fileId"), fallback.getString("fileKey"), filename, mimeType, bytes.size.toLong())
+                .put("fileData", Base64.encodeToString(fallbackBytes, Base64.NO_WRAP))) as JSONObject
+            return NativeAdminAttachment(fallback.getLong("fileId"), fallback.getString("fileKey"), filename, mimeType, fallbackBytes.size.toLong())
         }
     }
 

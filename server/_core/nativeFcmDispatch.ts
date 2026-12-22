@@ -60,7 +60,7 @@ export async function dispatchNativeHints(scope: NativeDispatchScope, key: Buffe
       } catch { result.unavailable++; }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, unique.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(8, unique.length) }, worker));
   return result;
 }
 

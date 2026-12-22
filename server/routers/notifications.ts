@@ -19,6 +19,7 @@ import { checkAndConsumeCredits, getTenantPlanLimits } from "../_core/credits";
 import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { jsonbArrayExpr, jsonbParam } from "../_core/jsonb";
+import { ENV } from "../_core/env";
 import { enqueueJob, processJobs } from "../_core/queue";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
 import { optionalMediaUrlSchema } from "../_core/mediaUrl";
@@ -1023,11 +1024,16 @@ export const notificationsRouter = router({
       });
       if (process.env.NODE_ENV === "test") {
         await dispatchPromise;
-      } else {
+      } else if (ENV.isNetlify || ENV.isAwsLambda) {
         await Promise.race([
           dispatchPromise,
           new Promise<void>((resolve) => setTimeout(resolve, 12_000)),
         ]);
+      } else {
+        // Persistent Node server (e.g., Render): the notification, credits, attachments,
+        // deliveries and durable job_queue row are already committed atomically above.
+        // Return immediately and let push dispatch (Web Push + Native FCM) finish in background.
+        void dispatchPromise;
       }
 
       return {

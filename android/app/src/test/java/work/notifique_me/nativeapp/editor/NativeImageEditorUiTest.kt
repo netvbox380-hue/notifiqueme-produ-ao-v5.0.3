@@ -491,4 +491,45 @@ class NativeImageEditorUiTest {
         compose.onNodeWithTag("composer-send-button").assertIsDisplayed()
         maybeSaveScreenshot("evidencia_mensagens_vazio.png")
     }
+
+    @Test
+    fun mainActivityUsesAdjustResizeAndComposerDisplaysUploadQueueCountAndMultilineTelegramInput() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val info = context.packageManager.getActivityInfo(
+            android.content.ComponentName(context, work.notifique_me.nativeapp.MainActivity::class.java),
+            0,
+        )
+        val adjustMode = info.softInputMode and android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+        assertEquals(
+            "MainActivity must declare adjustResize for edge-to-edge Compose IME handling",
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            adjustMode,
+        )
+
+        compose.setContent {
+            NotifiqueMePwaTheme {
+                NativeComposerPage(
+                    state = NativeAdminUiState.Loaded(
+                        NativeAdminUiData(
+                            uploadPending = true,
+                            uploadQueueCount = 3,
+                        ),
+                    ),
+                    onRefresh = {},
+                    onSend = { _, _, _, _, _, _, _ -> },
+                    onUpload = { _, _, _ -> },
+                    onRemoveAttachment = {},
+                    onBack = {},
+                    contentHorizontalPadding = 12.dp,
+                    fillViewport = true,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Enviando anexo (3 na fila)…").assertIsDisplayed()
+        compose.onNodeWithTag("composer-message-input").performTextInput("Linha 1\nLinha 2\nLinha 3")
+        compose.waitForIdle()
+        compose.onNodeWithText("Linha 1\nLinha 2\nLinha 3").assertIsDisplayed()
+    }
 }
