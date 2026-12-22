@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
@@ -10,6 +10,7 @@ import { assertRateLimit } from "../_core/rateLimit";
 import { requestIp } from "../_core/requestIp";
 import { ENV } from "../_core/env";
 import { getTenantStatusInfo } from "../_core/tenantAccess";
+import { getTenantPlanLimits } from "../_core/credits";
 import { optionalEmailSchema } from "../_core/mediaUrl";
 
 const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=work.notifique_me.twa";
@@ -34,6 +35,21 @@ export const referralsRouter = router({
       ))
       .limit(1);
     if (!ownerAdmin) throw new TRPCError({ code: "FORBIDDEN", message: "Administrador responsável inválido." });
+
+    const [openInvites] = await db
+      .select({ value: count() })
+      .from(referralInvites)
+      .where(and(
+        eq(referralInvites.inviterUserId, ctx.user.id),
+        inArray(referralInvites.status, ["pending", "opened"]),
+        gt(referralInvites.expiresAt, new Date()),
+      ));
+    if (Number(openInvites?.value ?? 0) >= 20) {
+      throw new TRPCError({
+        code: "TOO_MANY_REQUESTS",
+        message: "Você já possui muitos convites pendentes. Aguarde a utilização ou expiração antes de gerar novos.",
+      });
+    }
 
     const rawToken = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60_000);
@@ -96,6 +112,20 @@ export const referralsRouter = router({
         ))
         .limit(1);
       if (!inviter || !admin) throw new TRPCError({ code: "FORBIDDEN", message: "Convite sem vínculo válido." });
+
+      // Lock tenant row to serialize concurrent creations against the plan's maxUsers limit.
+      await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, invite.tenantId)).for("update");
+      const { limits } = await getTenantPlanLimits(invite.tenantId, tx as any);
+      const [currentUsersCount] = await tx
+        .select({ value: count() })
+        .from(users)
+        .where(and(eq(users.tenantId, invite.tenantId), eq(users.role, "user")));
+      if (Number(currentUsersCount?.value ?? 0) >= limits.maxUsers) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Esta empresa atingiu o limite de usuários do plano atual.",
+        });
+      }
 
       const exists = await tx.select({ id: users.id }).from(users).where(eq(users.openId, openId)).limit(1);
       if (exists.length) throw new TRPCError({ code: "CONFLICT", message: "Esse usuário já existe." });

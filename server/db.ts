@@ -39,12 +39,21 @@ export async function withDbDeadline<T>(operation: () => Promise<T>, timeoutMs =
 
 function databaseSslOption(connectionString: string) {
   // Explicit sslmode=disable is reserved for isolated local/test PostgreSQL.
-  // Managed production databases keep the existing TLS behavior by default.
+  // Production supports opt-in strict TLS verification via DATABASE_SSL_REJECT_UNAUTHORIZED=true
+  // (and optional DATABASE_SSL_CA PEM), while preserving compatibility with existing hosts.
   const mode = new URL(connectionString).searchParams.get("sslmode")?.toLowerCase();
   if (mode === "disable") {
     const host = new URL(connectionString).hostname;
     if (ENV.isProduction || !["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new Error("TLS disable permitted only for non-production loopback databases");
     return false;
+  }
+  const strictTls = String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || "").trim().toLowerCase() === "true";
+  const ca = (process.env.DATABASE_SSL_CA || "").trim();
+  if (strictTls || ca) {
+    return {
+      rejectUnauthorized: true,
+      ...(ca ? { ca } : {}),
+    };
   }
   return { rejectUnauthorized: false };
 }

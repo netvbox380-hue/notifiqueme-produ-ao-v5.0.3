@@ -481,4 +481,20 @@ export async function ensureSchema(db: PostgresJsDatabase<any>) {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_personal_stickers_owner ON personal_stickers("tenantId", "userId", "createdAt");`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_personal_stickers_file ON personal_stickers("fileId");`);
 
+  // Widen users.openId to match email login validation (up to 128 chars). Additive and safe.
+  await db.execute(sql`
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'users'
+          AND column_name = 'openId'
+          AND character_maximum_length < 128
+      ) THEN
+        ALTER TABLE users ALTER COLUMN "openId" TYPE varchar(128);
+      END IF;
+    END $$;
+  `);
+
 }

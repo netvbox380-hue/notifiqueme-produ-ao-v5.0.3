@@ -20,6 +20,7 @@ import { getCreditsUsageToday, getTenantPlanLimits } from "../_core/credits";
 import { EXTRA_CREDIT_PACKS, PLANS } from "../_core/plans";
 import { getTenantStatusInfo } from "../_core/tenantAccess";
 import { storagePut } from "../storage";
+import { matchesDeclaredMime } from "../_core/mediaMagic";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { resetPasswordAndRevokeSessionsInTransaction, revokeAllUserSessionsInTransaction } from "../_core/authSessions";
 import { normalizeSlug } from "../_core/slug";
@@ -827,18 +828,6 @@ getPlanLimits: protectedProcedure
       const tenantId = requireTenantAdmin(ctx);
       const adminId = ctx.user.id;
 
-      const { limits } = await getTenantPlanLimits(tenantId);
-      const [currentUsersCount] = await db
-        .select({ value: count() })
-        .from(users)
-        .where(and(eq(users.tenantId, tenantId), eq(users.role, "user")));
-      if (Number(currentUsersCount?.value ?? 0) >= limits.maxUsers) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: `Limite de ${limits.maxUsers} usuários do plano atingido. Faça upgrade para adicionar mais usuários.`,
-        });
-      }
-
       const openId = input.loginId.trim().toLowerCase();
 
       if (!isValidLoginIdOrEmail(openId)) {
@@ -876,6 +865,20 @@ getPlanLimits: protectedProcedure
       }
 
       const created = await db.transaction(async (tx) => {
+        // Lock tenant row so concurrent createUser calls cannot bypass maxUsers.
+        await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for("update");
+        const { limits } = await getTenantPlanLimits(tenantId, tx as any);
+        const [currentUsersCount] = await tx
+          .select({ value: count() })
+          .from(users)
+          .where(and(eq(users.tenantId, tenantId), eq(users.role, "user")));
+        if (Number(currentUsersCount?.value ?? 0) >= limits.maxUsers) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: `Limite de ${limits.maxUsers} usuários do plano atingido. Faça upgrade para adicionar mais usuários.`,
+          });
+        }
+
         const inserted = await tx
           .insert(users)
           .values({
@@ -1184,6 +1187,9 @@ getPlanLimits: protectedProcedure
     const buffer = Buffer.from(encoded, "base64");
     if (!buffer.length || buffer.length > 2 * 1024 * 1024) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "A logo deve ter no máximo 2 MB." });
+    }
+    if (!matchesDeclaredMime(buffer, input.mimeType)) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Conteúdo da imagem não corresponde ao tipo informado." });
     }
     const ext = input.mimeType === "image/png" ? "png" : input.mimeType === "image/webp" ? "webp" : "jpg";
     const fileKey = `uploads/tenant-logos/${tenantId}/logo-${randomUUID()}.${ext}`;

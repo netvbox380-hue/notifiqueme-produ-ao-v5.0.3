@@ -42,11 +42,22 @@ function isPrivateLanOrigin(o: string) {
  */
 export async function createApp() {
   const app = express();
+  app.disable("x-powered-by");
   // Direct/local requests trust no forwarding headers by default. Configure trusted proxy hops explicitly.
   const proxyHops = process.env.TRUST_PROXY_HOPS ?? (process.env.RENDER === "true" ? "1" : "0");
   if (!/^\d+$/.test(proxyHops) || Number(proxyHops) > 5) throw new Error("Invalid TRUST_PROXY_HOPS");
   app.set("trust proxy", Number(proxyHops));
   app.use(requestContextMiddleware);
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (ENV.isProduction) {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+  });
 
   // Em produção, não deixa subir sem segredos
   if (ENV.isProduction) {
@@ -74,13 +85,15 @@ export async function createApp() {
   // CORS somente para API (quando front e api estão em domínios diferentes)
   const allowedOrigins = new Set<string>();
 
-  // Dev
-  allowedOrigins.add("http://localhost:5173");
-  allowedOrigins.add("http://localhost:3000");
-  allowedOrigins.add("http://localhost:8888");
-  allowedOrigins.add("http://127.0.0.1:5173");
-  allowedOrigins.add("http://127.0.0.1:3000");
-  allowedOrigins.add("http://127.0.0.1:8888");
+  // Dev only: never allow localhost/loopback origins to make credentialed requests in production.
+  if (!ENV.isProduction) {
+    allowedOrigins.add("http://localhost:5173");
+    allowedOrigins.add("http://localhost:3000");
+    allowedOrigins.add("http://localhost:8888");
+    allowedOrigins.add("http://127.0.0.1:5173");
+    allowedOrigins.add("http://127.0.0.1:3000");
+    allowedOrigins.add("http://127.0.0.1:8888");
+  }
 
   const extraOrigins = String(
     process.env.CORS_ALLOWED_ORIGINS || process.env.ALLOWED_ORIGINS || ""
@@ -136,6 +149,25 @@ export async function createApp() {
    */
   const mediaHandler = async (req: express.Request, res: express.Response) => {
     try {
+      // Block cross-site browser requests that rely on ambient session cookies.
+      if (!req.headers.authorization) {
+        const originHeader = typeof req.headers.origin === "string" ? normalizeOrigin(req.headers.origin) : "";
+        const host = req.get("host");
+        const selfOrigin = host ? normalizeOrigin(`${req.protocol}://${host}`) : "";
+        const isAllowedOrigin = (o: string) =>
+          Boolean(o) &&
+          (o === selfOrigin ||
+            allowedOrigins.has(o) ||
+            (!ENV.isProduction && isPrivateLanOrigin(o)));
+        if (originHeader && !isAllowedOrigin(originHeader)) {
+          return res.status(403).json({ error: "Origem não autorizada" });
+        }
+        const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+        if (fetchSite === "cross-site" && extraOrigins.length === 0) {
+          return res.status(403).json({ error: "Origem não autorizada" });
+        }
+      }
+
       const ctx = await createContext({ req, res });
 
       if (ctx.authUnavailable) return res.status(503).json({ error: "Autenticação temporariamente indisponível" });

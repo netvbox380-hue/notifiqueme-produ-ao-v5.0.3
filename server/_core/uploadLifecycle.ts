@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull, lte, sql, notExists } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { storageHead, getStorageMode } from "../storage";
+import { storageDelete, storageHead, getStorageMode } from "../storage";
 import { alias } from "drizzle-orm/pg-core";
 import { files, fileUploadLifecycle, notifications, personalStickers, schedules, tenants } from "../../drizzle/schema";
 
@@ -260,4 +260,59 @@ export async function confirmScheduleUpload(db: any, imageUrl: string | undefine
       throw new TRPCError({ code: "FORBIDDEN", message: "Imagem fora do escopo do agendamento" });
     }
   });
+}
+
+/**
+ * Deletes file metadata rows and best-effort removes backing storage objects
+ * linked to purged notifications, skipping any file still referenced by
+ * personal stickers, active/inactive schedules, or tenant branding logos.
+ */
+export async function deleteUnreferencedNotificationFiles(db: any, notificationIds: number[]): Promise<number> {
+  const ids = Array.from(new Set(notificationIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)));
+  if (!ids.length) return 0;
+
+  const candidateFiles = await db
+    .select({ id: files.id, fileKey: files.fileKey })
+    .from(files)
+    .where(inArray(files.relatedNotificationId, ids));
+  if (!candidateFiles.length) return 0;
+
+  const candidateIds = candidateFiles.map((f: { id: number }) => Number(f.id));
+  const candidateKeys = candidateFiles.map((f: { fileKey: string }) => String(f.fileKey)).filter(Boolean);
+
+  const [stickerRefs, scheduleRefs, logoRefs] = await Promise.all([
+    db
+      .select({ fileId: personalStickers.fileId, fileKey: personalStickers.fileKey })
+      .from(personalStickers)
+      .where(sql`(${inArray(personalStickers.fileId, candidateIds)} OR ${inArray(personalStickers.fileKey, candidateKeys)})`),
+    db
+      .select({ imageUrl: schedules.imageUrl })
+      .from(schedules)
+      .where(inArray(schedules.imageUrl, candidateKeys)),
+    db
+      .select({ brandLogoFileKey: tenants.brandLogoFileKey })
+      .from(tenants)
+      .where(inArray(tenants.brandLogoFileKey, candidateKeys)),
+  ]);
+
+  const protectedIds = new Set(stickerRefs.map((r: { fileId: number }) => Number(r.fileId)));
+  const protectedKeys = new Set<string>([
+    ...stickerRefs.map((r: { fileKey: string }) => String(r.fileKey)),
+    ...scheduleRefs.map((r: { imageUrl: string | null }) => String(r.imageUrl || "")),
+    ...logoRefs.map((r: { brandLogoFileKey: string | null }) => String(r.brandLogoFileKey || "")),
+  ]);
+
+  const deletable = candidateFiles.filter(
+    (f: { id: number; fileKey: string }) =>
+      !protectedIds.has(Number(f.id)) && !protectedKeys.has(String(f.fileKey)),
+  );
+  if (!deletable.length) return 0;
+
+  await db.delete(files).where(inArray(files.id, deletable.map((f: { id: number }) => f.id)));
+  for (const file of deletable) {
+    if (typeof file.fileKey === "string" && file.fileKey.startsWith("uploads/")) {
+      await storageDelete(file.fileKey).catch(() => undefined);
+    }
+  }
+  return deletable.length;
 }

@@ -3,8 +3,8 @@ import { assertAdminLimit } from "../_core/adminLimits";
 import { ensureSecurityKey } from "../_core/deviceSecurity";
 import { router, protectedProcedure } from "../_core/trpc";
 import { getDb } from "../db";
-import { tenants, users, notifications, resellers, trustedDevices, adminSecurity } from "../../drizzle/schema";
-import { and, eq, sql, or, desc } from "drizzle-orm";
+import { tenants, users, notifications, groups, userGroups, deliveries, schedules, files, logs, resellers, trustedDevices, adminSecurity } from "../../drizzle/schema";
+import { and, eq, inArray, sql, or, desc } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { sanitizeBrandingInput } from "../_core/branding";
 import { hashPassword, isValidLoginIdOrEmail, isValidPassword } from "../_core/password";
@@ -12,6 +12,7 @@ import { assertUserInScopeOrThrow } from "../_core/ownership";
 import { resetPasswordAndRevokeSessionsInTransaction, revokeAllUserSessionsInTransaction } from "../_core/authSessions";
 import { normalizeSlug } from "../_core/slug";
 import { optionalEmailSchema } from "../_core/mediaUrl";
+import { storageDelete } from "../storage";
 
 async function getCurrentResellerOrThrow(ctx: any) {
   if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
@@ -105,6 +106,7 @@ export const resellerRouter = router({
   deleteTenant: protectedProcedure.input(z.number()).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     await assertTenantBelongsToReseller(db, reseller.id, input);
+    const fileKeysToDelete: string[] = [];
     await db.transaction(async (tx) => {
       const tenantUsers = await tx
         .select({ id: users.id, role: users.role })
@@ -115,9 +117,41 @@ export const resellerRouter = router({
           await revokeAllUserSessionsInTransaction(tx, u.id);
         }
       }
+      const tenantFiles = await tx
+        .select({ fileKey: files.fileKey })
+        .from(files)
+        .where(eq(files.tenantId, input));
+      for (const f of tenantFiles) {
+        if (f.fileKey && f.fileKey.startsWith("uploads/")) fileKeysToDelete.push(f.fileKey);
+      }
+      const [tenantRow] = await tx
+        .select({ brandLogoFileKey: tenants.brandLogoFileKey })
+        .from(tenants)
+        .where(eq(tenants.id, input))
+        .limit(1);
+      if (tenantRow?.brandLogoFileKey && tenantRow.brandLogoFileKey.startsWith("uploads/")) {
+        fileKeysToDelete.push(tenantRow.brandLogoFileKey);
+      }
+      const tenantGroups = await tx
+        .select({ id: groups.id })
+        .from(groups)
+        .where(eq(groups.tenantId, input));
+      const tenantGroupIds = tenantGroups.map((g) => g.id);
+      if (tenantGroupIds.length) {
+        await tx.delete(userGroups).where(inArray(userGroups.groupId, tenantGroupIds));
+      }
+      await tx.delete(groups).where(eq(groups.tenantId, input));
+      await tx.delete(deliveries).where(eq(deliveries.tenantId, input));
+      await tx.delete(notifications).where(eq(notifications.tenantId, input));
+      await tx.delete(schedules).where(eq(schedules.tenantId, input));
+      await tx.delete(files).where(eq(files.tenantId, input));
+      await tx.delete(logs).where(eq(logs.tenantId, input));
       await tx.update(users).set({ tenantId: null, role: "user", updatedAt: new Date() }).where(and(eq(users.tenantId, input), sql`${users.role} <> 'owner'`));
       await tx.delete(tenants).where(and(eq(tenants.id, input), eq(tenants.resellerId as any, reseller.id)));
     });
+    for (const fileKey of new Set(fileKeysToDelete)) {
+      await storageDelete(fileKey).catch(() => undefined);
+    }
     return { success: true };
   }),
 
@@ -159,13 +193,15 @@ export const resellerRouter = router({
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
     if (!input.tenantId) throw new TRPCError({ code: "BAD_REQUEST", message: "Selecione um tenant" });
     await assertTenantBelongsToReseller(db, reseller.id, input.tenantId);
-    await assertAdminLimit(db, input.tenantId);
     const openId = input.loginId.trim().toLowerCase();
     if (!isValidLoginIdOrEmail(openId)) throw new TRPCError({ code: "BAD_REQUEST", message: "Login inválido" });
     if (!isValidPassword(input.password)) throw new TRPCError({ code: "BAD_REQUEST", message: "Senha inválida" });
     const existing = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
     if (existing.length) throw new TRPCError({ code: "CONFLICT", message: "Usuário já existe" });
-    const result = await db.insert(users).values({ openId, email: input.email ? input.email.trim().toLowerCase() : null, name: input.name, role: "admin", tenantId: input.tenantId, loginMethod: "local", passwordHash: hashPassword(input.password) }).returning({ id: users.id });
+    const result = await db.transaction(async (tx) => {
+      await assertAdminLimit(tx, input.tenantId!);
+      return tx.insert(users).values({ openId, email: input.email ? input.email.trim().toLowerCase() : null, name: input.name, role: "admin", tenantId: input.tenantId, loginMethod: "local", passwordHash: hashPassword(input.password) }).returning({ id: users.id });
+    });
     const security = await ensureSecurityKey(result[0]?.id || 0);
     return { success: true, userId: result[0]?.id || 0, authorizationKey: security.key };
   }),
@@ -176,7 +212,6 @@ export const resellerRouter = router({
     if (target.tenantId) await assertTenantBelongsToReseller(db, reseller.id, target.tenantId as number);
     if (input.tenantId) {
       await assertTenantBelongsToReseller(db, reseller.id, input.tenantId);
-      await assertAdminLimit(db, input.tenantId, input.id);
     }
     const patch: any = { updatedAt: new Date() };
     if (input.name !== undefined) patch.name = input.name;
@@ -184,6 +219,9 @@ export const resellerRouter = router({
     if (input.tenantId !== undefined) patch.tenantId = input.tenantId;
     const tenantChanged = input.tenantId !== undefined && Number(input.tenantId) !== Number(target.tenantId);
     await db.transaction(async (tx) => {
+      if (input.tenantId) {
+        await assertAdminLimit(tx, input.tenantId, input.id);
+      }
       await tx.update(users).set(patch).where(and(eq(users.id, input.id), eq(users.role, "admin")));
       if (tenantChanged) {
         await revokeAllUserSessionsInTransaction(tx, input.id);

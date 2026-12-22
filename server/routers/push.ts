@@ -4,11 +4,41 @@ import { router, protectedProcedure } from "../_core/trpc";
 import { ENV } from "../_core/env";
 import { getDb } from "../db";
 import { pushSubscriptions } from "../../drizzle/schema";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { assertRateLimit } from "../_core/rateLimit";
 
-function assertSafePushEndpoint(rawEndpoint: string): string {
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  "fcm.googleapis.com",
+  "android.googleapis.com",
+  "updates.push.services.mozilla.com",
+  "updates-autopush.stage.mozaws.net",
+  "push.services.mozilla.com",
+  "web.push.apple.com",
+]);
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  ".push.apple.com",
+  ".notify.windows.com",
+  ".push.services.mozilla.com",
+  ".push.samsungosp.com",
+];
+
+const MAX_PUSH_SUBSCRIPTIONS_PER_USER = 10;
+
+function isAllowedPushHost(host: string): boolean {
+  if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) return true;
+  if (ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length)) {
+    return true;
+  }
+  const extraHosts = String(process.env.PUSH_ALLOWED_HOSTS || "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  return extraHosts.includes(host);
+}
+
+export function assertSafePushEndpoint(rawEndpoint: string): string {
   const trimmed = rawEndpoint.trim();
   let parsed: URL;
   try {
@@ -35,7 +65,7 @@ function assertSafePushEndpoint(rawEndpoint: string): string {
     host === "::1" ||
     /^fe80:/i.test(host) ||
     /^f[cd][0-9a-f]{2}:/i.test(host);
-  if (isPrivateOrLocal) {
+  if (isPrivateOrLocal || !isAllowedPushHost(host)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Endpoint de push não permitido" });
   }
   return parsed.toString();
@@ -72,15 +102,23 @@ function isExpiredSubscription(error: unknown): boolean {
 }
 
 async function safeSendAndPrune(db: Awaited<ReturnType<typeof requireDb>>, subscription: typeof pushSubscriptions.$inferSelect, payload: string) {
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
-    await webpush.sendNotification(
-      {
-        endpoint: subscription.endpoint,
-        keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-      },
-      payload,
-      { urgency: "high", TTL: 300 }
-    );
+    await Promise.race([
+      webpush.sendNotification(
+        {
+          endpoint: subscription.endpoint,
+          keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+        },
+        payload,
+        { urgency: "high", TTL: 300 }
+      ),
+      new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          reject(new Error("Push test timeout (8000ms)"));
+        }, 8000);
+      }),
+    ]);
     return { ok: true as const };
   } catch (error) {
     const expired = isExpiredSubscription(error);
@@ -95,6 +133,8 @@ async function safeSendAndPrune(db: Awaited<ReturnType<typeof requireDb>>, subsc
       expired,
       error: error instanceof Error ? error.message : String(error),
     };
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
   }
 }
 
@@ -169,6 +209,13 @@ export const pushRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      await assertRateLimit({
+        req: ctx.req,
+        key: "push.subscribe",
+        scope: String(ctx.user.id),
+        limit: 30,
+        windowMs: 60_000,
+      });
       const db = await requireDb(); // ✅ FIX
       const userId = ctx.user.id;
       const endpoint = assertSafePushEndpoint(input.endpoint);
@@ -203,6 +250,19 @@ export const pushRouter = router({
             updatedAt: new Date(),
           } as any,
         });
+
+      // Keep at most the 10 most recent subscriptions per user to prevent amplification.
+      const overflow = await db
+        .select({ id: pushSubscriptions.id })
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.userId, userId))
+        .orderBy(desc(pushSubscriptions.updatedAt), desc(pushSubscriptions.id))
+        .offset(MAX_PUSH_SUBSCRIPTIONS_PER_USER);
+      if (overflow.length) {
+        await db
+          .delete(pushSubscriptions)
+          .where(and(eq(pushSubscriptions.userId, userId), inArray(pushSubscriptions.id, overflow.map((row) => row.id))));
+      }
 
       console.info("[PUSH SUBSCRIBE] subscription salva", {
         userId,
@@ -267,7 +327,17 @@ export const pushRouter = router({
       subscriptions: subs.length,
     });
 
-    const results = await Promise.all(subs.map((s: any) => safeSendAndPrune(db, s, payload)));
+    const results: Awaited<ReturnType<typeof safeSendAndPrune>>[] = new Array(subs.length);
+    let cursor = 0;
+    const concurrency = Math.min(5, subs.length);
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (cursor < subs.length) {
+          const idx = cursor++;
+          results[idx] = await safeSendAndPrune(db, subs[idx] as any, payload);
+        }
+      }),
+    );
 
     const sent = results.filter((result) => result.ok).length;
     const failures = results.filter((result) => !result.ok);

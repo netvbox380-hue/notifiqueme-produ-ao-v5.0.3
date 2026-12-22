@@ -23,7 +23,7 @@ import { ENV } from "../_core/env";
 import { enqueueJob, processJobs } from "../_core/queue";
 import { assertAttachmentPolicy } from "../_core/notificationPolicy";
 import { optionalMediaUrlSchema } from "../_core/mediaUrl";
-import { confirmAuthorizedUploadBatch, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
+import { confirmAuthorizedUploadBatch, deleteUnreferencedNotificationFiles, lockConfirmedUploadReferences } from "../_core/uploadLifecycle";
 import { resolveRecipientIds } from "../_core/recipientScope";
 import { DEFAULT_FEEDBACK_PRESETS } from "../data/defaultFeedbackPresets";
 import { getRequestContext, getSanitizedRequestMeta } from "../_core/requestContext";
@@ -525,6 +525,7 @@ export const notificationsRouter = router({
 
         totalDeletedDeliveries += deletedDeliveriesCount;
         totalDeletedNotifications += ids.length;
+        await deleteUnreferencedNotificationFiles(db, ids).catch(() => undefined);
       }
 
       // deliveries count aproximado (cálculo real é caro); deixa 0 e reporta notifications.
@@ -985,17 +986,21 @@ export const notificationsRouter = router({
           }
         }
 
-        await tx.insert(deliveries).values(
-          userIds.map((userId) => ({
-            tenantId,
-            notificationId: createdId,
-            userId,
-            status: "sent",
-            deliveredAt: now,
-            isRead: false,
-            errorMessage: null,
-          })) as any,
-        );
+        const DELIVERY_CHUNK_SIZE = 500;
+        for (let i = 0; i < userIds.length; i += DELIVERY_CHUNK_SIZE) {
+          const chunk = userIds.slice(i, i + DELIVERY_CHUNK_SIZE);
+          await tx.insert(deliveries).values(
+            chunk.map((userId) => ({
+              tenantId,
+              notificationId: createdId,
+              userId,
+              status: "sent",
+              deliveredAt: now,
+              isRead: false,
+              errorMessage: null,
+            })) as any,
+          );
+        }
 
         // The durable dispatch job commits with the notification, credits,
         // attachments and inbox rows. A process crash after commit cannot

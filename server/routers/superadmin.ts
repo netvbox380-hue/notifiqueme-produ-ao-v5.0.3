@@ -3,7 +3,7 @@ import { assertAdminLimit } from "../_core/adminLimits";
 import { ensureSecurityKey } from "../_core/deviceSecurity";
 import { router, ownerProcedure } from "../_core/trpc";
 import { getDb } from "../db";
-import { tenants, users, notifications, groups, resellers, trustedDevices, adminSecurity } from "../../drizzle/schema";
+import { tenants, users, notifications, groups, userGroups, deliveries, schedules, files, logs, resellers, trustedDevices, adminSecurity } from "../../drizzle/schema";
 import { eq, sql, count, or, and, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { sanitizeBrandingInput } from "../_core/branding";
@@ -11,6 +11,7 @@ import { isValidLoginIdOrEmail, isValidPassword, hashPassword } from "../_core/p
 import { resetPasswordAndRevokeSessionsInTransaction, revokeAllUserSessionsInTransaction } from "../_core/authSessions";
 import { normalizeSlug } from "../_core/slug";
 import { optionalEmailSchema } from "../_core/mediaUrl";
+import { storageDelete } from "../storage";
 
 
 
@@ -195,6 +196,7 @@ export const superAdminRouter = router({
         });
       }
 
+      const fileKeysToDelete: string[] = [];
       await db.transaction(async (tx) => {
         const tenantUsers = await tx
           .select({ id: users.id, role: users.role })
@@ -205,12 +207,44 @@ export const superAdminRouter = router({
             await revokeAllUserSessionsInTransaction(tx, u.id);
           }
         }
+        const tenantFiles = await tx
+          .select({ fileKey: files.fileKey })
+          .from(files)
+          .where(eq(files.tenantId, input));
+        for (const f of tenantFiles) {
+          if (f.fileKey && f.fileKey.startsWith("uploads/")) fileKeysToDelete.push(f.fileKey);
+        }
+        const [tenantRow] = await tx
+          .select({ brandLogoFileKey: tenants.brandLogoFileKey })
+          .from(tenants)
+          .where(eq(tenants.id, input))
+          .limit(1);
+        if (tenantRow?.brandLogoFileKey && tenantRow.brandLogoFileKey.startsWith("uploads/")) {
+          fileKeysToDelete.push(tenantRow.brandLogoFileKey);
+        }
+        const tenantGroups = await tx
+          .select({ id: groups.id })
+          .from(groups)
+          .where(eq(groups.tenantId, input));
+        const tenantGroupIds = tenantGroups.map((g) => g.id);
+        if (tenantGroupIds.length) {
+          await tx.delete(userGroups).where(inArray(userGroups.groupId, tenantGroupIds));
+        }
+        await tx.delete(groups).where(eq(groups.tenantId, input));
+        await tx.delete(deliveries).where(eq(deliveries.tenantId, input));
+        await tx.delete(notifications).where(eq(notifications.tenantId, input));
+        await tx.delete(schedules).where(eq(schedules.tenantId, input));
+        await tx.delete(files).where(eq(files.tenantId, input));
+        await tx.delete(logs).where(eq(logs.tenantId, input));
         await tx
           .update(users)
           .set({ tenantId: null, role: "user", updatedAt: new Date() })
           .where(and(eq(users.tenantId, input), sql`${users.role} <> 'owner'`));
         await tx.delete(tenants).where(eq(tenants.id, input));
       });
+      for (const fileKey of new Set(fileKeysToDelete)) {
+        await storageDelete(fileKey).catch(() => undefined);
+      }
 
       return { success: true };
     }),
@@ -388,68 +422,42 @@ export const superAdminRouter = router({
           message: "Não é permitido sobrescrever ou rebaixar a conta Owner",
         });
       }
-      if (targetRole === "admin" && input.tenantId) {
-        await assertAdminLimit(db, input.tenantId, existing[0]?.role === "admin" ? existing[0].id : undefined);
-      }
-
       if (existing.length > 0) {
-        await db
-          .update(users)
-          .set({
-            role: targetRole as any,
-            tenantId: targetRole === "reseller" ? null : input.tenantId!,
-            name: input.name,
-            email: email ?? existing[0].email,
-            passwordHash: existing[0].passwordHash ?? hashPassword(input.password),
-            updatedAt: new Date(),
-          })
-          .where(eq(users.openId, openId));
-
-        if (targetRole === "reseller") {
-          const existingReseller = await db
-            .select()
-            .from(resellers)
-            .where(eq(resellers.userId, existing[0].id))
-            .limit(1);
-
-          if (!existingReseller.length) {
-            await db.insert(resellers).values({
-              name: input.name,
-              slug: openId.replace(/[^a-z0-9-_.]/g, "-").slice(0, 100),
-              userId: existing[0].id,
-            });
-          }
-        } else {
-          await db.delete(resellers).where(eq(resellers.userId, existing[0].id));
-        }
-
-        const security = await ensureSecurityKey(existing[0].id);
-        return { success: true, userId: existing[0].id, updated: true, authorizationKey: security.key };
-      }
-
-      const result = await db
-        .insert(users)
-        .values({
-          openId,
-          email,
-          name: input.name,
-          role: targetRole as any,
-          tenantId: targetRole === "reseller" ? null : input.tenantId!,
-          loginMethod: "local",
-          passwordHash: hashPassword(input.password),
-        })
-        .returning({ id: users.id });
-
-      if (targetRole === "reseller") {
-        await db.insert(resellers).values({
-          name: input.name,
-          slug: openId.replace(/[^a-z0-9-_.]/g, "-").slice(0, 100),
-          userId: result[0]?.id || 0,
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Usuário já existe. Use a edição de administrador para alterar o perfil ou empresa.",
         });
       }
 
-      const security = await ensureSecurityKey(result[0]?.id || 0);
-      return { success: true, userId: result[0]?.id || 0, updated: false, authorizationKey: security.key };
+      const createdId = await db.transaction(async (tx) => {
+        if (targetRole === "admin" && input.tenantId) {
+          await assertAdminLimit(tx, input.tenantId);
+        }
+        const inserted = await tx
+          .insert(users)
+          .values({
+            openId,
+            email,
+            name: input.name,
+            role: targetRole as any,
+            tenantId: targetRole === "reseller" ? null : input.tenantId!,
+            loginMethod: "local",
+            passwordHash: hashPassword(input.password),
+          })
+          .returning({ id: users.id });
+        const userId = inserted[0]?.id || 0;
+        if (targetRole === "reseller") {
+          await tx.insert(resellers).values({
+            name: input.name,
+            slug: openId.replace(/[^a-z0-9-_.]/g, "-").slice(0, 100),
+            userId,
+          });
+        }
+        return userId;
+      });
+
+      const security = await ensureSecurityKey(createdId);
+      return { success: true, userId: createdId, updated: false, authorizationKey: security.key };
     }),
 
   /**
@@ -512,10 +520,6 @@ export const superAdminRouter = router({
           });
         }
       }
-      if (nextRole === "admin" && nextTenantId !== null) {
-        await assertAdminLimit(db, Number(nextTenantId), input.id);
-      }
-
       const updateData: Record<string, unknown> = {
         updatedAt: new Date(),
         role: nextRole,
@@ -528,6 +532,9 @@ export const superAdminRouter = router({
       const scopeChanged = nextRole !== current[0].role || (nextRole === "reseller" ? null : nextTenantId) !== current[0].tenantId;
 
       await db.transaction(async (tx) => {
+        if (nextRole === "admin" && nextTenantId !== null) {
+          await assertAdminLimit(tx, Number(nextTenantId), input.id);
+        }
         await tx.update(users).set(updateData).where(eq(users.id, input.id));
 
         if (nextRole === "reseller") {
@@ -631,8 +638,8 @@ export const superAdminRouter = router({
         });
       }
 
-      await assertAdminLimit(db, input.tenantId, input.userId);
       await db.transaction(async (tx) => {
+        await assertAdminLimit(tx, input.tenantId, input.userId);
         await tx
           .update(users)
           .set({ role: "admin", tenantId: input.tenantId, updatedAt: new Date() })

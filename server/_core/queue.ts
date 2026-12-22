@@ -446,24 +446,29 @@ async function handleJob(type: JobType, payloadStr: string) {
         });
 
     userIds = Array.from(new Set(userIds));
-    // Create deliveries idempotently (unique constraint may not exist, so we best-effort)
+    const BATCH_SIZE = 500;
+    // Create deliveries idempotently in chunks to avoid N+1 database round-trips.
     if (userIds.length) {
+      const deliveredAt = now();
       await db.transaction(async (tx) => {
-        for (const uid of userIds) {
+        for (let i = 0; i < userIds.length; i += BATCH_SIZE) {
+          const chunk = userIds.slice(i, i + BATCH_SIZE);
           await tx
             .insert(deliveries)
-            .values({
-              tenantId: n.tenantId,
-              notificationId: n.id,
-              userId: uid,
-              status: "delivered",
-              deliveredAt: now(),
-              isRead: false,
-            })
+            .values(
+              chunk.map((uid) => ({
+                tenantId: n.tenantId,
+                notificationId: n.id,
+                userId: uid,
+                status: "delivered" as const,
+                deliveredAt,
+                isRead: false,
+              })),
+            )
             .onConflictDoNothing({
               target: [deliveries.tenantId, deliveries.notificationId, deliveries.userId],
             });
-}
+        }
       });
     }
 
@@ -494,31 +499,38 @@ async function handleJob(type: JobType, payloadStr: string) {
         );
     }
 
-    if (pushFailedUserIds.length) {
-      for (const userId of pushFailedUserIds) {
-        await db
-          .update(deliveries)
-          .set({
-            status: "delivered",
-            deliveredAt: dispatchedAt,
-            errorMessage: String(pushResult?.errorsByUserId?.[userId] || "Falha ao enviar push; entregue na caixa de entrada").slice(0, 5000),
-          })
-          .where(and(eq(deliveries.notificationId, n.id), eq(deliveries.userId, userId)));
+    const applyGroupedErrorUpdates = async (targetUserIds: number[], fallbackMessage: string) => {
+      if (!targetUserIds.length) return;
+      const byMessage = new Map<string, number[]>();
+      for (const userId of targetUserIds) {
+        const message = String(pushResult?.errorsByUserId?.[userId] || fallbackMessage).slice(0, 5000);
+        const list = byMessage.get(message);
+        if (list) list.push(userId);
+        else byMessage.set(message, [userId]);
       }
-    }
+      for (const [message, groupedIds] of byMessage) {
+        for (let i = 0; i < groupedIds.length; i += BATCH_SIZE) {
+          const chunk = groupedIds.slice(i, i + BATCH_SIZE);
+          await db
+            .update(deliveries)
+            .set({
+              status: "delivered",
+              deliveredAt: dispatchedAt,
+              errorMessage: message,
+            })
+            .where(and(eq(deliveries.notificationId, n.id), inArray(deliveries.userId, chunk)));
+        }
+      }
+    };
 
-    if (pushSkippedUserIds.length) {
-      for (const userId of pushSkippedUserIds) {
-        await db
-          .update(deliveries)
-          .set({
-            status: "delivered",
-            deliveredAt: dispatchedAt,
-            errorMessage: String(pushResult?.errorsByUserId?.[userId] || "Usuário sem push ativo; entregue na caixa de entrada").slice(0, 5000),
-          })
-          .where(and(eq(deliveries.notificationId, n.id), eq(deliveries.userId, userId)));
-      }
-    }
+    await applyGroupedErrorUpdates(
+      pushFailedUserIds,
+      "Falha ao enviar push; entregue na caixa de entrada",
+    );
+    await applyGroupedErrorUpdates(
+      pushSkippedUserIds,
+      "Usuário sem push ativo; entregue na caixa de entrada",
+    );
 
     if (n.scheduleId) {
       const successCount = userIds.length;

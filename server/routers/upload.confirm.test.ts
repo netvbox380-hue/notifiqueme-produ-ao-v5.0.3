@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   removeRow: vi.fn(),
   find: vi.fn(),
   scope: vi.fn(),
+  planLimits: vi.fn(),
   lifecycle: vi.fn(),
   notification: vi.fn(),
   transition: vi.fn(),
@@ -37,7 +38,7 @@ vi.mock("../_core/ownership", () => ({
   assertTenantInScopeOrThrow: mocks.scope,
 }));
 vi.mock("../_core/credits", () => ({
-  getTenantPlanLimits: vi.fn(),
+  getTenantPlanLimits: mocks.planLimits,
 }));
 vi.mock("../_core/rateLimit", () => ({
   assertRateLimit: vi.fn(),
@@ -63,6 +64,7 @@ describe("confirmPutUpload authorization and storage verification", () => {
     mocks.find.mockResolvedValue([record]);
     mocks.head.mockResolvedValue({ size: 4096, contentType: "image/png", key: record.fileKey });
     mocks.scope.mockResolvedValue(undefined);
+    mocks.planLimits.mockResolvedValue({ plan: "basic", limits: { maxFileSizeBytes: 40 * 1024 * 1024 } });
     mocks.lifecycle.mockResolvedValue([]);
     mocks.notification.mockResolvedValue([{ id: 77 }]);
     mocks.transition.mockResolvedValue([{ fileId: 12 }]);
@@ -234,6 +236,19 @@ describe("confirmPutUpload authorization and storage verification", () => {
       fileSize: 4096,
     })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(mocks.head).toHaveBeenCalledOnce();
+  });
+
+  it("rejects metadata recovery when file size exceeds tenant plan maxFileSizeBytes", async () => {
+    mocks.find.mockResolvedValue([]);
+    mocks.planLimits.mockResolvedValueOnce({ plan: "basic", limits: { maxFileSizeBytes: 1024 } });
+    await expect(caller().confirmPutUpload({
+      fileId: 12,
+      fileKey: record.fileKey,
+      filename: "huge.png",
+      mimeType: "image/png",
+      fileSize: 4096,
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mocks.head).not.toHaveBeenCalled();
   });
 
   it("rejects nonexistent metadata without querying storage", async () => {

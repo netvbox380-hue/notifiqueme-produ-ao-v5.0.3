@@ -45,7 +45,8 @@ describe("Mercado Pago guardrails", () => {
 
       const dataId = "PAY-123";
       const requestId = "req-abc";
-      const ts = "1700000000";
+      const nowSec = Math.floor(Date.now() / 1000);
+      const ts = String(nowSec);
       const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${ts};`;
       const v1 = crypto.createHmac("sha256", "ci-webhook-secret").update(manifest).digest("hex");
 
@@ -60,7 +61,15 @@ describe("Mercado Pago guardrails", () => {
       ).toBe(false);
       expect(verifyWebhookSignature({}, dataId)).toBe(false);
       expect(
-        verifyWebhookSignature({ "x-signature": "ts=1700000000,v1=00", "x-request-id": requestId }, dataId),
+        verifyWebhookSignature({ "x-signature": `ts=${ts},v1=00`, "x-request-id": requestId }, dataId),
+      ).toBe(false);
+
+      // Expired timestamp (replay protection window = 15 minutes)
+      const oldTs = "1700000000";
+      const oldManifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${oldTs};`;
+      const oldV1 = crypto.createHmac("sha256", "ci-webhook-secret").update(oldManifest).digest("hex");
+      expect(
+        verifyWebhookSignature({ "x-signature": `ts=${oldTs},v1=${oldV1}`, "x-request-id": requestId }, dataId),
       ).toBe(false);
     } finally {
       env.mercadoPagoWebhookSecret = original.secret;

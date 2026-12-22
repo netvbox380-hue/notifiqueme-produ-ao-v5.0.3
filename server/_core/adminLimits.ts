@@ -13,6 +13,7 @@ export async function assertAdminLimit(
       .select({ plan: tenants.plan })
       .from(tenants)
       .where(eq(tenants.id, tenantId))
+      .for("update")
       .limit(1)
   )[0];
 

@@ -95,6 +95,15 @@ describe("S3 storage contract (AWS SDK mocked; no external bucket)", () => {
     });
   });
 
+  it("binds ContentLength into the presigned PUT command when supplied", async () => {
+    await storage.storageCreatePutUrl("uploads/41/902/sized.png", "image/png", 900, false, 2048);
+    expect(getSignedUrlMock.mock.calls[0][1].input).toMatchObject({
+      Key: "uploads/41/902/sized.png",
+      ContentType: "image/png",
+      ContentLength: 2048,
+    });
+  });
+
   it("creates a short-lived signed GET for the exact object key", async () => {
     const result = await storage.storageGet("uploads/41/902/video-1.mp4");
 

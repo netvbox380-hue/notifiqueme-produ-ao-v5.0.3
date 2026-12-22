@@ -77,11 +77,16 @@ export async function createRecurringSubscription(input: { tenantId: number; use
   return { checkoutUrl: data.init_point, subscriptionId: data.id, externalReference };
 }
 
-export function verifyWebhookSignature(headers: Record<string, any>, dataId: string) {
+const WEBHOOK_MAX_AGE_MS = 15 * 60_000;
+
+export function verifyWebhookSignature(headers: Record<string, any>, dataId: string, nowMs = Date.now()) {
   if (!ENV.mercadoPagoWebhookSecret) return !ENV.isProduction;
   const signature = String(headers["x-signature"] || ""); const requestId = String(headers["x-request-id"] || "");
   const parts = Object.fromEntries(signature.split(",").map((x) => x.trim().split("=")));
-  if (!parts.ts || !parts.v1) return false;
+  if (!parts.ts || !parts.v1 || !/^\d{10,13}$/.test(parts.ts)) return false;
+  const tsNum = Number(parts.ts);
+  const tsMs = tsNum > 1e12 ? tsNum : tsNum * 1000;
+  if (!Number.isFinite(tsMs) || Math.abs(nowMs - tsMs) > WEBHOOK_MAX_AGE_MS) return false;
   const manifestParts: string[] = [];
   if (dataId) manifestParts.push(`id:${dataId.toLowerCase()};`);
   if (requestId) manifestParts.push(`request-id:${requestId};`);
@@ -105,87 +110,97 @@ export async function processPaymentNotification(paymentId: string, eventId: str
   const { data } = await api.get(`/v1/payments/${encodeURIComponent(paymentId)}`, { headers: auth() });
   const externalReference = String(data.external_reference || "");
   const db = await getDb();
-  const base = (await db.select().from(payments).where(eq(payments.externalReference, externalReference)).limit(1))[0];
-  if (!base) { await markEventProcessed(eventId, eventType, payload); return { ignored: true }; }
+  // All state transitions, credit grants, subscription updates and webhook idempotency commit atomically.
+  return db.transaction(async (tx) => {
+    const claimed = await tx
+      .insert(paymentWebhookEvents)
+      .values({ provider: "mercado_pago", eventId, eventType, payload })
+      .onConflictDoNothing({ target: paymentWebhookEvents.eventId })
+      .returning({ id: paymentWebhookEvents.id });
+    if (!claimed.length) return { duplicate: true };
 
-  const providerCurrency = String(data.currency_id || "").toUpperCase();
-  const providerAmountCents = Math.round(Number(data.transaction_amount || 0) * 100);
-  if (providerCurrency !== String(base.currency || "BRL").toUpperCase()) {
-    throw new Error(`Moeda divergente no pagamento ${data.id}`);
-  }
-  if (providerAmountCents !== Number(base.amountCents)) {
-    throw new Error(`Valor divergente no pagamento ${data.id}`);
-  }
+    const base = (await tx.select().from(payments).where(eq(payments.externalReference, externalReference)).for("update").limit(1))[0];
+    if (!base) return { ignored: true };
 
-  // Cada renovação recorrente gera um novo pagamento no Mercado Pago.
-  let local = base;
-  if (base.providerPaymentId && String(base.providerPaymentId) !== String(data.id)) {
-    const childReference = `${externalReference}:payment:${data.id}`;
-    const existingChild = (await db.select().from(payments).where(eq(payments.externalReference, childReference)).limit(1))[0];
-    if (existingChild) local = existingChild;
-    else {
-      const created = await db.insert(payments).values({
-        tenantId: base.tenantId, userId: base.userId, kind: base.kind, plan: base.plan, creditPackId: base.creditPackId,
-        amountCents: Math.round(Number(data.transaction_amount || base.amountCents / 100) * 100),
-        status: "pending", providerPaymentId: String(data.id), externalReference: childReference, rawPayload: data,
-      }).returning();
-      local = created[0];
+    const providerCurrency = String(data.currency_id || "").toUpperCase();
+    const providerAmountCents = Math.round(Number(data.transaction_amount || 0) * 100);
+    if (providerCurrency !== String(base.currency || "BRL").toUpperCase()) {
+      throw new Error(`Moeda divergente no pagamento ${data.id}`);
     }
-  }
+    if (providerAmountCents !== Number(base.amountCents)) {
+      throw new Error(`Valor divergente no pagamento ${data.id}`);
+    }
 
-  const status = String(data.status || "pending");
-  const priorStatus = String(local.status || "pending");
-  const transitioned = await db.update(payments).set({
-    providerPaymentId: String(data.id), status, paidAt: status === "approved" ? new Date(data.date_approved || Date.now()) : local.paidAt,
-    rawPayload: data, updatedAt: new Date(),
-  }).where(and(eq(payments.id, local.id), ne(payments.status, status))).returning({ id: payments.id });
-  const statusChanged = transitioned.length > 0;
-
-  if (status === "approved" && priorStatus !== "approved" && statusChanged) {
-    if (local.kind === "credits" && local.creditPackId) {
-      const pack = EXTRA_CREDIT_PACKS.find((x) => x.id === local.creditPackId);
-      if (pack) {
-        const wallet = await db.insert(creditWallets).values({ tenantId: local.tenantId, balance: pack.credits })
-          .onConflictDoUpdate({ target: creditWallets.tenantId, set: { balance: sql`${creditWallets.balance} + ${pack.credits}`, updatedAt: new Date() } })
-          .returning({ balance: creditWallets.balance });
-        await db.insert(creditTransactions).values({ tenantId: local.tenantId, type: "purchase", amount: pack.credits, balanceAfter: wallet[0]?.balance || pack.credits, paymentId: local.id, description: `Compra ${pack.id}` });
+    // Cada renovação recorrente gera um novo pagamento no Mercado Pago.
+    let local = base;
+    if (base.providerPaymentId && String(base.providerPaymentId) !== String(data.id)) {
+      const childReference = `${externalReference}:payment:${data.id}`;
+      const existingChild = (await tx.select().from(payments).where(eq(payments.externalReference, childReference)).for("update").limit(1))[0];
+      if (existingChild) local = existingChild;
+      else {
+        const created = await tx.insert(payments).values({
+          tenantId: base.tenantId, userId: base.userId, kind: base.kind, plan: base.plan, creditPackId: base.creditPackId,
+          amountCents: Math.round(Number(data.transaction_amount || base.amountCents / 100) * 100),
+          status: "pending", providerPaymentId: String(data.id), externalReference: childReference, rawPayload: data,
+        }).returning();
+        local = created[0];
       }
     }
-    if ((local.kind === "plan" || local.kind === "subscription") && local.plan) {
-      const tenant = (await db.select({ expiresAt: tenants.subscriptionExpiresAt }).from(tenants).where(eq(tenants.id, local.tenantId)).limit(1))[0];
-      const now = new Date(); const current = tenant?.expiresAt ? new Date(tenant.expiresAt) : now;
-      const start = current > now ? current : now; const end = new Date(start); end.setMonth(end.getMonth() + 1);
-      await db.update(tenants).set({ plan: local.plan, status: "active", subscriptionExpiresAt: end, updatedAt: now }).where(eq(tenants.id, local.tenantId));
-      await db.insert(subscriptions).values({ tenantId: local.tenantId, plan: local.plan, status: "active", currentPeriodStart: start, currentPeriodEnd: end, nextBillingAt: end })
-        .onConflictDoUpdate({ target: subscriptions.tenantId, set: { plan: local.plan, status: "active", currentPeriodStart: start, currentPeriodEnd: end, nextBillingAt: end, updatedAt: now } });
-    }
-  }
 
-  if (["refunded", "charged_back"].includes(status) && priorStatus === "approved" && statusChanged) {
-    if (local.kind === "credits" && local.creditPackId) {
-      const pack = EXTRA_CREDIT_PACKS.find((x) => x.id === local.creditPackId);
-      if (pack) {
-        const wallet = await db.insert(creditWallets).values({ tenantId: local.tenantId, balance: 0 })
-          .onConflictDoUpdate({ target: creditWallets.tenantId, set: { balance: sql`GREATEST(0, ${creditWallets.balance} - ${pack.credits})`, updatedAt: new Date() } })
-          .returning({ balance: creditWallets.balance });
-        await db.insert(creditTransactions).values({ tenantId: local.tenantId, type: "refund", amount: -pack.credits, balanceAfter: wallet[0]?.balance || 0, paymentId: local.id, description: `Estorno ${pack.id}` });
+    const status = String(data.status || "pending");
+    const priorStatus = String(local.status || "pending");
+    const transitioned = await tx.update(payments).set({
+      providerPaymentId: String(data.id), status, paidAt: status === "approved" ? new Date(data.date_approved || Date.now()) : local.paidAt,
+      rawPayload: data, updatedAt: new Date(),
+    }).where(and(eq(payments.id, local.id), ne(payments.status, status))).returning({ id: payments.id });
+    const statusChanged = transitioned.length > 0;
+
+    if (status === "approved" && priorStatus !== "approved" && statusChanged) {
+      if (local.kind === "credits" && local.creditPackId) {
+        const pack = EXTRA_CREDIT_PACKS.find((x) => x.id === local.creditPackId);
+        if (pack) {
+          const wallet = await tx.insert(creditWallets).values({ tenantId: local.tenantId, balance: pack.credits })
+            .onConflictDoUpdate({ target: creditWallets.tenantId, set: { balance: sql`${creditWallets.balance} + ${pack.credits}`, updatedAt: new Date() } })
+            .returning({ balance: creditWallets.balance });
+          await tx.insert(creditTransactions).values({ tenantId: local.tenantId, type: "purchase", amount: pack.credits, balanceAfter: wallet[0]?.balance || pack.credits, paymentId: local.id, description: `Compra ${pack.id}` });
+        }
       }
-    } else if (local.kind === "plan" || local.kind === "subscription") {
-      await db.update(tenants).set({ status: "suspended", updatedAt: new Date() }).where(eq(tenants.id, local.tenantId));
-      await db.update(subscriptions).set({ status, updatedAt: new Date() }).where(eq(subscriptions.tenantId, local.tenantId));
+      if ((local.kind === "plan" || local.kind === "subscription") && local.plan) {
+        const tenant = (await tx.select({ expiresAt: tenants.subscriptionExpiresAt }).from(tenants).where(eq(tenants.id, local.tenantId)).for("update").limit(1))[0];
+        const now = new Date(); const current = tenant?.expiresAt ? new Date(tenant.expiresAt) : now;
+        const start = current > now ? current : now; const end = new Date(start); end.setMonth(end.getMonth() + 1);
+        await tx.update(tenants).set({ plan: local.plan, status: "active", subscriptionExpiresAt: end, updatedAt: now }).where(eq(tenants.id, local.tenantId));
+        await tx.insert(subscriptions).values({ tenantId: local.tenantId, plan: local.plan, status: "active", currentPeriodStart: start, currentPeriodEnd: end, nextBillingAt: end })
+          .onConflictDoUpdate({ target: subscriptions.tenantId, set: { plan: local.plan, status: "active", currentPeriodStart: start, currentPeriodEnd: end, nextBillingAt: end, updatedAt: now } });
+      }
     }
-  }
 
-  if (["rejected", "cancelled"].includes(status) && (local.kind === "subscription" || local.kind === "plan")) {
-    const tenant = (await db.select({ expiresAt: tenants.subscriptionExpiresAt }).from(tenants).where(eq(tenants.id, local.tenantId)).limit(1))[0];
-    if (!tenant?.expiresAt || new Date(tenant.expiresAt) <= new Date()) {
-      await db.update(tenants).set({ status: "suspended", updatedAt: new Date() }).where(eq(tenants.id, local.tenantId));
+    if (["refunded", "charged_back"].includes(status) && priorStatus === "approved" && statusChanged) {
+      if (local.kind === "credits" && local.creditPackId) {
+        const pack = EXTRA_CREDIT_PACKS.find((x) => x.id === local.creditPackId);
+        if (pack) {
+          const wallet = await tx.insert(creditWallets).values({ tenantId: local.tenantId, balance: 0 })
+            .onConflictDoUpdate({ target: creditWallets.tenantId, set: { balance: sql`GREATEST(0, ${creditWallets.balance} - ${pack.credits})`, updatedAt: new Date() } })
+            .returning({ balance: creditWallets.balance });
+          await tx.insert(creditTransactions).values({ tenantId: local.tenantId, type: "refund", amount: -pack.credits, balanceAfter: wallet[0]?.balance || 0, paymentId: local.id, description: `Estorno ${pack.id}` });
+        }
+      } else if (local.kind === "plan" || local.kind === "subscription") {
+        await tx.update(tenants).set({ status: "suspended", updatedAt: new Date() }).where(eq(tenants.id, local.tenantId));
+        await tx.update(subscriptions).set({ status, updatedAt: new Date() }).where(eq(subscriptions.tenantId, local.tenantId));
+      }
     }
-    await db.update(subscriptions).set({ status, updatedAt: new Date() }).where(eq(subscriptions.tenantId, local.tenantId));
-  }
 
-  await markEventProcessed(eventId, eventType, payload);
-  return { status };
+    // Do not overwrite an already-active paid subscription if a separate/new checkout attempt fails.
+    if (["rejected", "cancelled"].includes(status) && (local.kind === "subscription" || local.kind === "plan")) {
+      const tenant = (await tx.select({ expiresAt: tenants.subscriptionExpiresAt }).from(tenants).where(eq(tenants.id, local.tenantId)).for("update").limit(1))[0];
+      if (!tenant?.expiresAt || new Date(tenant.expiresAt) <= new Date()) {
+        await tx.update(tenants).set({ status: "suspended", updatedAt: new Date() }).where(eq(tenants.id, local.tenantId));
+        await tx.update(subscriptions).set({ status, updatedAt: new Date() }).where(eq(subscriptions.tenantId, local.tenantId));
+      }
+    }
+
+    return { status };
+  });
 }
 
 

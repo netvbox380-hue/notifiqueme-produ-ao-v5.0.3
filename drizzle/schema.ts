@@ -125,7 +125,7 @@ export const users = pgTable(
     tenantId: integer("tenantId"),
     createdByAdminId: integer("createdByAdminId"),
 
-    openId: varchar("openId", { length: 64 }).notNull().unique(),
+    openId: varchar("openId", { length: 128 }).notNull().unique(),
     name: text("name"),
     email: varchar("email", { length: 320 }),
     loginMethod: varchar("loginMethod", { length: 64 }),

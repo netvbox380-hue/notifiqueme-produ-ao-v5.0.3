@@ -25,7 +25,7 @@ import { enqueueJob, processJobs } from "./queue";
 import { claimScheduleExecution } from "./scheduleClaims";
 import { createScheduleAdminAlert } from "./adminAlerts";
 import { resolveRecipientIds } from "./recipientScope";
-import { lockConfirmedUploadReferences } from "./uploadLifecycle";
+import { deleteUnreferencedNotificationFiles, lockConfirmedUploadReferences } from "./uploadLifecycle";
 
 /**
  * systemRouter
@@ -538,6 +538,7 @@ export const systemRouter = router({
         });
         deletedDeliveries += removed.deliveries;
         deletedNotifications += removed.notifications;
+        await deleteUnreferencedNotificationFiles(db, ids).catch(() => undefined);
       }
 
       } catch { failures.push("notifications"); }

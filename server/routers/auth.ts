@@ -9,6 +9,7 @@ import { isValidLoginIdOrEmail, isValidPassword, verifyPassword } from "../_core
 import { assertRateLimit } from "../_core/rateLimit";
 import { requestIp } from "../_core/requestIp";
 import { SessionCredentialMismatchError } from "../_core/authSessions";
+import { shouldUseCrossSiteCookies } from "../_core/cookies";
 import type { RefreshTransaction } from "../_core/nativeRefresh";
 import {
   DEVICE_COOKIE_NAME,
@@ -28,7 +29,7 @@ import {
 type SameSite = "Lax" | "None";
 function buildCookie(name:string,value:string,maxAgeSeconds:number,opts?:{secure?:boolean;sameSite?:SameSite;httpOnly?:boolean}) {
   const secure=opts?.secure??ENV.isProduction;
-  const sameSite=opts?.sameSite??(secure?"None":"Lax");
+  const sameSite=opts?.sameSite??(secure && shouldUseCrossSiteCookies() ? "None" : "Lax");
   const parts=[`${name}=${encodeURIComponent(value)}`,"Path=/",`Max-Age=${maxAgeSeconds}`,`Expires=${new Date(Date.now()+maxAgeSeconds*1000).toUTCString()}`,`SameSite=${sameSite}`];
   if(opts?.httpOnly!==false) parts.push("HttpOnly");
   if(secure) parts.push("Secure");
@@ -36,7 +37,7 @@ function buildCookie(name:string,value:string,maxAgeSeconds:number,opts?:{secure
 }
 function clearCookie(name:string,opts?:{secure?:boolean;sameSite?:SameSite}) {
   const secure=opts?.secure??ENV.isProduction;
-  const sameSite=opts?.sameSite??(secure?"None":"Lax");
+  const sameSite=opts?.sameSite??(secure && shouldUseCrossSiteCookies() ? "None" : "Lax");
   const parts=[`${name}=`,"Path=/","Max-Age=0","Expires=Thu, 01 Jan 1970 00:00:00 GMT",`SameSite=${sameSite}`,"HttpOnly"];
   if(secure) parts.push("Secure");
   return parts.join("; ");
@@ -104,7 +105,9 @@ export const authRouter=router({
     try { await sdk.revokeRequestSession(ctx.req); }
     catch { throw new TRPCError({code:"INTERNAL_SERVER_ERROR",message:"Não foi possível confirmar a revogação. Tente novamente.",cause:new Error("AUTH_UNAVAILABLE")}); }
     res.setHeader("Set-Cookie",[
-      clearCookie(sessionCookieName(),{secure:true,sameSite:"None"}),clearCookie(sessionCookieName(),{secure:false,sameSite:"Lax"}),
+      clearCookie(sessionCookieName(),{secure:true,sameSite:"None"}),
+      clearCookie(sessionCookieName(),{secure:true,sameSite:"Lax"}),
+      clearCookie(sessionCookieName(),{secure:false,sameSite:"Lax"}),
     ]);
     return {success:true};
   }),

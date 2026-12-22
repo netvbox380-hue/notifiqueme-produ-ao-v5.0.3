@@ -255,12 +255,26 @@ export async function sendPushToUsers(
     await Promise.all(Array.from({ length: concurrency }, worker));
   })();
 
-  // Native hints are independently gated and never modify the existing web result.
+  // Native hints are independently gated; accepted FCM hints count as delivered push alerts.
   const nativeFcmTask = dispatchNativeHintsIfEnabled({
     tenantId: params.tenantId, notificationId: params.notificationId, userIds: scopedUserIds,
   });
 
-  await Promise.all([webPushTask, nativeFcmTask]);
+  const [, fcmAcceptedUserIds] = await Promise.all([webPushTask, nativeFcmTask]);
+
+  if (fcmAcceptedUserIds.length) {
+    const fcmSet = new Set(fcmAcceptedUserIds);
+    const sentSet = new Set(result.sentUserIds);
+    for (const uid of fcmAcceptedUserIds) {
+      if (!sentSet.has(uid)) {
+        sentSet.add(uid);
+        result.sentUserIds.push(uid);
+      }
+      delete result.errorsByUserId[uid];
+    }
+    result.skippedUserIds = result.skippedUserIds.filter((uid) => !fcmSet.has(uid));
+    result.failedUserIds = result.failedUserIds.filter((uid) => !fcmSet.has(uid));
+  }
 
   console.info("[PUSH DISPATCH] concluído", {
     tenantId: params.tenantId,

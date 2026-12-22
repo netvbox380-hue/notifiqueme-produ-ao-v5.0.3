@@ -294,6 +294,21 @@ export default function Notifications() {
     };
   };
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const attachmentsRef = useRef<AttachmentItem[]>([]);
+  attachmentsRef.current = attachments;
+  const revokeBlobUrl = (url?: string) => {
+    if (url && url.startsWith("blob:")) {
+      try { URL.revokeObjectURL(url); } catch {}
+    }
+  };
+  useEffect(() => {
+    return () => {
+      for (const item of attachmentsRef.current) {
+        revokeBlobUrl(item.localPreviewUrl);
+        revokeBlobUrl(item.originalAttachment?.localPreviewUrl);
+      }
+    };
+  }, []);
   const [imageEditorFile, setImageEditorFile] = useState<File | null>(null);
   const imagePickerRef = useRef<HTMLInputElement | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = useState<AttachmentItem | null>(null);
@@ -450,7 +465,13 @@ export default function Notifications() {
       setTemplatePickerOpen(false);
       setTemplateSearch("");
       setFeedbackSegment("generic");
-      setAttachments([]);
+      setAttachments((prev) => {
+        for (const item of prev) {
+          revokeBlobUrl(item.localPreviewUrl);
+          revokeBlobUrl(item.originalAttachment?.localPreviewUrl);
+        }
+        return [];
+      });
       await utils.notifications.list.invalidate();
     },
     onError: (err) => {
@@ -1282,7 +1303,12 @@ export default function Notifications() {
                                       variant="ghost"
                                       size="sm"
                                       className="h-7 flex-1 px-2 text-[11px] text-destructive"
-                                      onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
+                                      onClick={() => setAttachments((prev) => {
+                                        const removed = prev[i];
+                                        revokeBlobUrl(removed?.localPreviewUrl);
+                                        revokeBlobUrl(removed?.originalAttachment?.localPreviewUrl);
+                                        return prev.filter((_, idx) => idx !== i);
+                                      })}
                                     >
                                       Remover
                                     </Button>
@@ -1354,6 +1380,7 @@ export default function Notifications() {
                               onUploadComplete={(fileId, publicUrl, fileKey, meta) => {
                                 setAttachments((prev) => {
                                   if (prev.length >= 20) {
+                                    revokeBlobUrl(meta?.localPreviewUrl);
                                     toast.error("Máximo de 20 arquivos por mensagem.");
                                     return prev;
                                   }

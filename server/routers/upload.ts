@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
@@ -9,6 +10,7 @@ import { getTenantPlanLimits } from "../_core/credits";
 import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { confirmLegacyPendingUpload } from "../_core/uploadLifecycle";
+import { matchesDeclaredMime } from "../_core/mediaMagic";
 
 
 const allowedTypes = new Set([
@@ -140,14 +142,14 @@ export const uploadRouter = router({
       const ext = extFromMime(input.mimeType);
 
       const ts = Date.now();
-      const rand = Math.random().toString(36).slice(2, 10);
+      const rand = randomBytes(6).toString("hex");
       const fileKey = `uploads/${tenantId}/${ctx.user.id}/${ts}-${rand}.${ext}`;
 
       const putTtlSeconds = 900;
       const signedAt = new Date();
       let putUrl: string;
       try {
-        ({ putUrl } = await storageCreatePutUrl(fileKey, input.mimeType, putTtlSeconds, input.createOnly));
+        ({ putUrl } = await storageCreatePutUrl(fileKey, input.mimeType, putTtlSeconds, input.createOnly, input.fileSize));
       } catch (e) {
         // Se estiver em modo local (sem S3), este fluxo não é suportado.
         throw new TRPCError({
@@ -246,6 +248,13 @@ export const uploadRouter = router({
         }
         await assertTenantInScopeOrThrow(db, ctx.user, tenantId);
         await assertRelatedNotificationScope(db, ctx, tenantId, input.relatedNotificationId);
+        const { limits } = await getTenantPlanLimits(tenantId);
+        if (input.fileSize > limits.maxFileSizeBytes) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Arquivo muito grande (máx ${Math.ceil(limits.maxFileSizeBytes / (1024 * 1024))}MB)`,
+          });
+        }
         let recoveredObject: Awaited<ReturnType<typeof storageHead>>;
         try {
           recoveredObject = await storageHead(input.fileKey);
@@ -254,6 +263,12 @@ export const uploadRouter = router({
             error?.$metadata?.httpStatusCode === 404;
           if (missing) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O arquivo ainda não foi recebido pelo armazenamento" });
           throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível verificar o arquivo no armazenamento" });
+        }
+        if (recoveredObject.size == null || recoveredObject.size > limits.maxFileSizeBytes) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Arquivo muito grande (máx ${Math.ceil(limits.maxFileSizeBytes / (1024 * 1024))}MB)`,
+          });
         }
         const expectedMime = input.mimeType.split(";")[0].trim().toLowerCase();
         const actualMime = String(recoveredObject.contentType || "").split(";")[0].trim().toLowerCase();
@@ -415,12 +430,18 @@ export const uploadRouter = router({
           message: `Arquivo muito grande (máx ${Math.ceil(maxSize / (1024 * 1024))}MB)`,
         });
       }
+      if (!buffer.length || !matchesDeclaredMime(buffer, input.mimeType)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Conteúdo do arquivo não corresponde ao tipo informado.",
+        });
+      }
 
       const safeName = sanitizeFilename(input.filename);
       const ext = extFromMime(input.mimeType);
 
       const ts = Date.now();
-      const rand = Math.random().toString(36).slice(2, 10);
+      const rand = randomBytes(6).toString("hex");
       const fileKey = `uploads/${tenantId}/${ctx.user.id}/${ts}-${rand}.${ext}`;
 
       const putResult = await storagePut(fileKey, buffer, input.mimeType);

@@ -21,33 +21,26 @@ function isSecureRequest(req: Request) {
   return protoList.some(proto => proto.trim().toLowerCase() === "https");
 }
 
+export function shouldUseCrossSiteCookies(): boolean {
+  if (String(process.env.COOKIE_SAME_SITE || "").trim().toLowerCase() === "none") {
+    return true;
+  }
+  return Boolean(
+    String(process.env.CORS_ALLOWED_ORIGINS || process.env.ALLOWED_ORIGINS || "").trim()
+  );
+}
+
 export function getSessionCookieOptions(
   req: Request
 ): Pick<CookieOptions, "domain" | "httpOnly" | "path" | "sameSite" | "secure"> {
-  // const hostname = req.hostname;
-  // const shouldSetDomain =
-  //   hostname &&
-  //   !LOCAL_HOSTS.has(hostname) &&
-  //   !isIpAddress(hostname) &&
-  //   hostname !== "127.0.0.1" &&
-  //   hostname !== "::1";
-
-  // const domain =
-  //   shouldSetDomain && !hostname.startsWith(".")
-  //     ? `.${hostname}`
-  //     : shouldSetDomain
-  //       ? hostname
-  //       : undefined;
-
   const secure = isSecureRequest(req);
-  const hostname = req.hostname || "";
-  const isLocalhost = LOCAL_HOSTS.has(hostname) || isIpAddress(hostname);
-  
+  const crossSite = shouldUseCrossSiteCookies();
+
   return {
     httpOnly: true,
     path: "/",
-    // Render/HTTPS: cookies cross-site precisam ser SameSite=None e Secure=true
-    sameSite: secure ? "none" : "lax",
+    // Same-origin production uses SameSite=Lax; opt into None only for cross-site deployments.
+    sameSite: secure && crossSite ? "none" : "lax",
     secure,
   };
 }

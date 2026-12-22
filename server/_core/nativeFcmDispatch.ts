@@ -8,6 +8,7 @@ type Dependencies = {
   prune: typeof pruneNativeDispatchCredential;
   send: NativeFcmTransport["sendHint"];
   retryDelayMs?: number;
+  onAcceptedUser?: (userId: number) => void;
 };
 export type NativeDispatchSummary = {
   accepted: number; rejected: number; unavailable: number; skipped: number; pruned: number; retried: number;
@@ -36,7 +37,11 @@ export async function dispatchNativeHints(scope: NativeDispatchScope, key: Buffe
           const token = decryptFcmToken(credential.encryptedToken, id, key);
           if (fcmTokenHash(token) !== credential.tokenHash) { result.rejected++; break; }
           const outcome = await deps.send(token, id);
-          if (outcome === "accepted") { result.accepted++; break; }
+          if (outcome === "accepted") {
+            result.accepted++;
+            deps.onAcceptedUser?.(credential.userId);
+            break;
+          }
           if (outcome === "unregistered") {
             result.rejected++;
             if (await deps.prune(credential)) result.pruned++;
@@ -66,10 +71,11 @@ export async function dispatchNativeHints(scope: NativeDispatchScope, key: Buffe
 
 let transport: NativeFcmTransport | undefined;
 
-/** Off by default. Failure is contained and reported separately from web delivery. */
-export async function dispatchNativeHintsIfEnabled(scope: NativeDispatchScope): Promise<void> {
-  if (process.env.NATIVE_FCM_ENABLED !== "true" || !scope.userIds.length) return;
+/** Off by default. Failure is contained and returns accepted user IDs for accurate accounting. */
+export async function dispatchNativeHintsIfEnabled(scope: NativeDispatchScope): Promise<number[]> {
+  if (process.env.NATIVE_FCM_ENABLED !== "true" || !scope.userIds.length) return [];
   let key: Buffer | null = null;
+  const acceptedUserIds = new Set<number>();
   try {
     const config = readNativeFcmConfig();
     key = loadFcmVaultKey();
@@ -80,7 +86,7 @@ export async function dispatchNativeHintsIfEnabled(scope: NativeDispatchScope): 
         hasConfig: Boolean(config),
         hasVaultKey: Boolean(key),
       });
-      return;
+      return [];
     }
     transport ??= new NativeFcmTransport(config);
     const sender = transport;
@@ -94,6 +100,7 @@ export async function dispatchNativeHintsIfEnabled(scope: NativeDispatchScope): 
       admit: admitNativeDispatch,
       prune: pruneNativeDispatchCredential,
       send: (token, id) => sender.sendHint(token, id),
+      onAcceptedUser: (userId) => { acceptedUserIds.add(userId); },
     });
     console.info("[Native FCM] provider outcomes", {
       tenantId: scope.tenantId,
@@ -102,11 +109,13 @@ export async function dispatchNativeHintsIfEnabled(scope: NativeDispatchScope): 
       candidates: candidateCount,
       ...result,
     });
+    return Array.from(acceptedUserIds);
   } catch (error) {
     console.warn("[Native FCM] dispatch unavailable", {
       tenantId: scope.tenantId,
       notificationId: scope.notificationId,
       errorName: error instanceof Error ? error.name : "Error",
     });
+    return [];
   } finally { key?.fill(0); }
 }

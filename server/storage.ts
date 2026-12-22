@@ -203,6 +203,7 @@ export async function storageCreatePutUrl(
   contentType = "application/octet-stream",
   expiresInSeconds = 900,
   createOnly = false,
+  contentLength?: number,
 ): Promise<{ key: string; putUrl: string }> {
   const key = normalizeKey(relKey);
   const mode = getStorageMode();
@@ -212,6 +213,11 @@ export async function storageCreatePutUrl(
     throw new Error("Presigned PUT não suportado no modo local");
   }
 
+  const hasContentLength =
+    typeof contentLength === "number" &&
+    Number.isSafeInteger(contentLength) &&
+    contentLength > 0;
+
   const startedAt = Date.now();
   const s3 = getS3Client();
   const putUrl = await getSignedUrl(
@@ -220,10 +226,18 @@ export async function storageCreatePutUrl(
       Bucket: BUCKET,
       Key: key,
       ContentType: contentType,
+      ...(hasContentLength ? { ContentLength: contentLength } : {}),
       ...(createOnly ? { IfNoneMatch: "*" } : {}),
     }),
     createOnly
-      ? { expiresIn: expiresInSeconds, signableHeaders: new Set(["if-none-match", "content-type"]) }
+      ? {
+          expiresIn: expiresInSeconds,
+          signableHeaders: new Set(
+            hasContentLength
+              ? ["if-none-match", "content-type", "content-length"]
+              : ["if-none-match", "content-type"],
+          ),
+        }
       : { expiresIn: expiresInSeconds }
   );
 

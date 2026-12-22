@@ -13,10 +13,23 @@ import {
 import { getDb } from "../db";
 import { adminProcedure, protectedProcedure, router } from "../_core/trpc";
 import { sanitizeAuditLogDetails } from "./tenant";
+import { assertRateLimit } from "../_core/rateLimit";
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_EVENTS_PER_UPLOAD = 100;
 const MAX_REPORT_EVENTS = 2500;
+const MAX_DETAILS_BYTES = 8192;
+
+function truncateDiagnosticDetails(details: unknown): unknown {
+  if (details === undefined || details === null) return null;
+  try {
+    const serialized = JSON.stringify(details);
+    if (serialized.length <= MAX_DETAILS_BYTES) return details;
+    return { truncated: true, originalBytes: serialized.length, preview: serialized.slice(0, 2000) };
+  } catch {
+    return String(details).slice(0, 2000);
+  }
+}
 
 function requireTenantAdmin(ctx: any): number {
   if (ctx.user?.role !== "admin" || !ctx.user?.tenantId) {
@@ -74,6 +87,13 @@ export const diagnosticCapturesRouter = router({
       entries: z.array(diagnosticEntrySchema).min(1).max(MAX_EVENTS_PER_UPLOAD),
     }))
     .mutation(async ({ ctx, input }) => {
+      await assertRateLimit({
+        req: ctx.req,
+        key: "diagnosticCaptures.upload",
+        scope: String(ctx.user.id),
+        limit: 30,
+        windowMs: 60_000,
+      });
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB indisponível" });
       await cleanupExpired(db);
@@ -89,7 +109,17 @@ export const diagnosticCapturesRouter = router({
         .limit(1);
       if (!capture) throw new TRPCError({ code: "NOT_FOUND", message: "Gravação não está ativa" });
 
-      await db.insert(diagnosticCaptureEvents).values(input.entries.map((entry) => ({
+      const [existingCountRow] = await db
+        .select({ value: sql<number>`count(*)::int` })
+        .from(diagnosticCaptureEvents)
+        .where(eq(diagnosticCaptureEvents.captureId, capture.id));
+      const remaining = MAX_REPORT_EVENTS - Number(existingCountRow?.value ?? 0);
+      if (remaining <= 0) {
+        return { accepted: 0, limitReached: true };
+      }
+
+      const entriesToStore = input.entries.slice(0, remaining);
+      await db.insert(diagnosticCaptureEvents).values(entriesToStore.map((entry) => ({
         captureId: capture.id,
         tenantId: capture.tenantId,
         userId: ctx.user.id,
@@ -99,10 +129,10 @@ export const diagnosticCapturesRouter = router({
         level: entry.level,
         source: entry.source,
         message: entry.message,
-        details: entry.details ?? null,
+        details: truncateDiagnosticDetails(entry.details),
         path: entry.path ?? null,
       }))).onConflictDoNothing();
-      return { accepted: input.entries.length };
+      return { accepted: entriesToStore.length, limitReached: entriesToStore.length < input.entries.length };
     }),
 
   start: adminProcedure
