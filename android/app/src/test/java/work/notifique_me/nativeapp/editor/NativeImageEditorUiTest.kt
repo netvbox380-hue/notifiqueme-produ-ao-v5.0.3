@@ -2,7 +2,9 @@ package work.notifique_me.nativeapp.editor
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +40,8 @@ import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp")
@@ -47,6 +51,22 @@ class NativeImageEditorUiTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    private fun maybeSaveScreenshot(filename: String) {
+        val dir = System.getenv("CAPTURE_SCREENSHOTS_DIR")?.takeIf { it.isNotBlank() } ?: return
+        compose.runOnIdle {
+            val views = WindowInspector.getGlobalWindowViews()
+            val targetView = views.lastOrNull { it.width > 0 && it.height > 0 } ?: return@runOnIdle
+            val bmp = Bitmap.createBitmap(targetView.width, targetView.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            targetView.draw(canvas)
+            val outDir = File(dir).apply { mkdirs() }
+            FileOutputStream(File(outDir, filename)).use { stream ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            }
+            bmp.recycle()
+        }
+    }
 
     private fun samplePngBytes(w: Int = 120, h: Int = 80): ByteArray {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
@@ -204,6 +224,7 @@ class NativeImageEditorUiTest {
         compose.onNodeWithTag("composer-image-tool-text").performClick()
         compose.onNodeWithTag("composer-image-text").performTextInput("Promo")
         compose.waitForIdle()
+        maybeSaveScreenshot("evidencia_editor_imagens.png")
 
         // Confirm edited export
         compose.onNodeWithTag("composer-image-confirm").performClick()
@@ -427,5 +448,47 @@ class NativeImageEditorUiTest {
         val sendBounds = compose.onNodeWithTag("composer-send-button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("Paperclip must be left of message input", clipBounds.left < inputBounds.left)
         assertTrue("Send button must be right of message input", inputBounds.right <= sendBounds.left)
+
+        // Fill message so the circular send button highlights in primary color, then capture screenshot.
+        compose.onNodeWithTag("composer-message-input").performTextInput("Aviso de atualização disponível!")
+        compose.waitForIdle()
+        maybeSaveScreenshot("evidencia_mensagens_anexos.png")
+    }
+
+    @Test
+    fun messengerEmptyStateRendersInPwaDarkTheme() {
+        compose.setContent {
+            NotifiqueMePwaTheme {
+                NativeComposerPage(
+                    state = NativeAdminUiState.Loaded(
+                        NativeAdminUiData(
+                            users = listOf(
+                                NativeAdminUser(1L, "Caio Vinicius", "caio", "caio@test.com", null, emptyList(), 100, 1, 1, 0),
+                                NativeAdminUser(2L, "Nubia Santos", "nubia", "nubia@test.com", null, emptyList(), 100, 1, 1, 0),
+                                NativeAdminUser(3L, "Gabriel Silva", "gabriel", "gabriel@test.com", null, emptyList(), 100, 1, 1, 0),
+                            ),
+                            feedbackSegments = listOf("generic", "vip", "renovacao"),
+                        ),
+                    ),
+                    onRefresh = {},
+                    onSend = { _, _, _, _, _, _, _ -> },
+                    onUpload = { _, _, _ -> },
+                    onRemoveAttachment = {},
+                    isOwner = false,
+                    onBack = {},
+                    contentHorizontalPadding = 12.dp,
+                    fillViewport = true,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Nova mensagem").assertIsDisplayed()
+        compose.onNodeWithText("DESTINATÁRIOS").assertIsDisplayed()
+        compose.onNodeWithText("Escreva sua mensagem abaixo ou anexe uma imagem, vídeo ou áudio.").assertIsDisplayed()
+        compose.onNodeWithTag("composer-open-media").assertIsDisplayed()
+        compose.onNodeWithTag("composer-message-input").assertIsDisplayed()
+        compose.onNodeWithTag("composer-send-button").assertIsDisplayed()
+        maybeSaveScreenshot("evidencia_mensagens_vazio.png")
     }
 }

@@ -410,24 +410,24 @@ internal fun NativeComposerPage(
             Surface(color = Pwa.Sidebar, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         IconButton(
                             onClick = onBack,
-                            modifier = Modifier.size(40.dp).clip(CircleShape).testTag("composer-back"),
+                            modifier = Modifier.size(34.dp).clip(CircleShape).testTag("composer-back"),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.ChevronLeft,
                                 contentDescription = "Voltar para conversas",
                                 tint = Pwa.Foreground,
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Pwa.Primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center,
@@ -436,11 +436,18 @@ internal fun NativeComposerPage(
                                 imageVector = Icons.Outlined.Send,
                                 contentDescription = null,
                                 tint = Pwa.Primary,
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                         Column(Modifier.weight(1f)) {
-                            PwaText("Nova mensagem", style = Pwa.H3, color = Pwa.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "Nova mensagem",
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = Pwa.Foreground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             PwaText(recipientSubtitle, style = Pwa.BodyXs, color = Pwa.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (state is NativeAdminUiState.Loaded) {
@@ -452,9 +459,9 @@ internal fun NativeComposerPage(
                                 modifier = Modifier.testTag("composer-templates-toggle"),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Book,
@@ -912,8 +919,8 @@ private fun SendPanel(
             border = BorderStroke(1.dp, Pwa.Border),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     "DESTINATÁRIOS",
@@ -923,42 +930,49 @@ private fun SendPanel(
                 )
                 val allCountLabel = if (data.users.isNotEmpty()) "Todos (${data.users.size})" else "Todos"
                 PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
-                    if (activeTargetType == "all") PwaPrimaryButton(allCountLabel, onClick = {
-                        setTargetType("all")
-                        setSelectedIds(emptySet())
-                        targetSearch = ""
-                        targetPickerOpen = false
-                        targetMultiSelect = false
-                    })
-                    else PwaOutlineButton(allCountLabel, onClick = {
-                        setTargetType("all")
-                        setSelectedIds(emptySet())
-                        targetSearch = ""
-                        targetPickerOpen = false
-                        targetMultiSelect = false
-                    })
-                    val usersLabel = if (isOwner) "Admins" else "Usuários"
-                    if (activeTargetType == "users") PwaPrimaryButton(usersLabel, onClick = {
-                        targetPickerOpen = !targetPickerOpen
-                    })
-                    else PwaOutlineButton(usersLabel, onClick = {
-                        setTargetType("users")
-                        setSelectedIds(emptySet())
-                        targetSearch = ""
-                        targetPickerOpen = true
-                        targetMultiSelect = false
-                    })
-                    if (!isOwner) {
-                        if (activeTargetType == "groups") PwaPrimaryButton("Grupos", onClick = {
-                            targetPickerOpen = !targetPickerOpen
-                        })
-                        else PwaOutlineButton("Grupos", onClick = {
-                            setTargetType("groups")
+                    ComposerChoiceChip(
+                        label = allCountLabel,
+                        selected = activeTargetType == "all",
+                        onClick = {
+                            setTargetType("all")
                             setSelectedIds(emptySet())
                             targetSearch = ""
-                            targetPickerOpen = true
+                            targetPickerOpen = false
                             targetMultiSelect = false
-                        })
+                        },
+                    )
+                    val usersLabel = if (isOwner) "Admins" else "Usuários"
+                    ComposerChoiceChip(
+                        label = usersLabel,
+                        selected = activeTargetType == "users",
+                        onClick = {
+                            if (activeTargetType == "users") {
+                                targetPickerOpen = !targetPickerOpen
+                            } else {
+                                setTargetType("users")
+                                setSelectedIds(emptySet())
+                                targetSearch = ""
+                                targetPickerOpen = true
+                                targetMultiSelect = false
+                            }
+                        },
+                    )
+                    if (!isOwner) {
+                        ComposerChoiceChip(
+                            label = "Grupos",
+                            selected = activeTargetType == "groups",
+                            onClick = {
+                                if (activeTargetType == "groups") {
+                                    targetPickerOpen = !targetPickerOpen
+                                } else {
+                                    setTargetType("groups")
+                                    setSelectedIds(emptySet())
+                                    targetSearch = ""
+                                    targetPickerOpen = true
+                                    targetMultiSelect = false
+                                }
+                            },
+                        )
                     }
                 }
                 if (activeTargetType != "all") {
@@ -1054,8 +1068,11 @@ private fun SendPanel(
                 )
                 PwaFlowRow(horizontalGap = 6.dp, verticalGap = 6.dp) {
                     listOf("normal" to "Normal", "important" to "Importante", "urgent" to "Urgente").forEach { (id, label) ->
-                        if (activePriority == id) PwaPrimaryButton(label, onClick = { setPriority(id) })
-                        else PwaOutlineButton(label, onClick = { setPriority(id) })
+                        ComposerChoiceChip(
+                            label = label,
+                            selected = activePriority == id,
+                            onClick = { setPriority(id) },
+                        )
                     }
                 }
             }
@@ -1246,8 +1263,8 @@ private fun SendPanel(
                                             )
                                             PwaFlowRow(horizontalGap = 4.dp, verticalGap = 4.dp) {
                                                 if (isImage && editableBytes != null) {
-                                                    PwaOutlineButton(
-                                                        text = "Editar",
+                                                    ComposerTileAction(
+                                                        label = "Editar",
                                                         onClick = {
                                                             editingImage = NativeComposerImage(
                                                                 initialBytes = editableBytes,
@@ -1261,19 +1278,23 @@ private fun SendPanel(
                                                     )
                                                 }
                                                 if (isVideo && attachment.localVideoUri != null) {
-                                                    PwaOutlineButton("Reproduzir", onClick = { previewVideoAttachment = attachment })
+                                                    ComposerTileAction(label = "Reproduzir", onClick = { previewVideoAttachment = attachment })
                                                 }
                                                 if (isAudio && attachment.localVideoUri != null) {
-                                                    PwaOutlineButton(
-                                                        text = "Ouvir",
+                                                    ComposerTileAction(
+                                                        label = "Ouvir",
                                                         onClick = { previewAudioAttachment = attachment },
                                                         modifier = Modifier.testTag("composer-audio-play-${attachment.fileId}"),
                                                     )
                                                 }
                                                 if (attachment.isEdited && attachment.originalFileId != null) {
-                                                    PwaOutlineButton("Restaurar", onClick = { onRestoreOriginalAttachment(attachment.fileId) })
+                                                    ComposerTileAction(label = "Restaurar", onClick = { onRestoreOriginalAttachment(attachment.fileId) })
                                                 }
-                                                PwaTextButton("Remover", onClick = { onRemoveAttachment(attachment.fileId) })
+                                                ComposerTileAction(
+                                                    label = "Remover",
+                                                    destructive = true,
+                                                    onClick = { onRemoveAttachment(attachment.fileId) },
+                                                )
                                             }
                                         }
                                     }
@@ -1613,6 +1634,54 @@ private fun SendPanel(
                 }) { Text("Enviar") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+private fun ComposerChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) Pwa.Primary else Pwa.Background,
+        border = BorderStroke(1.dp, if (selected) Pwa.Primary else Pwa.Border),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = if (selected) Color.White else Pwa.Foreground,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+private fun ComposerTileAction(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    destructive: Boolean = false,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (destructive) Color.Transparent else Pwa.Card,
+        border = if (destructive) null else BorderStroke(1.dp, Pwa.Border),
+        modifier = modifier,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = if (destructive) Pwa.Primary else Pwa.Foreground,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
 }
