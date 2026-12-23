@@ -42,6 +42,7 @@ internal enum class EditorTool(val label: String) {
     Text("Texto"),
     Shapes("Formas"),
     Draw("Desenhar"),
+    Stickers("Figurinhas"),
 }
 
 internal enum class EditorShapeKind(val label: String) {
@@ -52,18 +53,20 @@ internal enum class EditorShapeKind(val label: String) {
 
 internal enum class ArrowDragPart { NONE, TIP, BASE, BODY }
 
-/** Ready-to-use model hook for future sticker creation (inspired by PessoasAqui StickerCreatorDialog). */
+/** Ready-to-use model hook for sticker creation (supports auto background removal + geometric cutouts). */
 internal enum class StickerCutoutShape(val label: String) {
-    None("Sem recorte"),
-    Square("Quadrado"),
+    AutoBackground("Auto-fundo"),
     RoundedSquare("Arredondado"),
     Circle("Circular"),
+    Square("Quadrado"),
+    None("Sem recorte"),
 }
 
 internal data class StickerCutoutSpec(
-    val shape: StickerCutoutShape = StickerCutoutShape.RoundedSquare,
+    val shape: StickerCutoutShape = StickerCutoutShape.AutoBackground,
     val whiteBorder: Boolean = true,
     val outputSizePx: Int = 512,
+    val autoTolerance: Int = 36,
 )
 
 internal data class NormalizedPoint(val x: Float, val y: Float)
@@ -171,6 +174,19 @@ internal data class EditorStroke(
     val colorArgb: Int,
     val strokeWidthDp: Float = 6f,
     val isHighlighter: Boolean = false,
+    val isBlur: Boolean = false,
+)
+
+internal data class EditorStickerOverlay(
+    val id: String = UUID.randomUUID().toString(),
+    val emoji: String? = null,
+    val stickerFileKey: String? = null,
+    val stickerLabel: String? = null,
+    val x: Float = 0.5f,
+    val y: Float = 0.5f,
+    val scale: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val sizeFraction: Float = 0.22f,
 )
 
 internal data class EditorState(
@@ -178,6 +194,7 @@ internal data class EditorState(
     val texts: List<EditorTextItem> = emptyList(),
     val shapes: List<EditorShape> = emptyList(),
     val strokes: List<EditorStroke> = emptyList(),
+    val stickers: List<EditorStickerOverlay> = emptyList(),
     val hasGeometricChanges: Boolean = false,
 ) {
     val isModified: Boolean
@@ -185,7 +202,8 @@ internal data class EditorState(
             hasGeometricChanges ||
             texts.isNotEmpty() ||
             shapes.isNotEmpty() ||
-            strokes.isNotEmpty()
+            strokes.isNotEmpty() ||
+            stickers.isNotEmpty()
 }
 
 internal data class EditorHistory(
@@ -237,4 +255,11 @@ internal val EDITOR_COLORS: List<Int> = listOf(
     0xFF2979FF.toInt(), // Azul
     0xFFBB86FC.toInt(), // Roxo
     0xFFFF4081.toInt(), // Rosa
+)
+
+internal val EDITOR_QUICK_EMOJIS: List<String> = listOf(
+    "😀", "😂", "😍", "🔥", "❤️", "👍",
+    "👏", "🎉", "⭐", "✅", "⚠️", "🚨",
+    "📢", "💰", "🎁", "📍", "⏰", "👇",
+    "👉", "💯", "🙌", "🚀", "💥", "✨",
 )

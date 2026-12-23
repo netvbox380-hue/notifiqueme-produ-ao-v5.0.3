@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { storageDelete, storageHead, getStorageMode } from "../storage";
 import { alias } from "drizzle-orm/pg-core";
 import { files, fileUploadLifecycle, notifications, personalStickers, schedules, tenants } from "../../drizzle/schema";
+import { isPersonalStickerFileKey } from "../../shared/stickerImage";
 
 /**
  * Tracked uploads must be confirmed before being attached to a notification
@@ -256,6 +257,9 @@ export async function confirmScheduleUpload(db: any, imageUrl: string | undefine
     }).from(files).where(eq(files.fileKey, imageUrl));
   if (!rows.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Imagem do agendamento não encontrada" });
   await confirmAuthorizedUploadBatch(db, rows, async row => {
+    if (isPersonalStickerFileKey(row.fileKey) && row.uploadedBy !== actorId) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Figurinha pessoal fora do escopo do agendamento" });
+    }
     if (row.tenantId !== tenantId || (!isOwner && row.uploadedBy !== actorId)) {
       throw new TRPCError({ code: "FORBIDDEN", message: "Imagem fora do escopo do agendamento" });
     }

@@ -149,6 +149,7 @@ async function attachFilesToNotifications<
 
     byNotif.get(nid)!.push({
       id: (f as any).id,
+      tenantId: (f as any).tenantId,
       filename: (f as any).filename,
       fileKey: (f as any).fileKey,
       url: usableUrl,
@@ -160,7 +161,11 @@ async function attachFilesToNotifications<
 
   return rows.map((r: any) => {
     const nid = Number(r.notificationId ?? r.id);
-    const attachments = byNotif.get(nid) ?? [];
+    const rowTenantId = r.tenantId != null ? Number(r.tenantId) : null;
+    const rawAttachments = byNotif.get(nid) ?? [];
+    const attachments = rowTenantId != null
+      ? rawAttachments.filter((a: any) => a.tenantId == null || Number(a.tenantId) === rowTenantId)
+      : rawAttachments;
     return { ...r, attachments };
   });
 }
@@ -644,17 +649,22 @@ export const notificationsRouter = router({
           createdBy: notifications.createdBy,
         })
         .from(notifications)
-        .where(eq(notifications.id, input.notificationId))
+        .where(
+          tenantId
+            ? and(
+                eq(notifications.id, input.notificationId),
+                eq(notifications.tenantId, tenantId),
+                eq(notifications.createdBy, Number(ctx.user.id)),
+              )
+            : and(
+                eq(notifications.id, input.notificationId),
+                eq(notifications.createdBy, Number(ctx.user.id)),
+              ),
+        )
         .limit(1);
 
       const notification = notificationRows[0] as any;
       if (!notification) throw new TRPCError({ code: "NOT_FOUND", message: "Mensagem não encontrada" });
-      if (tenantId && Number(notification.tenantId) !== Number(tenantId)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Fora do tenant" });
-      }
-      if (Number(notification.createdBy) !== Number(ctx.user.id)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Mensagem criada por outro emissor" });
-      }
 
       const rows = await db
         .select({

@@ -71,10 +71,16 @@ internal class NativeStickersViewModel(application: Application) : AndroidViewMo
     }
 
     fun refresh(tenantId: Long? = ownerTenantId) {
+        val tenantChanged = tenantId != ownerTenantId
         ownerTenantId = tenantId
         val mgr = manager ?: return
         val req = ++generation
-        mutableState.value = mutableState.value.copy(loading = true, error = null)
+        if (tenantChanged) {
+            inFlightDownloads.clear()
+            mutableState.value = NativeStickersUiState(loading = true)
+        } else {
+            mutableState.value = mutableState.value.copy(loading = true, error = null)
+        }
         viewModelScope.launch {
             try {
                 val items = withContext(Dispatchers.IO) {

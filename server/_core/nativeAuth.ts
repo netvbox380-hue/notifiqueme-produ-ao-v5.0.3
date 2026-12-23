@@ -16,7 +16,7 @@ import { assertAuthenticatedAccess } from "./trpc";
 import { getDb } from "../db";
 import { createNativeDeviceChallenge, lockNativeDeviceChallenge, consumeNativeDeviceChallenge } from "./nativeDeviceChallenge";
 import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
-import { users, tenants, trustedDevices, adminSecurity, securityEvents, deliveries, notifications } from "../../drizzle/schema";
+import { users, tenants, resellers, trustedDevices, adminSecurity, securityEvents, deliveries, notifications } from "../../drizzle/schema";
 import { createNativeRefreshSessionInTransaction, rotateNativeRefreshToken, revokeNativeRefreshSession, validRefreshToken, refreshHash, type RefreshTransaction, type NativeRefreshRejectDiagnostic } from "./nativeRefresh";
 import { getSanitizedRequestMeta, updateRequestContext } from "./requestContext";
 
@@ -85,7 +85,20 @@ async function refreshAuthorization(
     onDeny?.("user_not_found");
     return null;
   }
-  if (user.role !== "owner" && user.role !== "reseller" && user.tenantId) {
+  if (user.role === "reseller") {
+    const [reseller] = await tx
+      .select({ id: resellers.id, status: resellers.status })
+      .from(resellers)
+      .where(eq(resellers.userId, user.id))
+      .for("share");
+    if (reseller && reseller.status && reseller.status !== "active") {
+      onDeny?.("tenant_inactive");
+      return null;
+    }
+  } else if ((user.role === "user" || user.role === "admin") && user.tenantId === null) {
+    onDeny?.("tenant_not_found");
+    return null;
+  } else if (user.role !== "owner" && user.tenantId) {
     const [tenant] = await tx.select({ status: tenants.status,
       expired: sql<boolean>`coalesce(${tenants.subscriptionExpiresAt} < (clock_timestamp() AT TIME ZONE 'UTC'), false)`
     }).from(tenants).where(eq(tenants.id, user.tenantId)).for("share");

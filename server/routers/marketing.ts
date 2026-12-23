@@ -201,7 +201,9 @@ export const marketingRouter = router({
     const [source] = await db.select().from(marketingTemplates).where(and(eq(marketingTemplates.id, input.id), eq(marketingTemplates.active, true))).limit(1);
     if (!source) throw new TRPCError({ code: "NOT_FOUND", message: "Modelo não encontrado" });
     const isOwner = ctx.user.role === "owner";
-    const isCreator = Number(source.createdByUserId) === Number(ctx.user.id);
+    const isCreator =
+      Number(source.createdByUserId) === Number(ctx.user.id) &&
+      (source.scope !== "company" || Number(source.tenantId) === Number(ctx.user.tenantId));
     let canReadSource = isOwner || isCreator;
     if (!canReadSource && source.scope === "global") {
       if (source.segment === "generic") {
@@ -239,10 +241,24 @@ export const marketingRouter = router({
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     const [row] = await db.select().from(marketingTemplates).where(eq(marketingTemplates.id, input.id)).limit(1);
-    if (!row) return { success: true };
-    const can = ctx.user.role === "owner" || Number(row.createdByUserId) === Number(ctx.user.id);
-    if (!can) throw new TRPCError({ code: "FORBIDDEN" });
-    await db.update(marketingTemplates).set({ active: false, updatedAt: new Date() }).where(eq(marketingTemplates.id, input.id));
+    if (!row) throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão para excluir este modelo" });
+    const isOwner = ctx.user.role === "owner";
+    const sameTenantForCompany = row.scope !== "company" || Number(row.tenantId) === Number(ctx.user.tenantId);
+    const can = isOwner || (Number(row.createdByUserId) === Number(ctx.user.id) && sameTenantForCompany);
+    // Uniform error avoids cross-tenant/cross-admin template ID existence oracle.
+    if (!can) throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão para excluir este modelo" });
+    await db
+      .update(marketingTemplates)
+      .set({ active: false, updatedAt: new Date() })
+      .where(
+        isOwner
+          ? eq(marketingTemplates.id, input.id)
+          : and(
+              eq(marketingTemplates.id, input.id),
+              eq(marketingTemplates.createdByUserId, Number(ctx.user.id)),
+              ...(row.scope === "company" ? [eq(marketingTemplates.tenantId, Number(ctx.user.tenantId))] : []),
+            ),
+      );
     return { success: true };
   }),
 });

@@ -44,6 +44,12 @@ export async function createScheduleAdminAlert(params: {
     .limit(1);
 
   if (!creator[0]?.id) return null;
+  const creatorRow = creator[0];
+  const isOwner = String(creatorRow.role || "") === "owner";
+  const isTenantAdmin =
+    String(creatorRow.role || "") === "admin" &&
+    Number(creatorRow.tenantId) === Number(params.tenantId);
+  if (!isOwner && !isTenantAdmin) return null;
 
   const statusLabel = buildStatusLabel(params.status);
   const executedAtText = formatWhen(params.executedAt) || "agora";

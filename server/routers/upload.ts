@@ -11,6 +11,7 @@ import { assertRateLimit } from "../_core/rateLimit";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { confirmLegacyPendingUpload } from "../_core/uploadLifecycle";
 import { matchesDeclaredMime } from "../_core/mediaMagic";
+import { isPersonalStickerFileKey } from "../../shared/stickerImage";
 
 
 const allowedTypes = new Set([
@@ -306,13 +307,13 @@ export const uploadRouter = router({
         row = recovered;
       }
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Upload não encontrado" });
-      if (input.fileKey && row.fileKey !== input.fileKey) {
-        throw new TRPCError({ code: "CONFLICT", message: "O identificador e a chave do upload não correspondem" });
-      }
 
       await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));
       if (Number(row.uploadedBy) !== Number(ctx.user.id)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Upload não pertence ao usuário autenticado" });
+      }
+      if (input.fileKey && row.fileKey !== input.fileKey) {
+        throw new TRPCError({ code: "CONFLICT", message: "O identificador e a chave do upload não correspondem" });
       }
 
       const expectedPrefix = `uploads/${row.tenantId}/${ctx.user.id}/`;
@@ -555,6 +556,9 @@ export const uploadRouter = router({
       };
 
       // 🔒 Controle de acesso estrito por perfil (fail-closed)
+      if (isPersonalStickerFileKey(row.fileKey) && Number(row.uploadedBy) !== Number(ctx.user.id)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Sem acesso" });
+      }
       if (ctx.user.role === "owner") {
         // owner tem escopo global
       } else if (ctx.user.role === "reseller") {

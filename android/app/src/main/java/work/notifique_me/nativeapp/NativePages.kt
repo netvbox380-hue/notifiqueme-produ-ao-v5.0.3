@@ -581,6 +581,13 @@ internal fun NativeSignedInContent(
                     onRestoreOriginalAttachment = actions.onAdminRestoreOriginalAttachment,
                     onUploadWithMeta = actions.onAdminUploadAttachmentWithMeta,
                     onUploadUri = actions.onAdminUploadUri,
+                    stickersState = stickersState,
+                    onStickersRefresh = actions.onStickersRefresh,
+                    onStickersLoadBytes = actions.onStickersLoadBytes,
+                    onStickersCreate = actions.onStickersCreate,
+                    onStickersRename = actions.onStickersRename,
+                    onStickersDelete = actions.onStickersDelete,
+                    onStickersPrepareAttachment = actions.onStickersPrepareAttachment,
                     onBack = { actions.onNavigate(NativePage.Conversations) },
                     headerExtra = if (user.role == "owner") {
                         { NativeTenantSelector(ownerTenants, selectedTenantId, onSelectTenant) }

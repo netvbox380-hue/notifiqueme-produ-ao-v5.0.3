@@ -85,13 +85,19 @@ internal class NativeMarketingViewModel(application: Application) : AndroidViewM
     }
 
     fun refresh(role: String = currentRole, tenantId: Long? = ownerTenantId) {
+        val scopeChanged = role != currentRole || tenantId != ownerTenantId
         currentRole = role
         ownerTenantId = tenantId
         val mgr = manager ?: run { mutableState.value = NativeMarketingUiState.Failed("Servidor não configurado."); return }
+        if (scopeChanged) {
+            generation++
+            busy = false
+            mutableState.value = NativeMarketingUiState.Loading
+        }
         if (busy) return
         busy = true
         val request = ++generation
-        val previous = (mutableState.value as? NativeMarketingUiState.Loaded)?.data
+        val previous = if (scopeChanged) null else (mutableState.value as? NativeMarketingUiState.Loaded)?.data
         mutableState.value = if (previous == null) NativeMarketingUiState.Loading else NativeMarketingUiState.Loaded(previous.copy(error = null, successMessage = null))
         viewModelScope.launch {
             try {

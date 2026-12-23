@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { adminOnlyProcedure, protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
-import { deliveries, files, notifications, tenants } from "../../drizzle/schema";
+import { deliveries, files, notifications, personalStickers, schedules, tenants } from "../../drizzle/schema";
+import { isPersonalStickerFileKey } from "../../shared/stickerImage";
 import { storageDelete } from "../storage";
 import { and, eq, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -184,14 +185,15 @@ export const filesRouter = router({
       // - user: só o que ele enviou + do tenant dele
       let whereClause: any = undefined;
 
+      const notPersonalSticker = sql`${files.fileKey} NOT LIKE '%/stickers/%'`;
       if (role === "owner") {
-        if (input.tenantId) {
-          whereClause = eq(files.tenantId, input.tenantId);
-        }
+        whereClause = input.tenantId
+          ? and(eq(files.tenantId, input.tenantId), notPersonalSticker)
+          : notPersonalSticker;
       } else if (role === "reseller") {
         if (input.tenantId) {
           await assertTenantInScopeOrThrow(db, ctx.user, input.tenantId);
-          whereClause = eq(files.tenantId, input.tenantId);
+          whereClause = and(eq(files.tenantId, input.tenantId), notPersonalSticker);
         }
       } else if (role === "admin") {
         const tid = requireTenantId(ctx);
@@ -210,7 +212,7 @@ export const filesRouter = router({
           .select({ file: files })
           .from(files)
           .innerJoin(tenants, eq(tenants.id, files.tenantId))
-          .where(eq(tenants.resellerId as any, resellerId))
+          .where(and(eq(tenants.resellerId as any, resellerId), notPersonalSticker))
           .orderBy(sql`${files.id} DESC`)
           .limit(input.limit)
           .offset(input.offset);
@@ -218,7 +220,7 @@ export const filesRouter = router({
           .select({ count: sql<number>`count(*)` })
           .from(files)
           .innerJoin(tenants, eq(tenants.id, files.tenantId))
-          .where(eq(tenants.resellerId as any, resellerId));
+          .where(and(eq(tenants.resellerId as any, resellerId), notPersonalSticker));
         data = rows.map((r: any) => r.file);
         total = Number(totalRows?.[0]?.count ?? 0);
       } else {
@@ -377,8 +379,10 @@ getDownloadUrl: protectedProcedure
       // - owner: ok
       // - admin: só do tenant dele
       // - user: se uploadedBy dele OU isPublic
+      if (isPersonalStickerFileKey(file.fileKey) && Number(file.uploadedBy) !== Number(ctx.user.id)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
+      }
       if (ctx.user.role === "owner") {
-        // ok
       } else if (ctx.user.role === "reseller") {
         await assertTenantInScopeOrThrow(db, ctx.user, Number(file.tenantId));
       } else if (ctx.user.role === "admin") {
@@ -420,8 +424,10 @@ getDownloadUrl: protectedProcedure
       // - owner: ok
       // - admin: só do tenant dele
       // - user: só se uploadedBy dele
+      if (isPersonalStickerFileKey(file.fileKey) && Number(file.uploadedBy) !== Number(ctx.user.id)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
+      }
       if (ctx.user.role === "owner") {
-        // ok
       } else if (ctx.user.role === "reseller") {
         await assertTenantInScopeOrThrow(db, ctx.user, Number(file.tenantId));
       } else if (ctx.user.role === "admin") {
@@ -432,6 +438,49 @@ getDownloadUrl: protectedProcedure
         if (file.tenantId !== tid || file.uploadedBy !== ctx.user.id) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Você não tem permissão para deletar este arquivo" });
         }
+      }
+
+      // Protege figurinhas pessoais (evita exclusão em cascata via personalStickers.fileId)
+      if (isPersonalStickerFileKey(file.fileKey)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Use a gestão de figurinhas para remover figurinhas pessoais",
+        });
+      }
+      const [stickerRef] = await db
+        .select({ id: personalStickers.id })
+        .from(personalStickers)
+        .where(eq(personalStickers.fileId, file.id))
+        .limit(1);
+      if (stickerRef) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Use a gestão de figurinhas para remover figurinhas pessoais",
+        });
+      }
+
+      // Protege arquivos referenciados por notificações ou agendamentos
+      if (file.relatedNotificationId != null) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Arquivo em uso por notificação",
+        });
+      }
+      const [notifRef] = await db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .where(eq(notifications.imageUrl, file.fileKey))
+        .limit(1);
+      const [schedRef] = await db
+        .select({ id: schedules.id })
+        .from(schedules)
+        .where(eq(schedules.imageUrl, file.fileKey))
+        .limit(1);
+      if (notifRef || schedRef) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Arquivo em uso por notificação ou agendamento",
+        });
       }
 
       await storageDelete(file.fileKey);
@@ -452,6 +501,10 @@ getDownloadUrl: protectedProcedure
       }
 
       const file = rows[0];
+
+      if (isPersonalStickerFileKey(file.fileKey) && Number(file.uploadedBy) !== Number(ctx.user.id)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão" });
+      }
 
       if (ctx.user.role === "owner") {
         return { success: true, data: file };

@@ -532,4 +532,109 @@ class NativeImageEditorUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Linha 1\nLinha 2\nLinha 3").assertIsDisplayed()
     }
+
+    @Test
+    fun stickersDialogOpensFromMediaPickerAndAttachesSelectedSticker() {
+        val stickerBytes = samplePngBytes(64, 64)
+        val sticker = work.notifique_me.nativeapp.auth.NativePersonalSticker(
+            id = 7L,
+            tenantId = 1L,
+            userId = 2L,
+            fileId = 70L,
+            name = "LogoVIP",
+            category = "geral",
+            fileKey = "uploads/1/2/stickers/logo.png",
+            mimeType = "image/png",
+            width = 64,
+            height = 64,
+            fileSize = stickerBytes.size.toLong(),
+            hasTransparency = true,
+            sourcePlatform = "android",
+            mediaUrl = "/api/media?fileKey=uploads/1/2/stickers/logo.png",
+        )
+        var preparedStickerId: Long? = null
+
+        compose.setContent {
+            NotifiqueMePwaTheme {
+                NativeComposerPage(
+                    state = NativeAdminUiState.Loaded(NativeAdminUiData()),
+                    onRefresh = {},
+                    onSend = { _, _, _, _, _, _, _ -> },
+                    onUpload = { _, _, _ -> },
+                    onRemoveAttachment = {},
+                    stickersState = work.notifique_me.nativeapp.auth.NativeStickersUiState(
+                        stickers = listOf(sticker),
+                        bytesByFileKey = mapOf(sticker.fileKey to stickerBytes),
+                    ),
+                    onStickersPrepareAttachment = { picked, onReady ->
+                        preparedStickerId = picked.id
+                        onReady(
+                            Result.success(
+                                NativeAdminAttachment(
+                                    fileId = 700L,
+                                    fileKey = "uploads/1/2/copied.png",
+                                    filename = "LogoVIP.png",
+                                    mimeType = "image/png",
+                                    fileSize = stickerBytes.size.toLong(),
+                                    isSticker = true,
+                                ),
+                            ),
+                        )
+                    },
+                    contentHorizontalPadding = 12.dp,
+                    fillViewport = true,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("composer-open-media").performClick()
+        compose.onNodeWithTag("composer-media-pick-stickers").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("personal-stickers-dialog").assertIsDisplayed()
+        compose.onNodeWithTag("personal-sticker-item-7").assertIsDisplayed()
+        compose.onNodeWithText("LogoVIP").assertIsDisplayed()
+        compose.onNodeWithTag("personal-sticker-item-7").performClick()
+        compose.waitForIdle()
+
+        assertEquals(7L, preparedStickerId)
+    }
+
+    @Test
+    fun editorStickersToolAddsEmojiOverlayAndExportsModifiedImage() {
+        val original = samplePngBytes(120, 120)
+        var attachedBytes: ByteArray? = null
+        var attachedIsEdited = false
+
+        compose.setContent {
+            NotifiqueMePwaTheme {
+                work.notifique_me.nativeapp.NativeComposerImageEditor(
+                    input = NativeComposerImage(
+                        initialBytes = original,
+                        originalBytes = original,
+                        filename = "foto.png",
+                        mimeType = "image/png",
+                    ),
+                    onConfirm = { _, _, bytes, _, isEdited ->
+                        attachedBytes = bytes
+                        attachedIsEdited = isEdited
+                    },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("composer-image-tool-stickers").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("composer-image-emoji-🔥").performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("composer-image-confirm").performClick()
+        compose.waitUntil(10_000) { attachedBytes != null }
+
+        assertTrue(attachedIsEdited)
+        assertNotNull(BitmapFactory.decodeByteArray(attachedBytes!!, 0, attachedBytes!!.size))
+    }
 }

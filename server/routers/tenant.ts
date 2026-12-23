@@ -11,6 +11,9 @@ import {
   notifications,
   schedules,
   logs,
+  files,
+  trustedDevices,
+  adminSecurity,
 } from "../../drizzle/schema";
 import { eq, sql, count, and, inArray, gte, isNotNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -19,7 +22,7 @@ import { isValidLoginIdOrEmail, isValidPassword, hashPassword } from "../_core/p
 import { getCreditsUsageToday, getTenantPlanLimits } from "../_core/credits";
 import { EXTRA_CREDIT_PACKS, PLANS } from "../_core/plans";
 import { getTenantStatusInfo } from "../_core/tenantAccess";
-import { storagePut } from "../storage";
+import { storageDelete, storagePut } from "../storage";
 import { matchesDeclaredMime } from "../_core/mediaMagic";
 import { assertTenantInScopeOrThrow } from "../_core/ownership";
 import { resetPasswordAndRevokeSessionsInTransaction, revokeAllUserSessionsInTransaction } from "../_core/authSessions";
@@ -393,22 +396,57 @@ getPlanLimits: protectedProcedure
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco de dados não disponível" });
 
+      const fileKeysToDelete: string[] = [];
       await db.transaction(async (tx) => {
         const tenantUsers = await tx
           .select({ id: users.id, role: users.role })
           .from(users)
           .where(eq(users.tenantId, input));
-        for (const u of tenantUsers) {
-          if (u.role !== "owner") {
-            await revokeAllUserSessionsInTransaction(tx, u.id);
-          }
+        const tenantFiles = await tx
+          .select({ fileKey: files.fileKey })
+          .from(files)
+          .where(eq(files.tenantId, input));
+        for (const f of tenantFiles) {
+          if (f.fileKey && f.fileKey.startsWith("uploads/")) fileKeysToDelete.push(f.fileKey);
         }
+        const [tenantRow] = await tx
+          .select({ brandLogoFileKey: tenants.brandLogoFileKey })
+          .from(tenants)
+          .where(eq(tenants.id, input))
+          .limit(1);
+        if (tenantRow?.brandLogoFileKey && tenantRow.brandLogoFileKey.startsWith("uploads/")) {
+          fileKeysToDelete.push(tenantRow.brandLogoFileKey);
+        }
+        const tenantGroups = await tx
+          .select({ id: groups.id })
+          .from(groups)
+          .where(eq(groups.tenantId, input));
+        const tenantGroupIds = tenantGroups.map((g) => g.id);
+        if (tenantGroupIds.length) {
+          await tx.delete(userGroups).where(inArray(userGroups.groupId, tenantGroupIds));
+        }
+        await tx.delete(groups).where(eq(groups.tenantId, input));
+        await tx.delete(deliveries).where(eq(deliveries.tenantId, input));
+        await tx.delete(notifications).where(eq(notifications.tenantId, input));
+        await tx.delete(schedules).where(eq(schedules.tenantId, input));
+        await tx.delete(files).where(eq(files.tenantId, input));
+        await tx.delete(logs).where(eq(logs.tenantId, input));
         await tx
           .update(users)
           .set({ tenantId: null, role: "user", updatedAt: new Date() })
           .where(and(eq(users.tenantId, input), sql`${users.role} <> 'owner'`));
+        for (const u of tenantUsers) {
+          if (u.role !== "owner") {
+            await revokeAllUserSessionsInTransaction(tx, u.id);
+            await tx.delete(trustedDevices).where(eq(trustedDevices.userId, u.id));
+            await tx.delete(adminSecurity).where(eq(adminSecurity.userId, u.id));
+          }
+        }
         await tx.delete(tenants).where(eq(tenants.id, input));
       });
+      for (const fileKey of new Set(fileKeysToDelete)) {
+        await storageDelete(fileKey).catch(() => undefined);
+      }
 
       return { success: true };
     }),
@@ -667,6 +705,9 @@ getPlanLimits: protectedProcedure
         };
       }
 
+      if (ctx.user?.role !== "admin") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Disponível apenas para administradores" });
+      }
       if (!ctx.user?.tenantId)
         return {
           users: 0,
@@ -963,21 +1004,21 @@ getPlanLimits: protectedProcedure
 
       const tenantId = requireTenantAdmin(ctx);
 
-      const found = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))))
-        .limit(1);
-
-      if (!found.length) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
-
       await db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))))
+          .for("update");
+        if (!locked) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
         await revokeAllUserSessionsInTransaction(tx, input.id);
         await tx.delete(userGroups).where(eq(userGroups.userId, input.id));
-        await tx.delete(deliveries).where(eq(deliveries.userId, input.id));
-        await tx
+        await tx.delete(deliveries).where(and(eq(deliveries.userId, input.id), eq(deliveries.tenantId, tenantId)));
+        const deleted = await tx
           .delete(users)
-          .where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))));
+          .where(and(eq(users.id, input.id), eq(users.tenantId, tenantId), eq(users.role, "user"), eq(users.createdByAdminId, Number(ctx.user.id))))
+          .returning({ id: users.id });
+        if (!deleted.length) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado" });
       });
 
       return { success: true };

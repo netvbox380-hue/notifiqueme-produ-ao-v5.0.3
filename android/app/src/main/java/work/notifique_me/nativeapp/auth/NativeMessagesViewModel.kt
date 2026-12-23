@@ -142,6 +142,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
         generation++
         busy = false
         purgeBusy = false
+        tenantFilter = null
         previewGeneration++
         previewJob?.cancel()
         previewJob = null
@@ -149,7 +150,14 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
     }
 
     fun refresh(ownerTenantId: Long? = null) {
+        val tenantChanged = ownerTenantId != tenantFilter
         tenantFilter = ownerTenantId
+        if (tenantChanged) {
+            generation++
+            busy = false
+            purgeBusy = false
+            mutableState.value = NativeMessagesUiState.Loading
+        }
         loadPage(0)
     }
 
@@ -390,6 +398,8 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             return
         }
         purgeBusy = true
+        val requestGen = generation
+        val targetTenant = tenantFilter
         mutableState.value = current.copy(purgeLoading = true, purgeMessage = null, error = null)
         viewModelScope.launch {
             try {
@@ -397,6 +407,7 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
                     TrpcClient(apiOrigin, ManagedTrpcSessions(mgr)).mutation("notifications.purgeSent", input)
                         as? JSONObject ?: throw IllegalStateException("Resposta inválida do servidor.")
                 }
+                if (requestGen != generation || targetTenant != tenantFilter) return@launch
                 val deleted = result.optInt("deletedNotifications", 0)
                 val batches = result.optInt("batches", 0)
                 (mutableState.value as? NativeMessagesUiState.Loaded)?.let {
@@ -409,12 +420,13 @@ internal class NativeMessagesViewModel(application: Application) : AndroidViewMo
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (error: Exception) {
+                if (requestGen != generation || targetTenant != tenantFilter) return@launch
                 val message = friendlyMessage(error)
                 (mutableState.value as? NativeMessagesUiState.Loaded)?.let {
                     mutableState.value = it.copy(purgeLoading = false, purgeMessage = message)
                 }
             } finally {
-                purgeBusy = false
+                if (requestGen == generation) purgeBusy = false
             }
         }
     }

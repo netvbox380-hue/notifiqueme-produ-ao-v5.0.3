@@ -106,12 +106,18 @@ internal class NativeSchedulesViewModel(application: Application) : AndroidViewM
 
     fun clear() { generation++; busy = false; tenantFilter = null; mutableState.value = NativeSchedulesUiState.Hidden }
     fun refresh(ownerTenantId: Long? = tenantFilter) {
+        val tenantChanged = ownerTenantId != tenantFilter
         tenantFilter = ownerTenantId
         val mgr = manager ?: run { mutableState.value = NativeSchedulesUiState.Failed("Servidor não configurado."); return }
+        if (tenantChanged) {
+            generation++
+            busy = false
+            mutableState.value = NativeSchedulesUiState.Loading
+        }
         if (busy) return
         busy = true
         val request = ++generation
-        val previous = (mutableState.value as? NativeSchedulesUiState.Loaded)?.data
+        val previous = if (tenantChanged) null else (mutableState.value as? NativeSchedulesUiState.Loaded)?.data
         mutableState.value = if (previous == null) NativeSchedulesUiState.Loading else NativeSchedulesUiState.Loaded(previous.copy(error = null, successMessage = null))
         viewModelScope.launch {
             try {

@@ -279,6 +279,9 @@ private fun NotifiqueMeApp(
         }
     }
     LaunchedEffect(signedInIdentity, ownerTenantId) {
+        NativeAuthenticatedMediaCache.clear()
+    }
+    LaunchedEffect(signedInIdentity, ownerTenantId) {
         // The composer is reachable from Conversas for admin and owner; the owner variant sends
         // to the selected tenant's admins, so it needs the tenant id before loading destinations.
         when {
@@ -399,6 +402,7 @@ private fun NotifiqueMeApp(
         onLogout = {
             ownerTenantId = null
             composePrefillUserId = null
+            onOpenDeliveryConsumed()
             ownerTenantsModel.clear()
             model.clearDashboard()
             inboxModel.clear()

@@ -3,6 +3,7 @@ import type { User } from "../../drizzle/schema";
 import { sdk } from "./sdk";
 import { ENV } from "./env";
 import { updateRequestContext } from "./requestContext";
+import { DEVICE_COOKIE_NAME, isTrustedDevice, parseCookies, requiresDeviceProtection } from "./deviceSecurity";
 
 
 export type TrpcContext = {
@@ -42,7 +43,13 @@ export async function createContext(
           userId: auth.user.id,
           tenantId: auth.user.tenantId ?? null,
         });
-        await sdk.maybeRenewWebSession(opts.req, opts.res, auth);
+        const canRenewWebSession =
+          auth.tokenKind !== "web-session-v1" ||
+          !requiresDeviceProtection(auth.user.role) ||
+          (await isTrustedDevice(auth.user.id, parseCookies(opts.req.headers.cookie)[DEVICE_COOKIE_NAME]));
+        if (canRenewWebSession) {
+          await sdk.maybeRenewWebSession(opts.req, opts.res, auth);
+        }
       }
     } catch (error) {
       user = null;

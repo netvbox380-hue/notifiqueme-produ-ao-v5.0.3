@@ -1,5 +1,6 @@
 package work.notifique_me.nativeapp.auth
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -203,7 +204,10 @@ internal class NativeSessionManager(
 
     companion object {
         private val LOCK = Any()
-        private val mutableSessionExpiredEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        private val mutableSessionExpiredEvents = MutableSharedFlow<Unit>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
         val sessionExpiredEvents: SharedFlow<Unit> = mutableSessionExpiredEvents.asSharedFlow()
 
         private fun notifySessionExpired() {

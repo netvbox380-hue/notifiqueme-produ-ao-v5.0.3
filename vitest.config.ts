@@ -20,6 +20,7 @@ export default defineConfig({
       "shared/**/*.test.ts",
       "client/src/lib/videoThumbnail.test.ts",
       "client/src/lib/recipientPicker.test.ts",
+      "client/src/lib/imageEditorUtils.test.ts",
     ],
   },
 });

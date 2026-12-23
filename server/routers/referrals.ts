@@ -73,6 +73,8 @@ export const referralsRouter = router({
     const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     const [invite] = await db.select().from(referralInvites).where(eq(referralInvites.tokenHash, tokenHash(input.token))).limit(1);
     if (!invite || invite.status === "revoked" || invite.status === "accepted" || invite.expiresAt < new Date()) throw new TRPCError({ code: "NOT_FOUND", message: "Convite inválido ou expirado." });
+    const tenantStatus = await getTenantStatusInfo(invite.tenantId);
+    if (tenantStatus.effectiveStatus !== "active") throw new TRPCError({ code: "NOT_FOUND", message: "Convite inválido ou expirado." });
     if (!invite.openedAt) await db.update(referralInvites).set({ openedAt: new Date(), status: "opened", updatedAt: new Date() }).where(eq(referralInvites.id, invite.id));
     const [tenant] = await db.select({ name: tenants.name, brandName: tenants.brandName, brandLogoUrl: tenants.brandLogoUrl }).from(tenants).where(eq(tenants.id, invite.tenantId)).limit(1);
     const [inviter] = await db.select({ name: users.name }).from(users).where(eq(users.id, invite.inviterUserId)).limit(1);
@@ -259,8 +261,9 @@ export const referralsRouter = router({
             }
           : { confirmed: false, rewardStatus: confirmationRecord?.rewardStatus ?? "pending" };
 
+      const { tokenHash: _omitTokenHash, ...safeInvite } = invite;
       return {
-        ...invite,
+        ...safeInvite,
         inviterName,
         inviterOpenId,
         invitedUser,

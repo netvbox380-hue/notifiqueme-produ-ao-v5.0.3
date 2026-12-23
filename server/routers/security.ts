@@ -6,7 +6,7 @@ import { getDb } from "../db";
 import { adminSecurity, securityEvents, trustedDevices } from "../../drizzle/schema";
 import { generateAuthorizationKey, requiresDeviceProtection } from "../_core/deviceSecurity";
 import { hashPassword } from "../_core/password";
-import { revokeSessionsByDeviceHashesInTransaction } from "../_core/authSessions";
+import { revokeAllUserSessionsInTransaction, revokeSessionsByDeviceHashesInTransaction } from "../_core/authSessions";
 
 function requireProtectedAdmin(ctx:any){
   if(!ctx.user||!requiresDeviceProtection(ctx.user.role)) throw new TRPCError({code:"FORBIDDEN",message:"Disponível apenas para administradores"});
@@ -34,10 +34,9 @@ export const securityRouter=router({
   revokeAllDevices: protectedProcedure.mutation(async({ctx})=>{
     const user=requireProtectedAdmin(ctx); const db=await getDb();
     await db.transaction(async(tx)=>{
-      const revoked=await tx.update(trustedDevices).set({revokedAt:new Date()})
-        .where(and(eq(trustedDevices.userId,user.id),isNull(trustedDevices.revokedAt)))
-        .returning({tokenHash:trustedDevices.tokenHash});
-      await revokeSessionsByDeviceHashesInTransaction(tx,user.id,revoked.map((r)=>r.tokenHash));
+      await tx.update(trustedDevices).set({revokedAt:new Date()})
+        .where(and(eq(trustedDevices.userId,user.id),isNull(trustedDevices.revokedAt)));
+      await revokeAllUserSessionsInTransaction(tx,user.id);
       await tx.insert(securityEvents).values({userId:user.id,eventType:"all_devices_revoked"});
     });
     return {success:true};
@@ -48,10 +47,9 @@ export const securityRouter=router({
       const keyHash=hashPassword(key);
       await tx.insert(adminSecurity).values({userId:user.id,authorizationKeyHash:keyHash}).onConflictDoUpdate({target:adminSecurity.userId,set:{authorizationKeyHash:keyHash,keyCreatedAt:new Date(),failedAttempts:0,lockedUntil:null,updatedAt:new Date()}});
       if(input.revokeDevices){
-        const revoked=await tx.update(trustedDevices).set({revokedAt:new Date()})
-          .where(and(eq(trustedDevices.userId,user.id),isNull(trustedDevices.revokedAt)))
-          .returning({tokenHash:trustedDevices.tokenHash});
-        await revokeSessionsByDeviceHashesInTransaction(tx,user.id,revoked.map((r)=>r.tokenHash));
+        await tx.update(trustedDevices).set({revokedAt:new Date()})
+          .where(and(eq(trustedDevices.userId,user.id),isNull(trustedDevices.revokedAt)));
+        await revokeAllUserSessionsInTransaction(tx,user.id);
       }
       await tx.insert(securityEvents).values({userId:user.id,eventType:"authorization_key_regenerated",metadata:{revokedDevices:input.revokeDevices}});
     });

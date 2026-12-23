@@ -15,7 +15,7 @@ import {
   rateLimits,
   jobQueue,
 } from "../../drizzle/schema";
-import { and, eq, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { checkAndConsumeCredits } from "./credits";
 import { jsonbParam } from "./jsonb";
@@ -85,17 +85,24 @@ function coerceDate(value: unknown, fallback = new Date()) {
 
 async function resolveScheduleRecipientIds(db: any, schedule: any) {
   const creatorRows = await db
-    .select({ id: users.id, role: users.role })
+    .select({ id: users.id, role: users.role, tenantId: users.tenantId })
     .from(users)
     .where(eq(users.id, Number(schedule.createdBy)))
     .limit(1);
 
   const creator = creatorRows[0];
   if (!creator) return [];
+  const creatorRole = String(creator.role || "");
+  if (
+    creatorRole !== "owner" &&
+    (creatorRole !== "admin" || Number(creator.tenantId) !== Number(schedule.tenantId))
+  ) {
+    return [];
+  }
 
   return resolveRecipientIds({
     db,
-    actor: { id: Number(schedule.createdBy), role: String(creator.role || "admin") },
+    actor: { id: Number(schedule.createdBy), role: creatorRole, tenantId: creator.tenantId ?? null },
     tenantId: Number(schedule.tenantId),
     targetType: schedule.targetType as "all" | "users" | "groups",
     targetIds: ((schedule.targetIds ?? []) as number[]),
@@ -123,7 +130,18 @@ async function executeSchedules(limit: number) {
   const due = await db
     .select()
     .from(schedules)
-    .where(and(eq(schedules.isActive, true), dueNow))
+    .where(
+      and(
+        eq(schedules.isActive, true),
+        dueNow,
+        or(
+          isNull(schedules.lastRunStatus),
+          ne(schedules.lastRunStatus, "processing"),
+          isNull(schedules.lastRunAt),
+          lte(schedules.lastRunAt, staleProcessingCutoff),
+        ),
+      ),
+    )
     .orderBy(dueAt)
     .limit(limit);
 
@@ -143,7 +161,54 @@ async function executeSchedules(limit: number) {
 
     if (!claimed[0]?.id) continue;
 
-    const userIds = await resolveScheduleRecipientIds(db, s);
+    let userIds: number[];
+    try {
+      userIds = await resolveScheduleRecipientIds(db, s);
+    } catch (resolveErr: any) {
+      const base = coerceDate(s.nextRunAt ?? s.scheduledFor, now);
+      const safeErr = String(resolveErr?.message || "Falha ao resolver destinatários do agendamento")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 300);
+      const updateWhere = and(
+        eq(schedules.id, s.id),
+        eq(schedules.tenantId, s.tenantId),
+        eq(schedules.lastRunStatus, "processing"),
+        eq(schedules.lastRunAt, now),
+      );
+      const updated = await db
+        .update(schedules)
+        .set({
+          ...(s.recurrence === "none" ? { isActive: false, nextRunAt: null } : { nextRunAt: addRecurrence(base, s.recurrence) as any }),
+          lastExecutedAt: now as any,
+          lastRunAt: now as any,
+          lastRunStatus: "failed",
+          lastRunMessage: safeErr,
+          lastTargetCount: 0,
+          lastSuccessCount: 0,
+          lastFailureCount: 0,
+        })
+        .where(updateWhere)
+        .returning({ id: schedules.id });
+      if (updated[0]) {
+        await createScheduleAdminAlert({
+          db,
+          scheduleId: Number(s.id),
+          creatorId: Number(s.createdBy),
+          tenantId: Number(s.tenantId),
+          scheduleTitle: String(s.title || `Agendamento #${s.id}`),
+          status: "failed",
+          message: safeErr,
+          targetCount: 0,
+          successCount: 0,
+          failureCount: 0,
+          notificationId: Number(s.lastNotificationId || 0) || null,
+          scheduledFor: s.scheduledFor ?? s.nextRunAt ?? null,
+          executedAt: now,
+        });
+      }
+      continue;
+    }
 
     // Mesmo sem destinatários, avança a recorrência para não travar em loop infinito
     if (!userIds.length) {

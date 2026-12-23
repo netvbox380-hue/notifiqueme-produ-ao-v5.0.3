@@ -63,15 +63,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
 
+  const clearClientSessionState = useCallback(async () => {
+    try {
+      await queryClient.cancelQueries();
+    } catch {}
+    queryClient.clear();
+    try { clearDiagnosticLogs(); } catch {}
+    try { sessionStorage.removeItem("nm_admin_inbox_redirected"); } catch {}
+    try { sessionStorage.removeItem("nm_message_prefill"); } catch {}
+  }, [queryClient]);
+
   const meQuery = trpc.auth.me.useQuery(undefined, {
     retry: false,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
     onError: (err: any) => {
-      // ✅ evita estado “fantasma” quando sessão expira
+      // ✅ evita estado “fantasma” e descarta cache da conta anterior quando sessão expira
       // (instanceof pode falhar no bundle, então checamos o formato)
       if (err?.data?.code === "UNAUTHORIZED") {
         utils.auth.me.setData(undefined, undefined);
+        void clearClientSessionState();
       }
     },
   });
@@ -107,17 +118,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: email?.trim().toLowerCase() || undefined,
       });
 
-      if (!(result as any)?.requiresDeviceAuthorization) await utils.auth.me.refetch();
+      if (!(result as any)?.requiresDeviceAuthorization) {
+        await clearClientSessionState();
+        await utils.auth.me.refetch();
+      }
       return result;
     },
-    [loginMutation, utils.auth.me]
+    [loginMutation, utils.auth.me, clearClientSessionState]
   );
 
 
   const authorizeDevice = useCallback(async (params: { challengeToken: string; authorizationKey: string; deviceName?: string }) => {
     await authorizeDeviceMutation.mutateAsync(params);
+    await clearClientSessionState();
     await utils.auth.me.refetch();
-  }, [authorizeDeviceMutation, utils.auth.me]);
+  }, [authorizeDeviceMutation, utils.auth.me, clearClientSessionState]);
 
   const logout = useCallback(async () => {
     // Desvincula este aparelho da conta atual sem cancelar a subscription
@@ -141,25 +156,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     {
       window.dispatchEvent(new Event("notifique-me:auth-session-ended"));
 
-      // Fronteira forte de sessão: nenhuma query da conta/tenant anterior
+      // Fronteira forte de sessão: nenhuma query/sessão da conta/tenant anterior
       // pode sobreviver ao logout e aparecer para a próxima identidade.
-      try {
-        await queryClient.cancelQueries();
-      } catch {}
-      queryClient.clear();
-
-      // Diagnósticos locais podem conter nomes/rotas/metadados da sessão anterior.
-      // A instalação do aparelho e preferências de push continuam preservadas,
-      // mas dados potencialmente vinculados à identidade são descartados.
-      try { clearDiagnosticLogs(); } catch {}
-      try { sessionStorage.removeItem("nm_admin_inbox_redirected"); } catch {}
+      await clearClientSessionState();
 
       // Hard replace desmonta toda a árvore autenticada e cria um cache novo.
       if (typeof window !== "undefined") {
         window.location.replace("/login");
       }
     }
-  }, [logoutMutation, unsubscribePushMutation, queryClient]);
+  }, [logoutMutation, unsubscribePushMutation, clearClientSessionState]);
 
   const refresh = useCallback(async () => {
     await utils.auth.me.refetch();

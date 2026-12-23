@@ -31,10 +31,16 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
 import { FileUploader } from "@/components/FileUploader";
-import { SimpleImageEditorModal, type SimpleImageEditOptions } from "@/components/SimpleImageEditorModal";
+import { PersonalStickersModal } from "@/components/PersonalStickersModal";
+import {
+  SimpleImageEditorModal,
+  type SaveStickerPayload,
+  type SimpleImageEditOptions,
+} from "@/components/SimpleImageEditorModal";
+import { validateImageFiles } from "@/lib/imageEditorUtils";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { trpc } from "@/lib/trpc";
-import { BookOpen, ChevronLeft, Image as ImageIcon, Paperclip, RotateCcw, Search, Send, Trash2, Video, X } from "lucide-react";
+import { BookOpen, ChevronLeft, Image as ImageIcon, Paperclip, Pencil, RotateCcw, Search, Send, Sparkles, Trash2, Video, X } from "lucide-react";
 import { useLocation } from "wouter";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -112,6 +118,7 @@ export default function Notifications() {
 
   const tenantIdNum = isOwner ? (ownerTenantId ? Number(ownerTenantId) : null) : null;
   const ownerHasTenant = !isOwner || Boolean(tenantIdNum);
+  const prevOwnerTenantRef = useRef<string>("");
 
   // Busca global do Histórico: o termo vai ao backend, que pesquisa título,
   // conteúdo, destinatários e grupos em todo o escopo do usuário.
@@ -309,10 +316,60 @@ export default function Notifications() {
       }
     };
   }, []);
-  const [imageEditorFile, setImageEditorFile] = useState<File | null>(null);
+  const [imageEditorQueue, setImageEditorQueue] = useState<File[]>([]);
+  const [imageEditorReplaceIndex, setImageEditorReplaceIndex] = useState<number | null>(null);
+  const [imageEditorInitialMode, setImageEditorInitialMode] = useState<"editor" | "sticker">("editor");
+  const [stickersModalOpen, setStickersModalOpen] = useState(false);
   const imagePickerRef = useRef<HTMLInputElement | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = useState<AttachmentItem | null>(null);
-  const { uploadFile: uploadImageFile } = useFileUpload();
+  const { uploadFile: uploadImageFile, uploadMultipleFiles: uploadImageFilesBatch } = useFileUpload();
+  const trpcUtils = trpc.useUtils();
+
+  const stickersListQuery = trpc.stickers.list.useQuery(
+    isOwner && tenantIdNum ? { tenantId: tenantIdNum } : undefined,
+    { enabled: open && (!isOwner || Boolean(tenantIdNum)) }
+  );
+
+  const createStickerMutation = trpc.stickers.create.useMutation({
+    onSuccess: async () => {
+      toast.success("Figurinha salva na sua coleção!");
+      await trpcUtils.stickers.list.invalidate();
+    },
+    onError: (err) => toast.error(err.message || "Falha ao salvar figurinha"),
+  });
+
+  const handleSaveAsSticker = async (payload: SaveStickerPayload) => {
+    await createStickerMutation.mutateAsync({
+      ...(isOwner && tenantIdNum ? { tenantId: tenantIdNum } : {}),
+      name: payload.name,
+      category: payload.category,
+      mimeType: payload.mimeType,
+      fileData: payload.fileData,
+      hasTransparency: payload.hasTransparency,
+      sourcePlatform: "pwa",
+    });
+  };
+
+  useEffect(() => {
+    if (!isOwner) return;
+    if (prevOwnerTenantRef.current && prevOwnerTenantRef.current !== ownerTenantId) {
+      setAttachments((prev) => {
+        for (const item of prev) {
+          revokeBlobUrl(item.localPreviewUrl);
+          revokeBlobUrl(item.originalAttachment?.localPreviewUrl);
+        }
+        return [];
+      });
+      setTargetIds([]);
+      setTargetSearch("");
+      setTargetPickerOpen(false);
+      setImageEditorQueue([]);
+      setImageEditorReplaceIndex(null);
+      setStickersModalOpen(false);
+      setSelectedThreadKey(null);
+    }
+    prevOwnerTenantRef.current = ownerTenantId;
+  }, [isOwner, ownerTenantId]);
 
   const isAttachmentImage = (item: AttachmentItem) => {
     if (item.mimeType) return item.mimeType.startsWith("image/");
@@ -327,7 +384,8 @@ export default function Notifications() {
   };
 
   const handleAttachImage = async (file: File, opts: SimpleImageEditOptions = {}) => {
-    if (attachments.length >= 20) {
+    const isReplacing = opts.replaceIndex != null && opts.replaceIndex >= 0;
+    if (!isReplacing && attachments.length >= 20) {
       toast.error("Máximo de 20 arquivos por mensagem.");
       throw new Error("Máximo de 20 arquivos por mensagem.");
     }
@@ -340,16 +398,111 @@ export default function Notifications() {
       throw new Error(uploaded.error || "Falha ao enviar imagem processada");
     }
     const localPreviewUrl = URL.createObjectURL(file);
-    setAttachments((prev) => [...prev, {
-      fileId: uploaded.fileId!,
-      fileKey: uploaded.fileKey,
-      url: uploaded.publicUrl!,
-      localPreviewUrl,
-      filename: file.name,
-      mimeType: file.type,
-      fileSize: file.size,
-      isEdited: opts.isEdited,
-    }]);
+    setAttachments((prev) => {
+      if (isReplacing && opts.replaceIndex! < prev.length) {
+        const target = prev[opts.replaceIndex!];
+        const preservedOriginal =
+          target.originalAttachment ?? {
+            fileId: target.fileId,
+            fileKey: target.fileKey,
+            url: target.url,
+            localPreviewUrl: target.localPreviewUrl,
+            filename: target.filename,
+            mimeType: target.mimeType,
+            fileSize: target.fileSize,
+          };
+        // Avoid revoking the original preview blob if it's preserved for restoration
+        const nextItem: AttachmentItem = {
+          fileId: uploaded.fileId!,
+          fileKey: uploaded.fileKey,
+          url: uploaded.publicUrl!,
+          localPreviewUrl,
+          filename: file.name,
+          mimeType: file.type,
+          fileSize: file.size,
+          isEdited: opts.isEdited ?? true,
+          originalAttachment: preservedOriginal,
+        };
+        return prev.map((it, idx) => (idx === opts.replaceIndex ? nextItem : it));
+      }
+      return [...prev, {
+        fileId: uploaded.fileId!,
+        fileKey: uploaded.fileKey,
+        url: uploaded.publicUrl!,
+        localPreviewUrl,
+        filename: file.name,
+        mimeType: file.type,
+        fileSize: file.size,
+        isEdited: opts.isEdited,
+      }];
+    });
+  };
+
+  const handleAttachImagesBatch = async (items: Array<{ file: File; options: SimpleImageEditOptions }>) => {
+    if (!items.length) return;
+    const filesToUpload = items.map((i) => i.file);
+    const results = await uploadImageFilesBatch(
+      filesToUpload,
+      undefined,
+      isOwner ? (tenantIdNum ?? undefined) : undefined
+    );
+    const added: AttachmentItem[] = [];
+    for (let idx = 0; idx < results.length; idx++) {
+      const res = results[idx];
+      const item = items[idx];
+      if (res.success && res.fileId && res.publicUrl) {
+        added.push({
+          fileId: res.fileId,
+          fileKey: res.fileKey,
+          url: res.publicUrl,
+          localPreviewUrl: URL.createObjectURL(item.file),
+          filename: item.file.name,
+          mimeType: item.file.type,
+          fileSize: item.file.size,
+          isEdited: item.options.isEdited,
+        });
+      }
+    }
+    if (added.length) {
+      setAttachments((prev) => {
+        const room = Math.max(0, 20 - prev.length);
+        const kept = added.slice(0, room);
+        added.slice(room).forEach((extra) => revokeBlobUrl(extra.localPreviewUrl));
+        return [...prev, ...kept];
+      });
+    }
+  };
+
+  const handleOpenEditAttachment = async (item: AttachmentItem, index: number) => {
+    try {
+      const src =
+        item.localPreviewUrl ||
+        (item.fileKey ? `/api/media?fileKey=${encodeURIComponent(item.fileKey)}` : item.url);
+      if (!src) throw new Error("Imagem indisponível para edição.");
+      const res = await fetch(src, { credentials: "include" });
+      if (!res.ok) throw new Error("Não foi possível carregar a imagem para edição.");
+      const blob = await res.blob();
+      const mime = blob.type?.startsWith("image/") ? blob.type : item.mimeType || "image/png";
+      const file = new File([blob], item.filename || "imagem.png", { type: mime });
+      setImageEditorReplaceIndex(index);
+      setImageEditorInitialMode("editor");
+      setImageEditorQueue([file]);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Falha ao abrir editor.");
+    }
+  };
+
+  const handleRestoreOriginalAttachment = (index: number) => {
+    setAttachments((prev) =>
+      prev.map((item, idx) => {
+        if (idx !== index || !item.originalAttachment) return item;
+        revokeBlobUrl(item.localPreviewUrl);
+        return {
+          ...item.originalAttachment,
+          isEdited: false,
+        };
+      })
+    );
   };
 
   // ✅ targets: admin (tenant) OU owner (seleciona tenant)
@@ -550,6 +703,7 @@ export default function Notifications() {
     };
 
     for (const u of asArray<any>(quickUsersQuery.data)) {
+      if (isOwner && tenantIdNum && Number(u?.tenantId) !== Number(tenantIdNum)) continue;
       const hay = [u?.name, u?.loginId, u?.email, u?.openId, String(u?.id ?? "")].join(" ").toLowerCase();
       if (hay.includes(q)) {
         addUnique({
@@ -578,7 +732,7 @@ export default function Notifications() {
     }
 
     return matches.slice(0, 8);
-  }, [searchTerm, quickUsersQuery.data, quickGroupsQuery.data, isOwner]);
+  }, [searchTerm, quickUsersQuery.data, quickGroupsQuery.data, isOwner, tenantIdNum]);
 
   function openQuickConversation(match: { id: number; type: "users" | "groups" }) {
     setTargetType(match.type);
@@ -1298,6 +1452,28 @@ export default function Notifications() {
                                     </div>
                                   ) : null}
                                   <div className="mt-1.5 flex flex-wrap gap-1">
+                                    {isImg ? (
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-7 px-2 text-[11px]"
+                                        onClick={() => void handleOpenEditAttachment(a, i)}
+                                      >
+                                        <Pencil className="mr-1 h-3 w-3" /> Editar
+                                      </Button>
+                                    ) : null}
+                                    {isImg && a.isEdited && a.originalAttachment ? (
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-7 px-2 text-[11px]"
+                                        onClick={() => handleRestoreOriginalAttachment(i)}
+                                      >
+                                        <RotateCcw className="mr-1 h-3 w-3" /> Original
+                                      </Button>
+                                    ) : null}
                                     <Button
                                       type="button"
                                       variant="ghost"
@@ -1347,16 +1523,19 @@ export default function Notifications() {
                               ref={imagePickerRef}
                               type="file"
                               accept="image/*"
+                              multiple
                               className="hidden"
-                              aria-label="Escolher imagem da galeria"
+                              aria-label="Escolher imagens da galeria"
                               onChange={(event) => {
-                                const selected = event.currentTarget.files?.[0] ?? null;
+                                const selectedFiles = Array.from(event.currentTarget.files || []);
                                 event.currentTarget.value = "";
-                                if (!selected) return;
-                                if (attachments.length >= 20) { toast.error("Máximo de 20 arquivos por mensagem."); return; }
-                                if (!selected.type.startsWith("image/")) { toast.error("Selecione um arquivo de imagem."); return; }
-                                if (selected.size > 20 * 1024 * 1024) { toast.error("A imagem não pode exceder 20 MB."); return; }
-                                setImageEditorFile(selected);
+                                if (!selectedFiles.length) return;
+                                const { accepted, errors } = validateImageFiles(selectedFiles, attachments.length, 20);
+                                errors.forEach((msg) => toast.error(msg));
+                                if (!accepted.length) return;
+                                setImageEditorReplaceIndex(null);
+                                setImageEditorInitialMode("editor");
+                                setImageEditorQueue(accepted);
                                 setMediaMenuOpen(false);
                               }}
                             />
@@ -1367,7 +1546,19 @@ export default function Notifications() {
                               disabled={attachments.length >= 20}
                               onClick={() => imagePickerRef.current?.click()}
                             >
-                              <ImageIcon className="mr-2 h-4 w-4" /> Escolher imagem
+                              <ImageIcon className="mr-2 h-4 w-4" /> Escolher imagem(ns)
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="w-full justify-start"
+                              disabled={attachments.length >= 20}
+                              onClick={() => {
+                                setMediaMenuOpen(false);
+                                setStickersModalOpen(true);
+                              }}
+                            >
+                              <Sparkles className="mr-2 h-4 w-4" /> Figurinhas
                             </Button>
                             <FileUploader
                               tenantId={isOwner ? (tenantIdNum ?? undefined) : undefined}
@@ -1803,12 +1994,61 @@ export default function Notifications() {
       </div>
 
       <SimpleImageEditorModal
-        file={imageEditorFile}
+        files={imageEditorQueue}
+        replaceIndex={imageEditorReplaceIndex ?? undefined}
+        initialMode={imageEditorInitialMode}
+        personalStickers={(stickersListQuery.data?.data ?? []).map((s) => ({
+          id: s.id,
+          name: s.name,
+          category: s.category,
+          mediaUrl: s.mediaUrl,
+        }))}
+        onSaveAsSticker={handleSaveAsSticker}
         onOpenChange={(open) => {
-          if (!open) setImageEditorFile(null);
+          if (!open) {
+            setImageEditorQueue([]);
+            setImageEditorReplaceIndex(null);
+            setImageEditorInitialMode("editor");
+          }
         }}
         onConfirm={async (file, options) => {
           await handleAttachImage(file, options);
+        }}
+        onConfirmBatch={async (items) => {
+          await handleAttachImagesBatch(items);
+        }}
+      />
+
+      <PersonalStickersModal
+        open={stickersModalOpen}
+        onOpenChange={setStickersModalOpen}
+        tenantId={isOwner ? (tenantIdNum ?? undefined) : undefined}
+        isOwner={isOwner}
+        onAttachSticker={(prepared) => {
+          setAttachments((prev) => {
+            if (prev.length >= 20) {
+              toast.error("Máximo de 20 arquivos por mensagem.");
+              return prev;
+            }
+            return [
+              ...prev,
+              {
+                fileId: prepared.fileId,
+                fileKey: prepared.fileKey,
+                url: prepared.url,
+                filename: prepared.filename,
+                mimeType: prepared.mimeType,
+                fileSize: prepared.fileSize,
+                isSticker: true,
+              },
+            ];
+          });
+          toast.success("Figurinha anexada!");
+        }}
+        onCreateFromPhoto={(selectedFile) => {
+          setImageEditorReplaceIndex(null);
+          setImageEditorInitialMode("sticker");
+          setImageEditorQueue([selectedFile]);
         }}
       />
 

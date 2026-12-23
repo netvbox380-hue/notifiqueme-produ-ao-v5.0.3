@@ -438,12 +438,211 @@ internal object ImageEditorEngine {
         return Bitmap.createBitmap(source, x, y, w, h)
     }
 
-    /** Optional cutout pipeline ready for future sticker creator integration. */
+    fun hitTestSticker(
+        norm: NormalizedPoint,
+        stickers: List<EditorStickerOverlay>,
+        imageAspect: Float = 1f,
+    ): EditorStickerOverlay? {
+        val safeAspect = if (imageAspect > 0f) imageAspect else 1f
+        for (item in stickers.asReversed()) {
+            val radius = (item.sizeFraction * item.scale * 0.55f).coerceAtLeast(0.08f)
+            val dx = (norm.x - item.x) * safeAspect
+            val dy = norm.y - item.y
+            if (hypot(dx.toDouble(), dy.toDouble()) <= radius.toDouble()) return item
+        }
+        return null
+    }
+
+    /**
+     * Estimates background color from image borders and removes connected background pixels
+     * using BFS flood-fill with soft alpha feathering at object edges.
+     */
+    fun removeBackgroundAuto(source: Bitmap, tolerance: Int = 36): Bitmap {
+        val w = source.width
+        val h = source.height
+        val count = w * h
+        val pixels = IntArray(count)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val rs = ArrayList<Int>(128)
+        val gs = ArrayList<Int>(128)
+        val bs = ArrayList<Int>(128)
+        val stepX = max(1, w / 24)
+        val stepY = max(1, h / 24)
+
+        fun pushSample(x: Int, y: Int) {
+            val c = pixels[y * w + x]
+            if (Color.alpha(c) < 16) return
+            rs.add(Color.red(c))
+            gs.add(Color.green(c))
+            bs.add(Color.blue(c))
+        }
+        var sx = 0
+        while (sx < w) {
+            pushSample(sx, 0)
+            pushSample(sx, h - 1)
+            sx += stepX
+        }
+        var sy = 0
+        while (sy < h) {
+            pushSample(0, sy)
+            pushSample(w - 1, sy)
+            sy += stepY
+        }
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (rs.isEmpty()) {
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
+            return out
+        }
+        rs.sort(); gs.sort(); bs.sort()
+        val bgR = rs[rs.size / 2]
+        val bgG = gs[gs.size / 2]
+        val bgB = bs[bs.size / 2]
+
+        val hardTol = tolerance.coerceIn(8, 180).toFloat()
+        val hardSq = hardTol * hardTol
+        val softTol = hardTol * 1.45f
+        val softSq = softTol * softTol
+
+        fun distSq(p: Int): Float {
+            val c = pixels[p]
+            val dr = (Color.red(c) - bgR).toFloat()
+            val dg = (Color.green(c) - bgG).toFloat()
+            val db = (Color.blue(c) - bgB).toFloat()
+            return dr * dr + dg * dg + db * db
+        }
+
+        val visited = BooleanArray(count)
+        val queue = IntArray(count)
+        var head = 0
+        var tail = 0
+
+        fun seed(x: Int, y: Int) {
+            val p = y * w + x
+            if (visited[p]) return
+            if (Color.alpha(pixels[p]) == 0 || distSq(p) <= softSq) {
+                visited[p] = true
+                queue[tail++] = p
+            }
+        }
+        for (x in 0 until w) {
+            seed(x, 0)
+            seed(x, h - 1)
+        }
+        for (y in 0 until h) {
+            seed(0, y)
+            seed(w - 1, y)
+        }
+
+        while (head < tail) {
+            val p = queue[head++]
+            val c = pixels[p]
+            val a = Color.alpha(c)
+            val d2 = distSq(p)
+            if (a > 0) {
+                if (d2 <= hardSq) {
+                    pixels[p] = Color.argb(0, Color.red(c), Color.green(c), Color.blue(c))
+                } else {
+                    val d = kotlin.math.sqrt(d2)
+                    val factor = ((d - hardTol) / max(1f, softTol - hardTol)).coerceIn(0f, 1f)
+                    val nextA = min(a, (a * factor).roundToInt())
+                    pixels[p] = Color.argb(nextA, Color.red(c), Color.green(c), Color.blue(c))
+                }
+            }
+            val x = p % w
+            val y = p / w
+            if (x > 0) seed(x - 1, y)
+            if (x < w - 1) seed(x + 1, y)
+            if (y > 0) seed(x, y - 1)
+            if (y < h - 1) seed(x, y + 1)
+        }
+
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /** Draws a smooth white sticker contour around non-transparent pixels. */
+    fun addWhiteContour(source: Bitmap, radiusPx: Int = 10): Bitmap {
+        val w = source.width
+        val h = source.height
+        val r = radiusPx.coerceIn(1, 22)
+        val rSq = r * r
+        val count = w * h
+        val src = IntArray(count)
+        source.getPixels(src, 0, w, 0, 0, w, h)
+        val out = src.copyOf()
+        val opaque = BooleanArray(count) { Color.alpha(src[it]) > 28 }
+
+        val offsets = ArrayList<Pair<Int, Int>>()
+        for (dy in -r..r) {
+            for (dx in -r..r) {
+                if (dx * dx + dy * dy <= rSq) offsets.add(dx to dy)
+            }
+        }
+
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val p = y * w + x
+                val orig = src[p]
+                val origA = Color.alpha(orig)
+                if (origA >= 245) continue
+                var hit = false
+                for (i in offsets.indices) {
+                    val (dx, dy) = offsets[i]
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx in 0 until w && ny in 0 until h && opaque[ny * w + nx]) {
+                        hit = true
+                        break
+                    }
+                }
+                if (hit) {
+                    out[p] = if (origA == 0) {
+                        Color.WHITE
+                    } else {
+                        val a = origA / 255f
+                        val nr = (Color.red(orig) * a + 255f * (1f - a)).roundToInt().coerceIn(0, 255)
+                        val ng = (Color.green(orig) * a + 255f * (1f - a)).roundToInt().coerceIn(0, 255)
+                        val nb = (Color.blue(orig) * a + 255f * (1f - a)).roundToInt().coerceIn(0, 255)
+                        Color.argb(255, nr, ng, nb)
+                    }
+                }
+            }
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(out, 0, w, 0, 0, w, h)
+        }
+    }
+
+    /** Optional cutout pipeline for sticker creator (supports auto background removal + shapes + white border). */
     fun applyStickerCutout(source: Bitmap, spec: StickerCutoutSpec): Bitmap {
         val size = spec.outputSizePx.coerceIn(64, 1024)
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val baseScale = max(size.toFloat() / source.width, size.toFloat() / source.height)
+
+        if (spec.shape == StickerCutoutShape.AutoBackground) {
+            val margin = if (spec.whiteBorder) size * 0.06f else size * 0.02f
+            val avail = size - margin * 2f
+            val scale = min(avail / source.width, avail / source.height)
+            val dw = source.width * scale
+            val dh = source.height * scale
+            val dst = RectF((size - dw) / 2f, (size - dh) / 2f, (size + dw) / 2f, (size + dh) / 2f)
+            canvas.drawBitmap(source, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+            val removed = removeBackgroundAuto(out, spec.autoTolerance)
+            out.recycle()
+            if (!spec.whiteBorder) return removed
+            val bordered = addWhiteContour(removed, max(5, (size * 0.022f).roundToInt()))
+            removed.recycle()
+            return bordered
+        }
+
+        val baseScale = if (spec.shape == StickerCutoutShape.None) {
+            min(size.toFloat() / source.width, size.toFloat() / source.height)
+        } else {
+            max(size.toFloat() / source.width, size.toFloat() / source.height)
+        }
         val dw = source.width * baseScale
         val dh = source.height * baseScale
         val dst = RectF((size - dw) / 2f, (size - dh) / 2f, (size + dw) / 2f, (size + dh) / 2f)
@@ -459,7 +658,7 @@ internal object ImageEditorEngine {
                 StickerCutoutShape.Circle -> mCanvas.drawOval(r, mPaint)
                 StickerCutoutShape.RoundedSquare -> mCanvas.drawRoundRect(r, size * 0.095f, size * 0.095f, mPaint)
                 StickerCutoutShape.Square -> mCanvas.drawRect(r, mPaint)
-                StickerCutoutShape.None -> Unit
+                StickerCutoutShape.None, StickerCutoutShape.AutoBackground -> Unit
             }
             val xfer = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
             canvas.drawBitmap(mask, 0f, 0f, xfer)
@@ -474,17 +673,103 @@ internal object ImageEditorEngine {
                     StickerCutoutShape.Circle -> canvas.drawOval(r, bPaint)
                     StickerCutoutShape.RoundedSquare -> canvas.drawRoundRect(r, size * 0.095f, size * 0.095f, bPaint)
                     StickerCutoutShape.Square -> canvas.drawRect(r, bPaint)
-                    StickerCutoutShape.None -> Unit
+                    StickerCutoutShape.None, StickerCutoutShape.AutoBackground -> Unit
                 }
             }
         }
         return out
     }
 
-    /** Renders strokes, shapes and text layers permanently onto a fresh ARGB_8888 bitmap. */
-    fun renderComposite(source: Bitmap, state: EditorState): Bitmap {
+    private fun applyMosaicBlurStroke(bitmap: Bitmap, stroke: EditorStroke, unitScale: Float) {
+        if (stroke.points.isEmpty()) return
+        val w = bitmap.width
+        val h = bitmap.height
+        val brushRadius = max(8f, stroke.strokeWidthDp * unitScale * 2.1f)
+        val blockSize = max(6, min(w, h) / 40)
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val sampled = ArrayList<Pair<Float, Float>>()
+        stroke.points.forEachIndexed { i, p ->
+            val px = p.x * w
+            val py = p.y * h
+            if (i == 0) {
+                sampled.add(px to py)
+            } else {
+                val prev = stroke.points[i - 1]
+                val prevX = prev.x * w
+                val prevY = prev.y * h
+                val dist = hypot((px - prevX).toDouble(), (py - prevY).toDouble()).toFloat()
+                val steps = max(1, kotlin.math.ceil(dist / max(2f, brushRadius * 0.45f)).toInt())
+                for (s in 1..steps) {
+                    val t = s.toFloat() / steps.toFloat()
+                    sampled.add((prevX + (px - prevX) * t) to (prevY + (py - prevY) * t))
+                }
+            }
+        }
+
+        val cols = (w + blockSize - 1) / blockSize
+        val rows = (h + blockSize - 1) / blockSize
+        val visited = HashSet<Int>()
+        val rSq = brushRadius * brushRadius
+
+        for ((sx, sy) in sampled) {
+            val minBx = max(0, ((sx - brushRadius) / blockSize).toInt())
+            val maxBx = min(cols - 1, ((sx + brushRadius) / blockSize).toInt())
+            val minBy = max(0, ((sy - brushRadius) / blockSize).toInt())
+            val maxBy = min(rows - 1, ((sy + brushRadius) / blockSize).toInt())
+            for (by in minBy..maxBy) {
+                for (bx in minBx..maxBx) {
+                    val key = by * cols + bx
+                    if (!visited.add(key)) continue
+                    val cx = bx * blockSize + blockSize / 2f
+                    val cy = by * blockSize + blockSize / 2f
+                    val dx = cx - sx
+                    val dy = cy - sy
+                    if (dx * dx + dy * dy > rSq) continue
+                    val x0 = bx * blockSize
+                    val y0 = by * blockSize
+                    val x1 = min(w, x0 + blockSize)
+                    val y1 = min(h, y0 + blockSize)
+                    var sumR = 0L; var sumG = 0L; var sumB = 0L; var sumA = 0L; var n = 0
+                    for (y in y0 until y1) {
+                        for (x in x0 until x1) {
+                            val c = pixels[y * w + x]
+                            sumR += Color.red(c)
+                            sumG += Color.green(c)
+                            sumB += Color.blue(c)
+                            sumA += Color.alpha(c)
+                            n++
+                        }
+                    }
+                    if (n == 0) continue
+                    val avg = Color.argb((sumA / n).toInt(), (sumR / n).toInt(), (sumG / n).toInt(), (sumB / n).toInt())
+                    for (y in y0 until y1) {
+                        for (x in x0 until x1) {
+                            pixels[y * w + x] = avg
+                        }
+                    }
+                }
+            }
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    /** Renders strokes (including blur mosaic), shapes, sticker/emoji overlays and text layers onto a fresh ARGB_8888 bitmap. */
+    fun renderComposite(
+        source: Bitmap,
+        state: EditorState,
+        stickerBitmaps: Map<String, Bitmap> = emptyMap(),
+    ): Bitmap {
         val output = source.copy(Bitmap.Config.ARGB_8888, true)
-        if (state.strokes.isEmpty() && state.shapes.isEmpty() && state.texts.isEmpty()) return output
+        if (
+            state.strokes.isEmpty() &&
+            state.shapes.isEmpty() &&
+            state.stickers.isEmpty() &&
+            state.texts.isEmpty()
+        ) {
+            return output
+        }
 
         val canvas = Canvas(output)
         val w = output.width.toFloat()
@@ -492,9 +777,15 @@ internal object ImageEditorEngine {
         val minDim = min(w, h)
         val unitScale = max(1f, minDim / 360f)
 
-        // 1. Freehand strokes
+        // 0. Blur / mosaic strokes directly onto bitmap
         for (stroke in state.strokes) {
-            if (stroke.points.isEmpty()) continue
+            if (!stroke.isBlur || stroke.points.isEmpty()) continue
+            applyMosaicBlurStroke(output, stroke, unitScale)
+        }
+
+        // 1. Freehand pen & highlighter strokes
+        for (stroke in state.strokes) {
+            if (stroke.isBlur || stroke.points.isEmpty()) continue
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
@@ -564,6 +855,37 @@ internal object ImageEditorEngine {
                     canvas.drawPath(headPath, headPaint)
                 }
             }
+        }
+
+        // 2.5. Sticker & emoji overlays
+        for (item in state.stickers) {
+            val basePx = max(24f, minDim * item.sizeFraction)
+            canvas.save()
+            canvas.translate(item.x * w, item.y * h)
+            if (item.rotationDeg != 0f) canvas.rotate(item.rotationDeg)
+            if (item.scale != 1f) canvas.scale(item.scale, item.scale)
+            val emoji = item.emoji
+            val fileKey = item.stickerFileKey
+            if (!emoji.isNullOrEmpty()) {
+                val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = basePx
+                    textAlign = Paint.Align.CENTER
+                    color = Color.WHITE
+                }
+                val fm = emojiPaint.fontMetrics
+                val baselineShift = -(fm.ascent + fm.descent) / 2f
+                canvas.drawText(emoji, 0f, baselineShift, emojiPaint)
+            } else if (!fileKey.isNullOrEmpty()) {
+                val sBmp = stickerBitmaps[fileKey]
+                if (sBmp != null && !sBmp.isRecycled) {
+                    val aspect = sBmp.width.toFloat() / max(1, sBmp.height).toFloat()
+                    val dw = if (aspect >= 1f) basePx else basePx * aspect
+                    val dh = if (aspect >= 1f) basePx / aspect else basePx
+                    val dst = RectF(-dw / 2f, -dh / 2f, dw / 2f, dh / 2f)
+                    canvas.drawBitmap(sBmp, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                }
+            }
+            canvas.restore()
         }
 
         // 3. Text overlays

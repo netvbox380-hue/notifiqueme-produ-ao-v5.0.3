@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.Close
@@ -114,6 +116,8 @@ import work.notifique_me.nativeapp.auth.NativeAdminTemplate
 import work.notifique_me.nativeapp.auth.NativeAdminUiData
 import work.notifique_me.nativeapp.auth.NativeAdminUiState
 import work.notifique_me.nativeapp.auth.NativeAdminUser
+import work.notifique_me.nativeapp.auth.NativePersonalSticker
+import work.notifique_me.nativeapp.auth.NativeStickersUiState
 import java.io.ByteArrayOutputStream
 
 private const val MAX_ATTACHMENT_READ_BYTES = 64 * 1024 * 1024
@@ -160,7 +164,7 @@ internal fun resolveUploadMimeFromInputs(providerMime: String?, displayName: Str
     return null
 }
 
-private fun resolveUploadMime(context: android.content.Context, uri: android.net.Uri, displayName: String? = null): String? =
+internal fun resolveUploadMime(context: android.content.Context, uri: android.net.Uri, displayName: String? = null): String? =
     resolveUploadMimeFromInputs(
         providerMime = context.contentResolver.getType(uri),
         displayName = displayName,
@@ -182,7 +186,7 @@ private data class PickedAttachmentData(
     val localVideoUri: String?,
 )
 
-private fun readUriBounded(context: android.content.Context, uri: android.net.Uri, maxBytes: Int): ByteArray {
+internal fun readUriBounded(context: android.content.Context, uri: android.net.Uri, maxBytes: Int): ByteArray {
     val stream = context.contentResolver.openInputStream(uri) ?: error("Não foi possível abrir o arquivo selecionado.")
     stream.use { input ->
         val out = ByteArrayOutputStream()
@@ -386,6 +390,13 @@ internal fun NativeComposerPage(
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
     onUploadUri: ((android.net.Uri, String, String, Long, ByteArray?, Long?) -> Unit)? = null,
     initialComposerImage: NativeComposerImage? = null,
+    stickersState: NativeStickersUiState = NativeStickersUiState(),
+    onStickersRefresh: () -> Unit = {},
+    onStickersLoadBytes: (String) -> Unit = {},
+    onStickersCreate: ((String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit)? = null,
+    onStickersRename: (Long, String) -> Unit = { _, _ -> },
+    onStickersDelete: (Long) -> Unit = {},
+    onStickersPrepareAttachment: ((NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     headerExtra: (@Composable () -> Unit)? = null,
     contentHorizontalPadding: androidx.compose.ui.unit.Dp = 0.dp,
@@ -547,6 +558,13 @@ internal fun NativeComposerPage(
                     onUploadWithMeta = onUploadWithMeta,
                     onUploadUri = onUploadUri,
                     initialComposerImage = initialComposerImage,
+                    stickersState = stickersState,
+                    onStickersRefresh = onStickersRefresh,
+                    onStickersLoadBytes = onStickersLoadBytes,
+                    onStickersCreate = onStickersCreate,
+                    onStickersRename = onStickersRename,
+                    onStickersDelete = onStickersDelete,
+                    onStickersPrepareAttachment = onStickersPrepareAttachment,
                     modifier = if (fillViewport) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
                 )
             }
@@ -657,6 +675,13 @@ private fun SendPanel(
     onUploadWithMeta: (String, String, ByteArray, ByteArray?, Long?, String?) -> Unit = { name, mime, bytes, _, _, _ -> onUpload(name, mime, bytes) },
     onUploadUri: ((android.net.Uri, String, String, Long, ByteArray?, Long?) -> Unit)? = null,
     initialComposerImage: NativeComposerImage? = null,
+    stickersState: NativeStickersUiState = NativeStickersUiState(),
+    onStickersRefresh: () -> Unit = {},
+    onStickersLoadBytes: (String) -> Unit = {},
+    onStickersCreate: ((String, String, String, ByteArray, Boolean, (Result<NativePersonalSticker>) -> Unit) -> Unit)? = null,
+    onStickersRename: (Long, String) -> Unit = { _, _ -> },
+    onStickersDelete: (Long) -> Unit = {},
+    onStickersPrepareAttachment: ((NativePersonalSticker, (Result<NativeAdminAttachment>) -> Unit) -> Unit)? = null,
     content: String? = null,
     onContentChange: ((String) -> Unit)? = null,
     priority: String? = null,
@@ -706,7 +731,12 @@ private fun SendPanel(
     var templateSearch by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     var editingImage by remember { mutableStateOf<NativeComposerImage?>(null) }
+    var editingBatchIndex by remember { mutableStateOf<Int?>(null) }
+    var openStickerCreatorInitially by remember { mutableStateOf(false) }
     var pendingComposerImage by remember(initialComposerImage) { mutableStateOf(initialComposerImage) }
+    var pendingBatchImages by remember { mutableStateOf<List<Pair<NativeComposerImage, Boolean>>>(emptyList()) }
+    var pendingBatchActiveIndex by remember { mutableStateOf(0) }
+    var stickersDialogOpen by remember { mutableStateOf(false) }
     var mediaPickerOpen by remember { mutableStateOf(false) }
     var previewAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
     var previewVideoAttachment by remember { mutableStateOf<NativeAdminAttachment?>(null) }
@@ -831,43 +861,62 @@ private fun SendPanel(
         }
     }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        if (data.attachments.size >= 20) {
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val remainingSlots = (20 - data.attachments.size).coerceAtLeast(0)
+        if (remainingSlots <= 0) {
             onUploadError("Limite máximo de 20 anexos atingido.")
             return@rememberLauncherForActivityResult
         }
+        val selectedUris = uris.take(remainingSlots)
+        if (uris.size > remainingSlots) {
+            onUploadError("Apenas $remainingSlots imagem(ns) cabem no limite de 20 anexos.")
+        }
         scope.launch {
-            val selected = withContext(Dispatchers.IO) {
-                runCatching {
-                    val name = context.contentResolver.query(
-                        uri,
-                        arrayOf(OpenableColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        null,
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(0) else null
-                    }?.takeIf { it.isNotBlank() } ?: "imagem"
-                    val mime = resolveUploadMime(context, uri, name)
-                        ?.takeIf { it.startsWith("image/") }
-                        ?: error("O arquivo selecionado não é uma imagem compatível.")
-                    val bytes = readUriBounded(context, uri, 20 * 1024 * 1024)
-                    if (bytes.isEmpty()) error("A imagem selecionada está vazia.")
-                    NativeComposerImage(
-                        initialBytes = bytes,
-                        originalBytes = bytes,
-                        filename = name,
-                        mimeType = mime,
-                                            )
+            val loadedList = withContext(Dispatchers.IO) {
+                val ok = mutableListOf<NativeComposerImage>()
+                val errors = mutableListOf<String>()
+                selectedUris.forEach { uri ->
+                    runCatching {
+                        val name = context.contentResolver.query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }?.takeIf { it.isNotBlank() } ?: "imagem"
+                        val mime = resolveUploadMime(context, uri, name)
+                            ?.takeIf { it.startsWith("image/") }
+                            ?: error("\"$name\" não é uma imagem compatível.")
+                        val bytes = readUriBounded(context, uri, 20 * 1024 * 1024)
+                        if (bytes.isEmpty()) error("\"$name\" está vazia.")
+                        NativeComposerImage(
+                            initialBytes = bytes,
+                            originalBytes = bytes,
+                            filename = name,
+                            mimeType = mime,
+                        )
+                    }.onSuccess { ok.add(it) }
+                        .onFailure { err -> errors.add(err.message ?: "Falha ao ler imagem.") }
                 }
+                ok to errors
             }
-            selected.onSuccess { input ->
+            val (images, errors) = loadedList
+            if (errors.isNotEmpty()) {
+                onUploadError(errors.first())
+            }
+            if (images.isNotEmpty()) {
                 mediaPickerOpen = false
-                // WhatsApp-style flow: show the selected image first; editing is optional.
-                pendingComposerImage = input
-            }.onFailure { error ->
-                onUploadError(error.message ?: "Não foi possível abrir a imagem selecionada.")
+                if (images.size == 1) {
+                    // Single image keeps the exact WhatsApp-style preview flow.
+                    pendingComposerImage = images.first()
+                } else {
+                    // Multi-image batch carousel: inspect, optionally edit any photo, then attach all.
+                    pendingBatchImages = images.map { it to false }
+                    pendingBatchActiveIndex = 0
+                }
             }
         }
     }
@@ -1571,7 +1620,24 @@ private fun SendPanel(
                     ) {
                         Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Escolher imagem da galeria")
+                        Text("Escolher imagem(ns) da galeria")
+                    }
+                    if (onStickersPrepareAttachment != null || onStickersCreate != null) {
+                        OutlinedButton(
+                            onClick = {
+                                mediaPickerOpen = false
+                                if (stickersState.stickers.isEmpty() && !stickersState.loading) {
+                                    onStickersRefresh()
+                                }
+                                stickersDialogOpen = true
+                            },
+                            enabled = data.attachments.size < 20,
+                            modifier = Modifier.fillMaxWidth().testTag("composer-media-pick-stickers"),
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Figurinhas")
+                        }
                     }
                     OutlinedButton(
                         onClick = {
@@ -1641,12 +1707,226 @@ private fun SendPanel(
         )
     }
 
+    // Multi-image batch preview dialog (WhatsApp-style carousel before attaching all)
+    if (pendingBatchImages.isNotEmpty() && editingImage == null) {
+        val safeIdx = pendingBatchActiveIndex.coerceIn(0, pendingBatchImages.lastIndex)
+        val (activeImg, activeEdited) = pendingBatchImages[safeIdx]
+        val activeBitmap = remember(activeImg.initialBytes) {
+            activeImg.initialBytes?.let { makeImageThumbnailBytes(it, 1080) }
+                ?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+        }
+        Dialog(
+            onDismissRequest = { pendingBatchImages = emptyList() },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(modifier = Modifier.fillMaxSize().testTag("composer-batch-image-dialog"), color = Color.Black, contentColor = Color.White) {
+                Column(
+                    modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "Imagens selecionadas (${safeIdx + 1}/${pendingBatchImages.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                editingBatchIndex = safeIdx
+                                openStickerCreatorInitially = false
+                                editingImage = activeImg
+                            },
+                            modifier = Modifier.testTag("composer-batch-image-edit"),
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "Editar esta imagem", tint = Color.White)
+                        }
+                        IconButton(onClick = { pendingBatchImages = emptyList() }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Fechar", tint = Color.White)
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        if (activeBitmap != null) {
+                            Image(
+                                bitmap = activeBitmap.asImageBitmap(),
+                                contentDescription = activeImg.filename ?: "Imagem",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        if (activeEdited) {
+                            Text(
+                                "Editada",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pendingBatchImages.forEachIndexed { idx, (item, edited) ->
+                            val thumbBmp = remember(item.initialBytes) {
+                                item.initialBytes?.let { makeImageThumbnailBytes(it, 160) }
+                                    ?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+                            }
+                            val selected = idx == safeIdx
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.35f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable { pendingBatchActiveIndex = idx },
+                            ) {
+                                if (thumbBmp != null) {
+                                    Image(
+                                        bitmap = thumbBmp.asImageBitmap(),
+                                        contentDescription = item.filename ?: "Miniatura",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                if (edited) {
+                                    Text(
+                                        "Edit.",
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(topEnd = 4.dp))
+                                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .size(18.dp)
+                                        .background(Color.Black.copy(alpha = 0.75f), CircleShape)
+                                        .clickable {
+                                            val next = pendingBatchImages.filterIndexed { i, _ -> i != idx }
+                                            pendingBatchImages = next
+                                            pendingBatchActiveIndex = if (next.isEmpty()) 0 else safeIdx.coerceAtMost(next.lastIndex)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "Remover", tint = Color.White, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { pendingBatchImages = emptyList() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Cancelar", color = Color.White)
+                        }
+                        Button(
+                            onClick = {
+                                val batch = pendingBatchImages
+                                pendingBatchImages = emptyList()
+                                batch.forEach { (img, isEdited) ->
+                                    val bytes = img.initialBytes ?: return@forEach
+                                    onAttachImage(
+                                        img.filename?.takeIf { it.isNotBlank() } ?: "imagem",
+                                        img.mimeType?.takeIf { it.startsWith("image/") } ?: "image/jpeg",
+                                        bytes,
+                                        null,
+                                        isEdited,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f).testTag("composer-batch-attach-all"),
+                        ) {
+                            Text("Anexar todas (${pendingBatchImages.size})")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (stickersDialogOpen) {
+        NativePersonalStickersDialog(
+            state = stickersState,
+            onRefresh = onStickersRefresh,
+            onLoadBytes = onStickersLoadBytes,
+            onSelectSticker = { sticker ->
+                val handler = onStickersPrepareAttachment
+                if (handler != null) {
+                    handler(sticker) { res ->
+                        res.onSuccess { stickersDialogOpen = false }
+                            .onFailure { err -> onUploadError(err.message ?: "Falha ao anexar figurinha.") }
+                    }
+                }
+            },
+            onRenameSticker = onStickersRename,
+            onDeleteSticker = onStickersDelete,
+            onCreateFromPhoto = { img ->
+                openStickerCreatorInitially = true
+                editingBatchIndex = null
+                editingImage = img
+            },
+            onError = onUploadError,
+            onDismiss = { stickersDialogOpen = false },
+        )
+    }
+
     val imageBeingEdited = editingImage
     if (imageBeingEdited != null) {
+        val batchIdx = editingBatchIndex
         NativeComposerImageEditor(
             input = imageBeingEdited,
-            onConfirm = onAttachImage,
-            onDismiss = { editingImage = null },
+            onConfirm = { name, mime, bytes, replaceId, isEdited ->
+                if (batchIdx != null && batchIdx in pendingBatchImages.indices) {
+                    val updated = pendingBatchImages.toMutableList()
+                    val prevOrig = updated[batchIdx].first.originalBytes ?: bytes
+                    updated[batchIdx] = NativeComposerImage(
+                        initialBytes = bytes,
+                        originalBytes = prevOrig,
+                        filename = name,
+                        mimeType = mime,
+                    ) to isEdited
+                    pendingBatchImages = updated
+                } else {
+                    onAttachImage(name, mime, bytes, replaceId, isEdited)
+                }
+            },
+            onDismiss = {
+                editingImage = null
+                editingBatchIndex = null
+                openStickerCreatorInitially = false
+            },
+            personalStickers = stickersState.stickers,
+            stickerBytesByFileKey = stickersState.bytesByFileKey,
+            onRequestStickerBytes = onStickersLoadBytes,
+            onSaveAsSticker = onStickersCreate?.let { creator ->
+                { name, category, bytes, hasTransparency, onDone ->
+                    creator(name, category, "image/png", bytes, hasTransparency, onDone)
+                }
+            },
+            openStickerCreatorInitially = openStickerCreatorInitially,
         )
     }
 

@@ -130,6 +130,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         val videoThumbnailBytes: ByteArray? = null,
         val durationMs: Long? = null,
         val localVideoUri: String? = null,
+        val targetTenantId: Long? = null,
     ) {
         fun clearBytes() {
             bytes?.fill(0)
@@ -146,15 +147,22 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     }
 
     fun refresh(tenantId: Long? = ownerTenantId) {
+        val tenantChanged = tenantId != ownerTenantId
         ownerTenantId = tenantId
         val mgr = manager ?: run {
             mutableState.value = NativeAdminUiState.Failed("Servidor não configurado.")
             return
         }
+        if (tenantChanged) {
+            generation++
+            busy = false
+            while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().clearBytes()
+            mutableState.value = NativeAdminUiState.Loading
+        }
         if (busy) return
         busy = true
         val request = ++generation
-        val previous = (mutableState.value as? NativeAdminUiState.Loaded)?.data
+        val previous = if (tenantChanged) null else (mutableState.value as? NativeAdminUiState.Loaded)?.data
         mutableState.value = if (previous == null) NativeAdminUiState.Loading
         else NativeAdminUiState.Loaded(previous.copy(error = null, successMessage = null))
         viewModelScope.launch {
@@ -278,6 +286,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             replaceFileId = replaceFileId,
             isSticker = false,
             isEdited = isEdited,
+            targetTenantId = ownerTenantId,
         )
         if (current.uploadPending) {
             pendingUploads.addLast(pending)
@@ -317,6 +326,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             videoThumbnailBytes = videoThumbnailBytes,
             durationMs = durationMs,
             localVideoUri = uri.toString(),
+            targetTenantId = ownerTenantId,
         )
         if (current.uploadPending) {
             pendingUploads.addLast(pending)
@@ -349,6 +359,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             videoThumbnailBytes = videoThumbnailBytes,
             durationMs = durationMs,
             localVideoUri = localVideoUri,
+            targetTenantId = ownerTenantId,
         )
         if (current.uploadPending) {
             pendingUploads.addLast(pending)
@@ -407,7 +418,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                         fileSize = pending.fileSize,
                         bytes = rawBytes,
                         sourceUri = pending.sourceUri,
-                        tenantId = ownerTenantId,
+                        tenantId = pending.targetTenantId,
                     )
                     raw.copy(
                         previewBytes = previewCopy,

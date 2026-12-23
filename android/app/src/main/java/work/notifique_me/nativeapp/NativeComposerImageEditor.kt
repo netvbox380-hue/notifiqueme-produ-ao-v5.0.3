@@ -44,12 +44,14 @@ import androidx.compose.material.icons.automirrored.outlined.RotateLeft
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.automirrored.outlined.TrendingFlat
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FormatBold
 import androidx.compose.material.icons.outlined.PanoramaFishEye
@@ -118,22 +120,27 @@ import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import work.notifique_me.nativeapp.auth.NativePersonalSticker
 import work.notifique_me.nativeapp.editor.ArrowDragPart
 import work.notifique_me.nativeapp.editor.EDITOR_COLORS
 import work.notifique_me.nativeapp.editor.EDITOR_MAX_SCALE
 import work.notifique_me.nativeapp.editor.EDITOR_MIN_SCALE
+import work.notifique_me.nativeapp.editor.EDITOR_QUICK_EMOJIS
 import work.notifique_me.nativeapp.editor.EditorCropHandle
 import work.notifique_me.nativeapp.editor.EditorCropRatio
 import work.notifique_me.nativeapp.editor.EditorHistory
 import work.notifique_me.nativeapp.editor.EditorShape
 import work.notifique_me.nativeapp.editor.EditorShapeKind
 import work.notifique_me.nativeapp.editor.EditorState
+import work.notifique_me.nativeapp.editor.EditorStickerOverlay
 import work.notifique_me.nativeapp.editor.EditorStroke
 import work.notifique_me.nativeapp.editor.EditorTextItem
 import work.notifique_me.nativeapp.editor.EditorTool
 import work.notifique_me.nativeapp.editor.ImageEditorEngine
 import work.notifique_me.nativeapp.editor.NormalizedPoint
 import work.notifique_me.nativeapp.editor.NormalizedRect
+import work.notifique_me.nativeapp.editor.StickerCutoutShape
+import work.notifique_me.nativeapp.editor.StickerCutoutSpec
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlin.math.atan2
@@ -212,6 +219,11 @@ internal fun NativeComposerImageEditor(
     input: NativeComposerImage,
     onConfirm: (String, String, ByteArray, Long?, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    personalStickers: List<NativePersonalSticker> = emptyList(),
+    stickerBytesByFileKey: Map<String, ByteArray> = emptyMap(),
+    onRequestStickerBytes: (String) -> Unit = {},
+    onSaveAsSticker: ((name: String, category: String, bytes: ByteArray, hasTransparency: Boolean, onDone: (Result<NativePersonalSticker>) -> Unit) -> Unit)? = null,
+    openStickerCreatorInitially: Boolean = false,
 ) {
     val sourceBytes = input.initialBytes ?: input.originalBytes ?: return
     val restoreBytes = input.originalBytes ?: sourceBytes
@@ -248,11 +260,32 @@ internal fun NativeComposerImageEditor(
 
     var selectedTextId by remember { mutableStateOf<String?>(null) }
     var selectedShapeId by remember { mutableStateOf<String?>(null) }
+    var selectedStickerId by remember { mutableStateOf<String?>(null) }
     var textDraft by remember { mutableStateOf("") }
     var activeColorArgb by remember { mutableIntStateOf(0xFF00E676.toInt()) }
     var shapeFilled by remember { mutableStateOf(true) }
     var strokeWidthDp by remember { mutableFloatStateOf(5f) }
     var isHighlighter by remember { mutableStateOf(false) }
+    var isBlur by remember { mutableStateOf(false) }
+
+    var stickerCreatorOpen by remember(input) { mutableStateOf(openStickerCreatorInitially && onSaveAsSticker != null) }
+    var stickerCutoutShape by remember { mutableStateOf(StickerCutoutShape.AutoBackground) }
+    var stickerWhiteBorder by remember { mutableStateOf(true) }
+    var stickerTolerance by remember { mutableIntStateOf(36) }
+    var stickerName by remember(input) {
+        mutableStateOf((input.filename ?: "Figurinha").substringBeforeLast('.').ifBlank { "Figurinha" }.take(60))
+    }
+    var stickerCategory by remember { mutableStateOf("geral") }
+    var stickerPreviewBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var stickerSaving by remember { mutableStateOf(false) }
+
+    val decodedStickerBitmaps = remember(stickerBytesByFileKey) {
+        buildMap<String, Bitmap> {
+            stickerBytesByFileKey.forEach { (key, bytes) ->
+                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()?.let { put(key, it) }
+            }
+        }
+    }
 
     var liveStroke by remember { mutableStateOf<EditorStroke?>(null) }
     var previewDialogOpen by remember { mutableStateOf(false) }
@@ -425,6 +458,38 @@ internal fun NativeComposerImageEditor(
         selectedTextId = null
     }
 
+    fun addEmojiOverlay(emoji: String) {
+        val offset = ((state.stickers.size % 4) * 0.04f)
+        val item = EditorStickerOverlay(
+            emoji = emoji,
+            x = (0.5f + offset).coerceAtMost(0.85f),
+            y = (0.5f - offset).coerceAtLeast(0.15f),
+            sizeFraction = 0.2f,
+        )
+        commitState(state.copy(stickers = state.stickers + item))
+        selectedStickerId = item.id
+        selectedTextId = null
+        selectedShapeId = null
+    }
+
+    fun addStickerOverlay(sticker: NativePersonalSticker) {
+        if (!stickerBytesByFileKey.containsKey(sticker.fileKey)) {
+            onRequestStickerBytes(sticker.fileKey)
+        }
+        val offset = ((state.stickers.size % 4) * 0.04f)
+        val item = EditorStickerOverlay(
+            stickerFileKey = sticker.fileKey,
+            stickerLabel = sticker.name,
+            x = (0.5f + offset).coerceAtMost(0.85f),
+            y = (0.5f - offset).coerceAtLeast(0.15f),
+            sizeFraction = 0.28f,
+        )
+        commitState(state.copy(stickers = state.stickers + item))
+        selectedStickerId = item.id
+        selectedTextId = null
+        selectedShapeId = null
+    }
+
     fun restoreOriginal() {
         val restoredId = if (sourceOriginalBitmap != null && sourceOriginalBitmap !== bitmapStore[0]) {
             registerBitmap(sourceOriginalBitmap.copy(Bitmap.Config.ARGB_8888, false))
@@ -434,6 +499,7 @@ internal fun NativeComposerImageEditor(
         commitState(EditorState(bitmapId = restoredId))
         selectedTextId = null
         selectedShapeId = null
+        selectedStickerId = null
         textDraft = ""
         activeTool = EditorTool.Select
         resetViewport()
@@ -445,10 +511,11 @@ internal fun NativeComposerImageEditor(
         isBusy = true
         val snapshot = state
         val sourceMime = input.mimeType
+        val stickersSnapshot = decodedStickerBitmaps
         scope.launch {
             runCatching {
                 withContext(Dispatchers.Default) {
-                    val bmp = ImageEditorEngine.renderComposite(base, snapshot)
+                    val bmp = ImageEditorEngine.renderComposite(base, snapshot, stickersSnapshot)
                     val (mime, bytes) = ImageEditorEngine.exportBytes(bmp, sourceMime)
                     Triple(bmp, mime, bytes.size)
                 }
@@ -484,10 +551,11 @@ internal fun NativeComposerImageEditor(
         errorMessage = null
         val snapshot = state
         val sourceMime = input.mimeType
+        val stickersSnapshot = decodedStickerBitmaps
         scope.launch {
             runCatching {
                 withContext(Dispatchers.Default) {
-                    val composite = ImageEditorEngine.renderComposite(base, snapshot)
+                    val composite = ImageEditorEngine.renderComposite(base, snapshot, stickersSnapshot)
                     val result = ImageEditorEngine.exportBytes(composite, sourceMime)
                     if (composite !== base && !composite.isRecycled) composite.recycle()
                     result
@@ -506,7 +574,32 @@ internal fun NativeComposerImageEditor(
 
     val selectedText = state.texts.firstOrNull { it.id == selectedTextId }
     val selectedShape = state.shapes.firstOrNull { it.id == selectedShapeId }
+    val selectedSticker = state.stickers.firstOrNull { it.id == selectedStickerId }
     val imageAspect = currentBitmap?.let { it.width.toFloat() / max(1, it.height).toFloat() } ?: 1f
+
+    androidx.compose.runtime.LaunchedEffect(stickerCreatorOpen, stickerCutoutShape, stickerWhiteBorder, stickerTolerance, currentBitmap, state) {
+        if (!stickerCreatorOpen) return@LaunchedEffect
+        val base = currentBitmap ?: return@LaunchedEffect
+        val snapshot = state
+        val spec = StickerCutoutSpec(
+            shape = stickerCutoutShape,
+            whiteBorder = stickerWhiteBorder,
+            outputSizePx = 512,
+            autoTolerance = stickerTolerance,
+        )
+        val stickersSnap = decodedStickerBitmaps
+        val generated = withContext(Dispatchers.Default) {
+            runCatching {
+                val composite = ImageEditorEngine.renderComposite(base, snapshot, stickersSnap)
+                val out = ImageEditorEngine.applyStickerCutout(composite, spec)
+                if (composite !== base && !composite.isRecycled) composite.recycle()
+                out
+            }.getOrNull()
+        }
+        val prev = stickerPreviewBmp
+        stickerPreviewBmp = generated
+        if (prev != null && prev !== generated && !prev.isRecycled) prev.recycle()
+    }
 
     // Keep latest state references for pointerInput(Unit) so active gestures never cancel mid-drag
     val latestTool by rememberUpdatedState(activeTool)
@@ -520,6 +613,7 @@ internal fun NativeComposerImageEditor(
     val latestColor by rememberUpdatedState(activeColorArgb)
     val latestStrokeW by rememberUpdatedState(strokeWidthDp)
     val latestHighlighter by rememberUpdatedState(isHighlighter)
+    val latestBlur by rememberUpdatedState(isBlur)
 
     Dialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
@@ -605,12 +699,23 @@ internal fun NativeComposerImageEditor(
                         }
                     }
 
-                    IconButton(
-                        onClick = { openResultPreview() },
-                        enabled = currentBitmap != null && !isBusy,
-                        modifier = Modifier.size(40.dp).testTag("composer-image-preview-btn"),
-                    ) {
-                        Icon(Icons.Outlined.Visibility, contentDescription = "Pré-visualizar resultado", tint = Color.White)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onSaveAsSticker != null) {
+                            IconButton(
+                                onClick = { stickerCreatorOpen = true },
+                                enabled = currentBitmap != null && !isBusy,
+                                modifier = Modifier.size(40.dp).testTag("composer-image-make-sticker"),
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = "Criar figurinha", tint = EditorAccent)
+                            }
+                        }
+                        IconButton(
+                            onClick = { openResultPreview() },
+                            enabled = currentBitmap != null && !isBusy,
+                            modifier = Modifier.size(40.dp).testTag("composer-image-preview-btn"),
+                        ) {
+                            Icon(Icons.Outlined.Visibility, contentDescription = "Pré-visualizar resultado", tint = Color.White)
+                        }
                     }
                 }
 
@@ -646,6 +751,8 @@ internal fun NativeComposerImageEditor(
                                 var initialCropAtStart = latestCropRect
                                 var activeTextId: String? = null
                                 var initialTextPos = NormalizedPoint(0.5f, 0.5f)
+                                var activeStickerId: String? = null
+                                var initialStickerPos = NormalizedPoint(0.5f, 0.5f)
                                 var activeShapeId: String? = null
                                 var initialShape: EditorShape? = null
                                 var activeArrowPart = ArrowDragPart.NONE
@@ -668,7 +775,8 @@ internal fun NativeComposerImageEditor(
                                             points = strokePoints.toList(),
                                             colorArgb = latestColor,
                                             strokeWidthDp = latestStrokeW,
-                                            isHighlighter = latestHighlighter,
+                                            isHighlighter = latestHighlighter && !latestBlur,
+                                            isBlur = latestBlur,
                                         )
                                     }
                                     else -> {
@@ -676,22 +784,34 @@ internal fun NativeComposerImageEditor(
                                         if (hitText != null) {
                                             selectedTextId = hitText.id
                                             selectedShapeId = null
+                                            selectedStickerId = null
                                             textDraft = hitText.text
                                             activeTextId = hitText.id
                                             initialTextPos = NormalizedPoint(hitText.x, hitText.y)
                                         } else {
-                                            val hitShape = ImageEditorEngine.hitTestShape(startNorm, latestState.shapes, aspect)
-                                            if (hitShape != null) {
-                                                selectedShapeId = hitShape.first.id
-                                                selectedTextId = null
-                                                activeColorArgb = hitShape.first.colorArgb
-                                                shapeFilled = hitShape.first.isFilled
-                                                activeShapeId = hitShape.first.id
-                                                initialShape = hitShape.first
-                                                activeArrowPart = hitShape.second
-                                            } else {
+                                            val hitSticker = ImageEditorEngine.hitTestSticker(startNorm, latestState.stickers, aspect)
+                                            if (hitSticker != null) {
+                                                selectedStickerId = hitSticker.id
                                                 selectedTextId = null
                                                 selectedShapeId = null
+                                                activeStickerId = hitSticker.id
+                                                initialStickerPos = NormalizedPoint(hitSticker.x, hitSticker.y)
+                                            } else {
+                                                val hitShape = ImageEditorEngine.hitTestShape(startNorm, latestState.shapes, aspect)
+                                                if (hitShape != null) {
+                                                    selectedShapeId = hitShape.first.id
+                                                    selectedTextId = null
+                                                    selectedStickerId = null
+                                                    activeColorArgb = hitShape.first.colorArgb
+                                                    shapeFilled = hitShape.first.isFilled
+                                                    activeShapeId = hitShape.first.id
+                                                    initialShape = hitShape.first
+                                                    activeArrowPart = hitShape.second
+                                                } else {
+                                                    selectedTextId = null
+                                                    selectedShapeId = null
+                                                    selectedStickerId = null
+                                                }
                                             }
                                         }
                                     }
@@ -774,6 +894,17 @@ internal fun NativeComposerImageEditor(
                                                 history = history.copy(present = workingState)
                                                 change.consume()
                                             }
+                                            activeStickerId != null -> {
+                                                val nx = (initialStickerPos.x + deltaNormX).coerceIn(0.03f, 0.97f)
+                                                val ny = (initialStickerPos.y + deltaNormY).coerceIn(0.03f, 0.97f)
+                                                workingState = stateAtStart.copy(
+                                                    stickers = stateAtStart.stickers.map {
+                                                        if (it.id == activeStickerId) it.copy(x = nx, y = ny) else it
+                                                    },
+                                                )
+                                                history = history.copy(present = workingState)
+                                                change.consume()
+                                            }
                                             activeShapeId != null && initialShape != null -> {
                                                 val updated = when {
                                                     initialShape.kind == EditorShapeKind.Arrow && activeArrowPart == ArrowDragPart.TIP ->
@@ -811,7 +942,7 @@ internal fun NativeComposerImageEditor(
                                 if (finishedStroke != null && !isPinching) {
                                     liveStroke = null
                                     commitState(stateAtStart.copy(strokes = stateAtStart.strokes + finishedStroke))
-                                } else if (moved && (activeTextId != null || activeShapeId != null) && workingState != stateAtStart) {
+                                } else if (moved && (activeTextId != null || activeStickerId != null || activeShapeId != null) && workingState != stateAtStart) {
                                     // Restore pre-drag present before pushing so Undo reverts the whole drag
                                     history = history.copy(present = stateAtStart).push(workingState)
                                 }
@@ -860,11 +991,23 @@ internal fun NativeComposerImageEditor(
                                 }
                                 drawPath(
                                     path = path,
-                                    color = Color(stroke.colorArgb).copy(alpha = if (stroke.isHighlighter) 0.42f else 1f),
+                                    color = if (stroke.isBlur) {
+                                        Color(0xAA9E9E9E)
+                                    } else {
+                                        Color(stroke.colorArgb).copy(alpha = if (stroke.isHighlighter) 0.42f else 1f)
+                                    },
                                     style = Stroke(
-                                        width = max(2f, stroke.strokeWidthDp * unitScale * if (stroke.isHighlighter) 2.2f else 1f),
+                                        width = max(
+                                            2f,
+                                            stroke.strokeWidthDp * unitScale * when {
+                                                stroke.isBlur -> 3.0f
+                                                stroke.isHighlighter -> 2.2f
+                                                else -> 1f
+                                            },
+                                        ),
                                         cap = StrokeCap.Round,
                                         join = StrokeJoin.Round,
+                                        pathEffect = if (stroke.isBlur) PathEffect.dashPathEffect(floatArrayOf(12f, 10f)) else null,
                                     ),
                                 )
                             }
@@ -922,9 +1065,51 @@ internal fun NativeComposerImageEditor(
                                 }
                             }
 
-                            // Text overlays (drawn via nativeCanvas for exact parity with exported bitmap)
+                            // Sticker & Emoji overlays + Text overlays (drawn via nativeCanvas for exact parity with exported bitmap)
                             drawIntoCanvas { drawCanvas ->
                                 val native = drawCanvas.nativeCanvas
+                                for (item in state.stickers) {
+                                    val pos = ImageEditorEngine.imageNormToScreen(NormalizedPoint(item.x, item.y), baseRect, viewportScale, viewportOffset, cw, ch)
+                                    val basePx = max(24f, minDim * item.sizeFraction)
+                                    native.save()
+                                    native.translate(pos.x, pos.y)
+                                    if (item.rotationDeg != 0f) native.rotate(item.rotationDeg)
+                                    if (item.scale != 1f) native.scale(item.scale, item.scale)
+                                    val half = basePx / 2f
+                                    if (!item.emoji.isNullOrEmpty()) {
+                                        val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                            textSize = basePx
+                                            textAlign = Paint.Align.CENTER
+                                            color = android.graphics.Color.WHITE
+                                        }
+                                        val fm = emojiPaint.fontMetrics
+                                        val shift = -(fm.ascent + fm.descent) / 2f
+                                        native.drawText(item.emoji, 0f, shift, emojiPaint)
+                                    } else if (!item.stickerFileKey.isNullOrEmpty()) {
+                                        val sBmp = decodedStickerBitmaps[item.stickerFileKey]
+                                        if (sBmp != null && !sBmp.isRecycled) {
+                                            val sAspect = sBmp.width.toFloat() / max(1, sBmp.height).toFloat()
+                                            val dw = if (sAspect >= 1f) basePx else basePx * sAspect
+                                            val dh = if (sAspect >= 1f) basePx / sAspect else basePx
+                                            native.drawBitmap(
+                                                sBmp,
+                                                null,
+                                                RectF(-dw / 2f, -dh / 2f, dw / 2f, dh / 2f),
+                                                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+                                            )
+                                        }
+                                    }
+                                    if (item.id == selectedStickerId) {
+                                        val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                            style = Paint.Style.STROKE
+                                            strokeWidth = 2.dp.toPx()
+                                            color = android.graphics.Color.CYAN
+                                        }
+                                        val pad = 4.dp.toPx()
+                                        native.drawRect(-half - pad, -half - pad, half + pad, half + pad, selPaint)
+                                    }
+                                    native.restore()
+                                }
                                 for (item in state.texts) {
                                     val txt = item.text.trim()
                                     if (txt.isEmpty()) continue
@@ -1274,8 +1459,9 @@ internal fun NativeComposerImageEditor(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    EditorToggleChip("Caneta", !isHighlighter) { isHighlighter = false }
-                                    EditorToggleChip("Marca-texto", isHighlighter) { isHighlighter = true }
+                                    EditorToggleChip("Caneta", !isHighlighter && !isBlur) { isHighlighter = false; isBlur = false }
+                                    EditorToggleChip("Marca-texto", isHighlighter && !isBlur) { isHighlighter = true; isBlur = false }
+                                    EditorToggleChip("Desfoque", isBlur, tag = "composer-image-draw-blur") { isBlur = true; isHighlighter = false }
                                     listOf(3f to "Fino", 6f to "Médio", 11f to "Grosso").forEach { (w, label) ->
                                         EditorToggleChip(label, strokeWidthDp == w) { strokeWidthDp = w }
                                     }
@@ -1285,7 +1471,92 @@ internal fun NativeComposerImageEditor(
                                         }
                                     }
                                 }
-                                EditorColorRow(selectedArgb = activeColorArgb) { activeColorArgb = it }
+                                if (!isBlur) {
+                                    EditorColorRow(selectedArgb = activeColorArgb) { activeColorArgb = it }
+                                } else {
+                                    Text("Deslize sobre rostos ou dados sensíveis para pixelizar ao exportar.", color = Color.LightGray, fontSize = 11.sp)
+                                }
+                            }
+
+                            EditorTool.Stickers -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    EDITOR_QUICK_EMOJIS.forEach { emoji ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color.White.copy(alpha = 0.12f),
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { addEmojiOverlay(emoji) }
+                                                .testTag("composer-image-emoji-$emoji"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(emoji, fontSize = 18.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (personalStickers.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        personalStickers.forEach { st ->
+                                            val sBmp = decodedStickerBitmaps[st.fileKey]
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color.White.copy(alpha = 0.14f),
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { addStickerOverlay(st) },
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    if (sBmp != null) {
+                                                        Image(
+                                                            bitmap = sBmp.asImageBitmap(),
+                                                            contentDescription = st.name,
+                                                            contentScale = ContentScale.Fit,
+                                                            modifier = Modifier.fillMaxSize().padding(3.dp),
+                                                        )
+                                                    } else {
+                                                        onRequestStickerBytes(st.fileKey)
+                                                        Text("★", color = Color.White, fontSize = 14.sp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                selectedSticker?.let { sel ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        EditorToggleChip("Menor", false) {
+                                            commitState(state.copy(stickers = state.stickers.map { if (it.id == sel.id) it.copy(scale = (it.scale - 0.15f).coerceAtLeast(0.4f)) else it }))
+                                        }
+                                        EditorToggleChip("Maior", false) {
+                                            commitState(state.copy(stickers = state.stickers.map { if (it.id == sel.id) it.copy(scale = (it.scale + 0.15f).coerceAtMost(3f)) else it }))
+                                        }
+                                        EditorToggleChip("-15°", false) {
+                                            commitState(state.copy(stickers = state.stickers.map { if (it.id == sel.id) it.copy(rotationDeg = it.rotationDeg - 15f) else it }))
+                                        }
+                                        EditorToggleChip("+15°", false) {
+                                            commitState(state.copy(stickers = state.stickers.map { if (it.id == sel.id) it.copy(rotationDeg = it.rotationDeg + 15f) else it }))
+                                        }
+                                        EditorToggleChip("Excluir", false, tint = Pwa.Primary) {
+                                            commitState(state.copy(stickers = state.stickers.filterNot { it.id == sel.id }))
+                                            selectedStickerId = null
+                                        }
+                                    }
+                                }
                             }
 
                             EditorTool.Select -> {
@@ -1324,6 +1595,9 @@ internal fun NativeComposerImageEditor(
                             EditorDockItem("Desenhar", Icons.Outlined.Brush, activeTool == EditorTool.Draw, "composer-image-tool-draw") {
                                 activeTool = if (activeTool == EditorTool.Draw) EditorTool.Select else EditorTool.Draw
                             }
+                            EditorDockItem("Emojis", Icons.Outlined.EmojiEmotions, activeTool == EditorTool.Stickers, "composer-image-tool-stickers") {
+                                activeTool = if (activeTool == EditorTool.Stickers) EditorTool.Select else EditorTool.Stickers
+                            }
                         }
 
                         // 6. BOTTOM ACTION BAR (Original / Usar imagem)
@@ -1355,6 +1629,167 @@ internal fun NativeComposerImageEditor(
                             ) {
                                 Text("Usar imagem", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Inline Sticker Creator Dialog (cutout auto-background / shapes + white border -> 512x512 PNG)
+    if (stickerCreatorOpen && onSaveAsSticker != null) {
+        Dialog(
+            onDismissRequest = { if (!stickerSaving) stickerCreatorOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.95f).testTag("sticker-creator-dialog"),
+                shape = RoundedCornerShape(18.dp),
+                color = EditorSurfaceDark,
+                contentColor = Color.White,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Transformar em figurinha", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { if (!stickerSaving) stickerCreatorOpen = false }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Fechar", tint = Color.White)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ComposerImageCheckerboard(Modifier.fillMaxSize()) {
+                            val bmp = stickerPreviewBmp
+                            if (bmp != null && !bmp.isRecycled) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Prévia da figurinha",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(10.dp),
+                                )
+                            } else {
+                                CircularProgressIndicator(color = EditorAccent)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StickerCutoutShape.entries.forEach { shape ->
+                            EditorToggleChip(shape.label, stickerCutoutShape == shape) {
+                                stickerCutoutShape = shape
+                            }
+                        }
+                        EditorToggleChip("Borda branca", stickerWhiteBorder) {
+                            stickerWhiteBorder = !stickerWhiteBorder
+                        }
+                    }
+
+                    if (stickerCutoutShape == StickerCutoutShape.AutoBackground) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Tolerância: $stickerTolerance", fontSize = 12.sp, color = Color.LightGray, modifier = Modifier.weight(1f))
+                            EditorToggleChip("-", false) { stickerTolerance = (stickerTolerance - 8).coerceAtLeast(10) }
+                            EditorToggleChip("+", false) { stickerTolerance = (stickerTolerance + 8).coerceAtMost(110) }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = stickerName,
+                        onValueChange = { stickerName = it.take(80) },
+                        label = { Text("Nome da figurinha", color = Color.LightGray) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = EditorAccent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = stickerCategory,
+                        onValueChange = { stickerCategory = it.take(40) },
+                        label = { Text("Categoria", color = Color.LightGray) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = EditorAccent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { stickerCreatorOpen = false },
+                            enabled = !stickerSaving,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Voltar", color = Color.White)
+                        }
+                        Button(
+                            onClick = {
+                                val bmp = stickerPreviewBmp ?: return@Button
+                                stickerSaving = true
+                                scope.launch {
+                                    val encoded = withContext(Dispatchers.Default) {
+                                        runCatching {
+                                            ByteArrayOutputStream().use { out ->
+                                                check(bmp.compress(Bitmap.CompressFormat.PNG, 100, out))
+                                                out.toByteArray()
+                                            }
+                                        }
+                                    }
+                                    encoded.onSuccess { pngBytes ->
+                                        onSaveAsSticker(
+                                            stickerName.trim().ifBlank { "Figurinha" },
+                                            stickerCategory.trim().ifBlank { "geral" },
+                                            pngBytes,
+                                            stickerCutoutShape != StickerCutoutShape.None,
+                                        ) { res ->
+                                            stickerSaving = false
+                                            res.onSuccess {
+                                                stickerCreatorOpen = false
+                                                if (openStickerCreatorInitially) onDismiss()
+                                            }.onFailure { err ->
+                                                errorMessage = err.message ?: "Erro ao salvar figurinha."
+                                            }
+                                        }
+                                    }.onFailure { err ->
+                                        stickerSaving = false
+                                        errorMessage = err.message ?: "Erro ao gerar PNG da figurinha."
+                                    }
+                                }
+                            },
+                            enabled = !stickerSaving && stickerPreviewBmp != null,
+                            colors = ButtonDefaults.buttonColors(containerColor = EditorSuccess, contentColor = Color.Black),
+                            modifier = Modifier.weight(1f).testTag("sticker-creator-save-btn"),
+                        ) {
+                            Text(if (stickerSaving) "Salvando…" else "Salvar figurinha", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

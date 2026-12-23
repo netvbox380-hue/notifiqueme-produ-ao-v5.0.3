@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
-import { tenants } from "../../drizzle/schema";
+import { resellers, tenants } from "../../drizzle/schema";
 import { getDb } from "../db";
 
 export async function getTenantStatusInfo(tenantId: number) {
@@ -38,8 +38,34 @@ export async function getTenantStatusInfo(tenantId: number) {
   };
 }
 
-export async function ensureTenantAccessOrThrow(user: { role?: string | null; tenantId?: number | null }) {
-  if (!user || user.role === "owner" || user.role === "reseller") return;
+export async function ensureTenantAccessOrThrow(user: { id?: number | null; role?: string | null; tenantId?: number | null }) {
+  if (!user || user.role === "owner") return;
+  if (user.role === "reseller") {
+    if (user.id != null) {
+      const db = await getDb();
+      if (db) {
+        const rows = await db
+          .select({ id: resellers.id, status: resellers.status })
+          .from(resellers)
+          .where(eq(resellers.userId, Number(user.id)))
+          .limit(1);
+        const reseller = rows[0];
+        if (reseller && reseller.status && reseller.status !== "active") {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Revenda suspensa ou inativa.",
+          });
+        }
+      }
+    }
+    return;
+  }
+  if (user.role === "admin" && user.tenantId === null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Conta sem tenant ativo. Contate o administrador.",
+    });
+  }
   if (!user.tenantId) return;
 
   const info = await getTenantStatusInfo(Number(user.tenantId));

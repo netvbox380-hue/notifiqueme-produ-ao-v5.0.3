@@ -280,13 +280,17 @@ internal object NativeAuthenticatedMediaCache {
     private const val MAX_ENTRIES = 28
     private val imageCache = LruCache<String, Bitmap>(MAX_ENTRIES)
     private val videoCache = LruCache<String, CachedVideoPreview>(MAX_ENTRIES)
+    private val epoch = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun clear() {
         synchronized(this) {
+            epoch.incrementAndGet()
             imageCache.evictAll()
             videoCache.evictAll()
         }
     }
+
+    internal fun currentEpoch(): Long = epoch.get()
 
     fun cachedImageThumbnail(fileKey: String): Bitmap? = synchronized(this) {
         imageCache.get(fileKey)?.takeUnless { it.isRecycled }
@@ -308,6 +312,7 @@ internal object NativeAuthenticatedMediaCache {
         synchronized(this) {
             imageCache.get(fileKey)?.takeUnless { it.isRecycled }?.let { return it }
         }
+        val startEpoch = epoch.get()
         return withContext(Dispatchers.IO) {
             runCatching {
                 val api = NativeAuthApi(BuildConfig.API_ORIGIN)
@@ -316,8 +321,16 @@ internal object NativeAuthenticatedMediaCache {
                 val bytes = NativeMediaClient(BuildConfig.API_ORIGIN, ManagedTrpcSessions(mgr))
                     .downloadImage(fileKey)
                 val bmp = NativeVideoThumbnails.decodeSampledImage(bytes, maxEdge = 640) ?: return@runCatching null
+                var accepted = false
                 synchronized(this@NativeAuthenticatedMediaCache) {
-                    imageCache.put(fileKey, bmp)
+                    if (epoch.get() == startEpoch && mgr.current() != null) {
+                        imageCache.put(fileKey, bmp)
+                        accepted = true
+                    }
+                }
+                if (!accepted) {
+                    bmp.recycle()
+                    return@runCatching null
                 }
                 bmp
             }.getOrNull()
@@ -329,6 +342,7 @@ internal object NativeAuthenticatedMediaCache {
         synchronized(this) {
             videoCache.get(fileKey)?.takeUnless { it.bitmap.isRecycled }?.let { return it }
         }
+        val startEpoch = epoch.get()
         return withContext(Dispatchers.IO) {
             runCatching {
                 val app = context.applicationContext
@@ -378,8 +392,16 @@ internal object NativeAuthenticatedMediaCache {
                     }
                     ?: return@runCatching null
                 val preview = CachedVideoPreview(extracted.bitmap, extracted.durationMs)
+                var accepted = false
                 synchronized(this@NativeAuthenticatedMediaCache) {
-                    videoCache.put(fileKey, preview)
+                    if (epoch.get() == startEpoch && mgr.current() != null) {
+                        videoCache.put(fileKey, preview)
+                        accepted = true
+                    }
+                }
+                if (!accepted) {
+                    preview.bitmap.recycle()
+                    return@runCatching null
                 }
                 preview
             }.getOrNull()

@@ -68,12 +68,32 @@ export async function createRecurringSubscription(input: { tenantId: number; use
     tenantId: input.tenantId, userId: input.userId, kind: "subscription", plan: input.plan,
     amountCents: Math.round(p.monthlyPrice * 100), externalReference, checkoutUrl: data.init_point || null, rawPayload: data,
   });
-  await db.insert(subscriptions).values({
-    tenantId: input.tenantId, plan: input.plan, status: String(data.status || "pending"), providerSubscriptionId: String(data.id || ""),
-  }).onConflictDoUpdate({
-    target: subscriptions.tenantId,
-    set: { plan: input.plan, status: String(data.status || "pending"), providerSubscriptionId: String(data.id || ""), updatedAt: new Date() },
-  });
+  const existingSub = (
+    await db
+      .select({ id: subscriptions.id, status: subscriptions.status })
+      .from(subscriptions)
+      .where(eq(subscriptions.tenantId, input.tenantId))
+      .limit(1)
+  )[0];
+  // Never overwrite an active/authorized subscription with an unconfirmed pending checkout.
+  if (!existingSub) {
+    await db.insert(subscriptions).values({
+      tenantId: input.tenantId,
+      plan: input.plan,
+      status: String(data.status || "pending"),
+      providerSubscriptionId: String(data.id || ""),
+    });
+  } else if (!["authorized", "active"].includes(String(existingSub.status || "").toLowerCase())) {
+    await db
+      .update(subscriptions)
+      .set({
+        plan: input.plan,
+        status: String(data.status || "pending"),
+        providerSubscriptionId: String(data.id || ""),
+        updatedAt: new Date(),
+      })
+      .where(eq(subscriptions.id, existingSub.id));
+  }
   return { checkoutUrl: data.init_point, subscriptionId: data.id, externalReference };
 }
 
@@ -219,9 +239,34 @@ export async function processSubscriptionNotification(subscriptionId: string, ev
   if (await eventAlreadyProcessed(eventId)) return { duplicate: true };
   const { data } = await api.get(`/preapproval/${encodeURIComponent(subscriptionId)}`, { headers: auth() });
   const db = await getDb();
-  const row = (await db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, String(data.id))).limit(1))[0];
-  if (!row) { await markEventProcessed(eventId, eventType, payload); return { ignored: true }; }
+  let row = (await db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, String(data.id))).limit(1))[0];
   const status = String(data.status || "pending");
+  if (!row && status === "authorized" && data.external_reference) {
+    const payment = (
+      await db
+        .select()
+        .from(payments)
+        .where(eq(payments.externalReference, String(data.external_reference)))
+        .limit(1)
+    )[0];
+    if (payment && payment.kind === "subscription" && payment.plan) {
+      const [upserted] = await db
+        .insert(subscriptions)
+        .values({
+          tenantId: payment.tenantId,
+          plan: payment.plan,
+          status,
+          providerSubscriptionId: String(data.id),
+        })
+        .onConflictDoUpdate({
+          target: subscriptions.tenantId,
+          set: { plan: payment.plan, status, providerSubscriptionId: String(data.id), updatedAt: new Date() },
+        })
+        .returning();
+      row = upserted;
+    }
+  }
+  if (!row) { await markEventProcessed(eventId, eventType, payload); return { ignored: true }; }
   await db.update(subscriptions).set({ status, canceledAt: status === "cancelled" ? new Date() : row.canceledAt, updatedAt: new Date() }).where(eq(subscriptions.id, row.id));
   if (["cancelled", "paused"].includes(status)) {
     const tenant = (await db.select({ expiresAt: tenants.subscriptionExpiresAt }).from(tenants).where(eq(tenants.id, row.tenantId)).limit(1))[0];

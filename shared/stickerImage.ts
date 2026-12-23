@@ -50,3 +50,8 @@ export function inspectStickerBinary(buffer: Uint8Array, declaredMime: string): 
   }
   return null;
 }
+
+/** Identifies private personal sticker storage keys (`uploads/<tenantId>/<userId>/stickers/...`). */
+export function isPersonalStickerFileKey(fileKey?: string | null): boolean {
+  return Boolean(fileKey && /^uploads\/\d+\/\d+\/stickers\//.test(String(fileKey)));
+}

@@ -12,6 +12,7 @@ import { assertTenantInScopeOrThrow } from "./ownership";
 import { assertAuthenticatedAccess } from "./trpc";
 import { confirmLegacyPendingUpload } from "./uploadLifecycle";
 import { TRPCError } from "@trpc/server";
+import { isPersonalStickerFileKey } from "../../shared/stickerImage";
 import { getSanitizedRequestMeta, requestContextMiddleware, updateRequestContext } from "./requestContext";
 
 import { registerOAuthRoutes } from "./oauth";
@@ -163,8 +164,24 @@ export async function createApp() {
           return res.status(403).json({ error: "Origem não autorizada" });
         }
         const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-        if (fetchSite === "cross-site" && extraOrigins.length === 0) {
-          return res.status(403).json({ error: "Origem não autorizada" });
+        if (fetchSite === "cross-site") {
+          if (extraOrigins.length === 0) {
+            return res.status(403).json({ error: "Origem não autorizada" });
+          }
+          if (!originHeader) {
+            let refererOrigin = "";
+            const refererHeader = typeof req.headers.referer === "string" ? req.headers.referer : "";
+            if (refererHeader) {
+              try {
+                refererOrigin = normalizeOrigin(new URL(refererHeader).origin);
+              } catch {
+                refererOrigin = "";
+              }
+            }
+            if (!refererOrigin || !isAllowedOrigin(refererOrigin)) {
+              return res.status(403).json({ error: "Origem não autorizada" });
+            }
+          }
         }
       }
 
@@ -229,7 +246,18 @@ export async function createApp() {
         return viaImageUrl.length > 0;
       };
 
-      if (role === "owner") {
+      // Personal stickers are strictly private to their creator (never exposed to resellers, peer admins, users, or non-owning owner).
+      if (isPersonalStickerFileKey(row.fileKey)) {
+        if (Number(row.uploadedBy) !== Number(currentUser.id)) {
+          return res.status(403).json({ error: "Sem acesso" });
+        }
+        if (role === "admin" && (!currentUser.tenantId || Number(row.tenantId) !== Number(currentUser.tenantId))) {
+          return res.status(403).json({ error: "Sem acesso" });
+        }
+        if (role !== "admin" && role !== "owner") {
+          return res.status(403).json({ error: "Sem acesso" });
+        }
+      } else if (role === "owner") {
         // owner tem acesso administrativo global
       } else if (role === "reseller") {
         await assertTenantInScopeOrThrow(db, ctx.user, Number(row.tenantId));

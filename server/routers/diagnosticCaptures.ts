@@ -20,14 +20,53 @@ const MAX_EVENTS_PER_UPLOAD = 100;
 const MAX_REPORT_EVENTS = 2500;
 const MAX_DETAILS_BYTES = 8192;
 
+const SENSITIVE_DIAG_KEY_RE = /pass(word)?|token|secret|authorization|cookie|p256dh|authkey|privatekey|apikey|^auth$/i;
+const ENDPOINT_DIAG_KEY_RE = /rawendpoint|endpoint/i;
+
+function maskEndpointString(value: string): string {
+  return value.length <= 42 ? value : value.replace(/(.{28}).+(.{12})$/, "$1…$2");
+}
+
+export function redactDiagnosticPath(path: unknown): string | null {
+  if (typeof path !== "string" || !path.trim()) return null;
+  const withoutQuery = path.split("?")[0]?.split("#")[0] ?? "";
+  return withoutQuery.replace(/(\/convite\/)[^/]+/gi, "$1[redacted]").slice(0, 500);
+}
+
+export function redactDiagnosticDetails(details: unknown, depth = 0): unknown {
+  if (details === null || details === undefined) return details;
+  if (depth > 6) return "[truncated]";
+  if (typeof details === "string") {
+    return details
+      .replace(/(\/convite\/)[A-Za-z0-9._~-]+/gi, "$1[redacted]")
+      .replace(/(Bearer\s+)[A-Za-z0-9._~-]+/gi, "$1[redacted]");
+  }
+  if (typeof details !== "object") return details;
+  if (Array.isArray(details)) {
+    return details.slice(0, 50).map((item) => redactDiagnosticDetails(item, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(details as Record<string, unknown>)) {
+    if (SENSITIVE_DIAG_KEY_RE.test(k)) {
+      out[k] = "[redacted]";
+    } else if (ENDPOINT_DIAG_KEY_RE.test(k) && typeof v === "string") {
+      out[k] = maskEndpointString(v);
+    } else {
+      out[k] = redactDiagnosticDetails(v, depth + 1);
+    }
+  }
+  return out;
+}
+
 function truncateDiagnosticDetails(details: unknown): unknown {
   if (details === undefined || details === null) return null;
+  const redacted = redactDiagnosticDetails(details);
   try {
-    const serialized = JSON.stringify(details);
-    if (serialized.length <= MAX_DETAILS_BYTES) return details;
+    const serialized = JSON.stringify(redacted);
+    if (serialized.length <= MAX_DETAILS_BYTES) return redacted;
     return { truncated: true, originalBytes: serialized.length, preview: serialized.slice(0, 2000) };
   } catch {
-    return String(details).slice(0, 2000);
+    return String(redacted).slice(0, 2000);
   }
 }
 
@@ -128,9 +167,9 @@ export const diagnosticCapturesRouter = router({
         eventAt: new Date(entry.at),
         level: entry.level,
         source: entry.source,
-        message: entry.message,
+        message: String(redactDiagnosticDetails(entry.message) ?? ""),
         details: truncateDiagnosticDetails(entry.details),
-        path: entry.path ?? null,
+        path: redactDiagnosticPath(entry.path),
       }))).onConflictDoNothing();
       return { accepted: entriesToStore.length, limitReached: entriesToStore.length < input.entries.length };
     }),
@@ -212,7 +251,7 @@ export const diagnosticCapturesRouter = router({
         .orderBy(diagnosticCaptureEvents.eventAt)
         .limit(MAX_REPORT_EVENTS);
       const subscriptions = await db.select({ id: pushSubscriptions.id, endpoint: pushSubscriptions.endpoint, userAgent: pushSubscriptions.userAgent, updatedAt: pushSubscriptions.updatedAt })
-        .from(pushSubscriptions).where(eq(pushSubscriptions.userId, capture.userId));
+        .from(pushSubscriptions).where(and(eq(pushSubscriptions.userId, capture.userId), eq(pushSubscriptions.tenantId, tenantId)));
       const deliveryRows = await db.select({
         id: deliveries.id,
         notificationId: deliveries.notificationId,
@@ -231,7 +270,12 @@ export const diagnosticCapturesRouter = router({
       return {
         capture,
         user,
-        events,
+        events: events.map((ev) => ({
+          ...ev,
+          message: String(redactDiagnosticDetails(ev.message) ?? ""),
+          details: redactDiagnosticDetails(ev.details),
+          path: redactDiagnosticPath(ev.path),
+        })),
         subscriptions: subscriptions.map((item) => ({ ...item, endpoint: item.endpoint.replace(/(.{28}).+(.{12})$/, "$1…$2") })),
         deliveries: deliveryRows,
         audit: auditRows.map((row) => ({ ...row, details: sanitizeAuditLogDetails(row.details) })),

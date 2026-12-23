@@ -105,32 +105,29 @@ export const resellerRouter = router({
 
   deleteTenant: protectedProcedure.input(z.number()).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
-    await assertTenantBelongsToReseller(db, reseller.id, input);
     const fileKeysToDelete: string[] = [];
     await db.transaction(async (tx) => {
+      const [tenantRow] = await tx
+        .select({ id: tenants.id, brandLogoFileKey: tenants.brandLogoFileKey })
+        .from(tenants)
+        .where(and(eq(tenants.id, input), eq(tenants.resellerId as any, reseller.id)))
+        .for("update");
+      if (!tenantRow) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Tenant fora do escopo da revenda" });
+      }
+      if (tenantRow.brandLogoFileKey && tenantRow.brandLogoFileKey.startsWith("uploads/")) {
+        fileKeysToDelete.push(tenantRow.brandLogoFileKey);
+      }
       const tenantUsers = await tx
         .select({ id: users.id, role: users.role })
         .from(users)
         .where(eq(users.tenantId, input));
-      for (const u of tenantUsers) {
-        if (u.role !== "owner") {
-          await revokeAllUserSessionsInTransaction(tx, u.id);
-        }
-      }
       const tenantFiles = await tx
         .select({ fileKey: files.fileKey })
         .from(files)
         .where(eq(files.tenantId, input));
       for (const f of tenantFiles) {
         if (f.fileKey && f.fileKey.startsWith("uploads/")) fileKeysToDelete.push(f.fileKey);
-      }
-      const [tenantRow] = await tx
-        .select({ brandLogoFileKey: tenants.brandLogoFileKey })
-        .from(tenants)
-        .where(eq(tenants.id, input))
-        .limit(1);
-      if (tenantRow?.brandLogoFileKey && tenantRow.brandLogoFileKey.startsWith("uploads/")) {
-        fileKeysToDelete.push(tenantRow.brandLogoFileKey);
       }
       const tenantGroups = await tx
         .select({ id: groups.id })
@@ -147,7 +144,17 @@ export const resellerRouter = router({
       await tx.delete(files).where(eq(files.tenantId, input));
       await tx.delete(logs).where(eq(logs.tenantId, input));
       await tx.update(users).set({ tenantId: null, role: "user", updatedAt: new Date() }).where(and(eq(users.tenantId, input), sql`${users.role} <> 'owner'`));
-      await tx.delete(tenants).where(and(eq(tenants.id, input), eq(tenants.resellerId as any, reseller.id)));
+      for (const u of tenantUsers) {
+        if (u.role !== "owner") {
+          await revokeAllUserSessionsInTransaction(tx, u.id);
+          await tx.delete(trustedDevices).where(eq(trustedDevices.userId, u.id));
+          await tx.delete(adminSecurity).where(eq(adminSecurity.userId, u.id));
+        }
+      }
+      const deleted = await tx.delete(tenants).where(and(eq(tenants.id, input), eq(tenants.resellerId as any, reseller.id))).returning({ id: tenants.id });
+      if (!deleted.length) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Tenant fora do escopo da revenda" });
+      }
     });
     for (const fileKey of new Set(fileKeysToDelete)) {
       await storageDelete(fileKey).catch(() => undefined);
@@ -206,24 +213,36 @@ export const resellerRouter = router({
     return { success: true, userId: result[0]?.id || 0, authorizationKey: security.key };
   }),
 
-  updateAdmin: protectedProcedure.input(z.object({ id: z.number(), name: z.string().optional(), email: optionalEmailSchema, tenantId: z.number().optional(), role: z.enum(["admin"]).optional() })).mutation(async ({ ctx, input }) => {
+  updateAdmin: protectedProcedure.input(z.object({ id: z.number().int().positive(), name: z.string().optional(), email: optionalEmailSchema, tenantId: z.number().int().positive().optional(), role: z.enum(["admin"]).optional() })).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
-    const target = await assertUserInScopeOrThrow(db, ctx.user, input.id, ["admin"]);
-    if (target.tenantId) await assertTenantBelongsToReseller(db, reseller.id, target.tenantId as number);
-    if (input.tenantId) {
-      await assertTenantBelongsToReseller(db, reseller.id, input.tenantId);
-    }
     const patch: any = { updatedAt: new Date() };
     if (input.name !== undefined) patch.name = input.name;
     if (input.email !== undefined) patch.email = input.email.trim().toLowerCase();
     if (input.tenantId !== undefined) patch.tenantId = input.tenantId;
-    const tenantChanged = input.tenantId !== undefined && Number(input.tenantId) !== Number(target.tenantId);
     await db.transaction(async (tx) => {
-      if (input.tenantId) {
+      const target = await assertUserInScopeOrThrow(tx, ctx.user, input.id, ["admin"]);
+      if (!target.tenantId) throw new TRPCError({ code: "FORBIDDEN", message: "Usuário sem tenant fora do seu escopo" });
+      await assertTenantBelongsToReseller(tx, reseller.id, target.tenantId as number);
+      if (input.tenantId !== undefined) {
+        await assertTenantBelongsToReseller(tx, reseller.id, input.tenantId);
         await assertAdminLimit(tx, input.tenantId, input.id);
       }
-      await tx.update(users).set(patch).where(and(eq(users.id, input.id), eq(users.role, "admin")));
+      const tenantChanged = input.tenantId !== undefined && Number(input.tenantId) !== Number(target.tenantId);
+      const updated = await tx.update(users).set(patch)
+        .where(and(
+          eq(users.id, input.id),
+          eq(users.role, "admin"),
+          eq(users.tenantId, target.tenantId),
+          sql`exists (select 1 from ${tenants} where ${tenants.id} = ${users.tenantId} and ${tenants.resellerId} = ${reseller.id})`,
+        ))
+        .returning({ id: users.id });
+      if (!updated.length) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Usuário fora do escopo da revenda" });
+      }
       if (tenantChanged) {
+        await tx.update(schedules)
+          .set({ isActive: false, nextRunAt: null })
+          .where(and(eq(schedules.createdBy, input.id), eq(schedules.tenantId, target.tenantId as number), eq(schedules.isActive, true)));
         await revokeAllUserSessionsInTransaction(tx, input.id);
       }
     });
@@ -253,13 +272,28 @@ export const resellerRouter = router({
     return { success: true, devicesRevoked: true };
   }),
 
-  deleteAdmin: protectedProcedure.input(z.number()).mutation(async ({ ctx, input }) => {
+  deleteAdmin: protectedProcedure.input(z.number().int().positive()).mutation(async ({ ctx, input }) => {
     const { db, reseller } = await getCurrentResellerOrThrow(ctx);
-    const target = await assertUserInScopeOrThrow(db, ctx.user, input, ["admin"]);
-    if (target.tenantId) await assertTenantBelongsToReseller(db, reseller.id, target.tenantId as number);
     await db.transaction(async (tx) => {
+      const target = await assertUserInScopeOrThrow(tx, ctx.user, input, ["admin"]);
+      if (!target.tenantId) throw new TRPCError({ code: "FORBIDDEN", message: "Usuário sem tenant fora do seu escopo" });
+      await assertTenantBelongsToReseller(tx, reseller.id, target.tenantId as number);
+      const updated = await tx.update(users)
+        .set({ role: "user", tenantId: null, updatedAt: new Date() })
+        .where(and(
+          eq(users.id, input),
+          eq(users.role, "admin"),
+          eq(users.tenantId, target.tenantId),
+          sql`exists (select 1 from ${tenants} where ${tenants.id} = ${users.tenantId} and ${tenants.resellerId} = ${reseller.id})`,
+        ))
+        .returning({ id: users.id });
+      if (!updated.length) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Usuário fora do escopo da revenda" });
+      }
+      await tx.update(schedules)
+        .set({ isActive: false, nextRunAt: null })
+        .where(and(eq(schedules.createdBy, input), eq(schedules.tenantId, target.tenantId as number), eq(schedules.isActive, true)));
       await revokeAllUserSessionsInTransaction(tx, input);
-      await tx.update(users).set({ role: "user", tenantId: null, updatedAt: new Date() }).where(and(eq(users.id, input), eq(users.role, "admin")));
       await tx.delete(trustedDevices).where(eq(trustedDevices.userId, input));
       await tx.delete(adminSecurity).where(eq(adminSecurity.userId, input));
     });

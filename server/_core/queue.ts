@@ -344,7 +344,11 @@ export async function processJobs(opts?: { limit?: number; dedupeKey?: string })
 
         // Queue terminal state and schedule failure commit or roll back together.
         if (terminal && updated[0] && job.type === "dispatch_notification") {
-          return markTerminalScheduleDispatchFailure(tx, job.payload, msg);
+          const safeAlertMsg = String(err?.message || "Falha ao processar envio agendado")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 300);
+          return markTerminalScheduleDispatchFailure(tx, job.payload, safeAlertMsg);
         }
         return null;
       });
@@ -413,15 +417,22 @@ async function handleJob(type: JobType, payloadStr: string) {
 
     // Resolve e REVALIDA destinatários no worker. O payload nunca é tratado como autoridade.
     const creatorRows = await db
-      .select({ id: users.id, role: users.role })
+      .select({ id: users.id, role: users.role, tenantId: users.tenantId })
       .from(users)
       .where(eq(users.id, Number(n.createdBy)))
       .limit(1);
 
     const creator = creatorRows[0];
     if (!creator) return;
+    const creatorRole = String(creator.role || "");
+    if (
+      creatorRole !== "owner" &&
+      (creatorRole !== "admin" || Number(creator.tenantId) !== Number(n.tenantId))
+    ) {
+      return;
+    }
 
-    const actor = { id: Number(n.createdBy), role: String(creator.role || "admin") };
+    const actor = { id: Number(n.createdBy), role: creatorRole, tenantId: creator.tenantId ?? null };
     const audience = payload.audience === "admins" && actor.role === "owner" ? "admins" : "users";
     const snapshotUserIds = (payload.userIds ?? [])
       .map((id) => Number(id))
@@ -493,6 +504,7 @@ async function handleJob(type: JobType, payloadStr: string) {
         .set({ status: "delivered", deliveredAt: dispatchedAt, errorMessage: null })
         .where(
           and(
+            eq(deliveries.tenantId, n.tenantId),
             eq(deliveries.notificationId, n.id),
             inArray(deliveries.userId, userIds)
           )
@@ -518,7 +530,13 @@ async function handleJob(type: JobType, payloadStr: string) {
               deliveredAt: dispatchedAt,
               errorMessage: message,
             })
-            .where(and(eq(deliveries.notificationId, n.id), inArray(deliveries.userId, chunk)));
+            .where(
+              and(
+                eq(deliveries.tenantId, n.tenantId),
+                eq(deliveries.notificationId, n.id),
+                inArray(deliveries.userId, chunk)
+              )
+            );
         }
       }
     };

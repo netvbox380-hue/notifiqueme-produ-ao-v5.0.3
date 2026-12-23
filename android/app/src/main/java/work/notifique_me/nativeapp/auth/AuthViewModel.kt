@@ -165,6 +165,11 @@ internal class AuthViewModel internal constructor(
                     }
                 }
                 if (next != null && (mutableState.value is AuthScreenState.SignedIn || next is AuthScreenState.Login)) {
+                    if (next is AuthScreenState.Blocked || next is AuthScreenState.Login) {
+                        clearDashboard()
+                        clearShell()
+                        work.notifique_me.nativeapp.NativeAuthenticatedMediaCache.clear()
+                    }
                     mutableState.value = next
                 }
             } finally {

@@ -202,11 +202,6 @@ export const superAdminRouter = router({
           .select({ id: users.id, role: users.role })
           .from(users)
           .where(eq(users.tenantId, input));
-        for (const u of tenantUsers) {
-          if (u.role !== "owner") {
-            await revokeAllUserSessionsInTransaction(tx, u.id);
-          }
-        }
         const tenantFiles = await tx
           .select({ fileKey: files.fileKey })
           .from(files)
@@ -240,6 +235,13 @@ export const superAdminRouter = router({
           .update(users)
           .set({ tenantId: null, role: "user", updatedAt: new Date() })
           .where(and(eq(users.tenantId, input), sql`${users.role} <> 'owner'`));
+        for (const u of tenantUsers) {
+          if (u.role !== "owner") {
+            await revokeAllUserSessionsInTransaction(tx, u.id);
+            await tx.delete(trustedDevices).where(eq(trustedDevices.userId, u.id));
+            await tx.delete(adminSecurity).where(eq(adminSecurity.userId, u.id));
+          }
+        }
         await tx.delete(tenants).where(eq(tenants.id, input));
       });
       for (const fileKey of new Set(fileKeysToDelete)) {
@@ -558,7 +560,16 @@ export const superAdminRouter = router({
         }
 
         if (scopeChanged) {
+          if (current[0].tenantId != null) {
+            await tx.update(schedules)
+              .set({ isActive: false, nextRunAt: null })
+              .where(and(eq(schedules.createdBy, input.id), eq(schedules.tenantId, Number(current[0].tenantId)), eq(schedules.isActive, true)));
+          }
           await revokeAllUserSessionsInTransaction(tx, input.id);
+          if (nextRole === "user") {
+            await tx.delete(trustedDevices).where(eq(trustedDevices.userId, input.id));
+            await tx.delete(adminSecurity).where(eq(adminSecurity.userId, input.id));
+          }
         }
       });
 
@@ -589,11 +600,14 @@ export const superAdminRouter = router({
       }
 
       await db.transaction(async (tx) => {
-        await revokeAllUserSessionsInTransaction(tx, input);
         await tx
           .update(users)
           .set({ role: "user", tenantId: null, updatedAt: new Date() })
           .where(and(eq(users.id, input), sql`${users.role} <> 'owner'`));
+        await tx.update(schedules)
+          .set({ isActive: false, nextRunAt: null })
+          .where(and(eq(schedules.createdBy, input), eq(schedules.isActive, true)));
+        await revokeAllUserSessionsInTransaction(tx, input);
 
         await tx.delete(resellers).where(eq(resellers.userId, input));
         await tx.delete(trustedDevices).where(eq(trustedDevices.userId, input));

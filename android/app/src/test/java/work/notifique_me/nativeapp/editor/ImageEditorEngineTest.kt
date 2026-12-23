@@ -276,4 +276,89 @@ class ImageEditorEngineTest {
         assertTrue(history.present.isModified)
         assertEquals(1, history.present.texts.size)
     }
+
+    @Test
+    fun autoBackgroundCutoutRemovesBorderAndAddsWhiteBorder() {
+        val w = 64
+        val h = 64
+        val src = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val isSubject = x in 20..44 && y in 20..44
+                src.setPixel(x, y, if (isSubject) Color.RED else Color.rgb(250, 250, 250))
+            }
+        }
+
+        val removed = ImageEditorEngine.removeBackgroundAuto(src, tolerance = 30)
+        assertEquals(0, Color.alpha(removed.getPixel(2, 2)))
+        assertEquals(255, Color.alpha(removed.getPixel(32, 32)))
+        assertEquals(Color.RED, removed.getPixel(32, 32))
+
+        val sticker = ImageEditorEngine.applyStickerCutout(
+            src,
+            StickerCutoutSpec(
+                shape = StickerCutoutShape.AutoBackground,
+                whiteBorder = true,
+                outputSizePx = 128,
+                autoTolerance = 30,
+            ),
+        )
+        assertEquals(128, sticker.width)
+        assertEquals(128, sticker.height)
+        assertEquals(0, Color.alpha(sticker.getPixel(2, 2)))
+        assertEquals(255, Color.alpha(sticker.getPixel(64, 64)))
+
+        src.recycle()
+        removed.recycle()
+        sticker.recycle()
+    }
+
+    @Test
+    fun compositesStickerOverlaysAndBlurStrokes() {
+        val base = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888)
+        // Checkerboard high-frequency pixels so blur visibly averages them
+        for (y in 0 until 120) {
+            for (x in 0 until 120) {
+                base.setPixel(x, y, if ((x + y) % 2 == 0) Color.WHITE else Color.BLACK)
+            }
+        }
+        val stickerBmp = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.GREEN)
+        }
+        val state = EditorState(
+            strokes = listOf(
+                EditorStroke(
+                    points = listOf(NormalizedPoint(0.2f, 0.2f), NormalizedPoint(0.3f, 0.2f)),
+                    colorArgb = Color.GRAY,
+                    strokeWidthDp = 8f,
+                    isBlur = true,
+                ),
+            ),
+            stickers = listOf(
+                EditorStickerOverlay(
+                    stickerFileKey = "uploads/1/1/sticker.png",
+                    stickerLabel = "Teste",
+                    x = 0.7f,
+                    y = 0.7f,
+                    sizeFraction = 0.25f,
+                ),
+            ),
+        )
+        assertTrue(state.isModified)
+
+        val composite = ImageEditorEngine.renderComposite(
+            base,
+            state,
+            stickerBitmaps = mapOf("uploads/1/1/sticker.png" to stickerBmp),
+        )
+        // Sticker overlay draws solid green at (0.7 * 120, 0.7 * 120) = (84, 84)
+        assertEquals(Color.GREEN, composite.getPixel(84, 84))
+        // Mosaic blur replaces crisp black/white checkerboard with mid-gray average
+        val blurred = composite.getPixel(24, 24)
+        assertTrue("Expected blurred pixel to be gray-ish, got $blurred", Color.red(blurred) in 80..180)
+
+        base.recycle()
+        stickerBmp.recycle()
+        composite.recycle()
+    }
 }

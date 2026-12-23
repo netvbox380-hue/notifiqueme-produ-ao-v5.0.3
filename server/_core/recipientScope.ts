@@ -9,6 +9,7 @@ export type RecipientTargetType = "all" | "users" | "groups";
 export type RecipientActor = {
   id: number;
   role: string;
+  tenantId?: number | null;
 };
 
 /**
@@ -42,6 +43,14 @@ export async function resolveRecipientIds(params: {
   // Hoje o envio operacional é feito por admin ou owner. Revenda possui painel próprio.
   if (!isOwner && actorRole !== "admin") {
     throw new TRPCError({ code: "FORBIDDEN", message: "Perfil sem permissão para enviar mensagens" });
+  }
+
+  // Defesa contra reatribuição de tenant: um admin nunca pode disparar para um tenant diferente do atual.
+  if (!isOwner && actorRole === "admin" && actor.tenantId !== undefined && Number(actor.tenantId) !== Number(tenantId)) {
+    if (strictExplicit) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Administrador fora do escopo do tenant" });
+    }
+    return [];
   }
 
   assertAudiencePolicy({ actorRole, audience, targetType });
@@ -107,9 +116,11 @@ export async function resolveRecipientIds(params: {
             inArray(groups.id, targetIds),
           ),
     );
-  if (uniqueIds(allowedGroups.map((row: any) => row.id)).length !== targetIds.length) {
+  const allowedGroupIds = uniqueIds(allowedGroups.map((row: any) => row.id));
+  if (strictExplicit && allowedGroupIds.length !== targetIds.length) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Um ou mais grupos estão fora do seu escopo" });
   }
+  if (!allowedGroupIds.length) return [];
 
   const members = await db
     .select({ userId: userGroups.userId })
@@ -119,13 +130,13 @@ export async function resolveRecipientIds(params: {
     .where(
       isOwner
         ? and(
-            inArray(groups.id, targetIds),
+            inArray(groups.id, allowedGroupIds),
             eq(groups.tenantId, tenantId),
             eq(users.tenantId, tenantId),
             eq(users.role, "user"),
           )
         : and(
-            inArray(groups.id, targetIds),
+            inArray(groups.id, allowedGroupIds),
             eq(groups.tenantId, tenantId),
             eq(groups.createdByAdminId, actorId),
             eq(users.tenantId, tenantId),
