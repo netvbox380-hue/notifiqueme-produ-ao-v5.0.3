@@ -165,6 +165,7 @@ describe("confirmPutUpload authorization and storage verification", () => {
     mocks.find.mockResolvedValue([]);
     mocks.lifecycle.mockResolvedValue([{ state: "CONFIRMED" }]);
     let recoveredValues: Record<string, unknown> | null = null;
+    let recoveredLifecycleValues: Record<string, unknown> | null = null;
     const tx = {
       execute: vi.fn().mockResolvedValue(undefined),
       select: () => ({
@@ -175,6 +176,7 @@ describe("confirmPutUpload authorization and storage verification", () => {
       insert: (table: unknown) => ({
         values: vi.fn((values: Record<string, unknown>) => {
           if (table === files) recoveredValues = values;
+          if (table === fileUploadLifecycle) recoveredLifecycleValues = values;
           return { returning: vi.fn().mockResolvedValue(table === files ? [recoveredRecord] : []) };
         }),
       }),
@@ -208,6 +210,16 @@ describe("confirmPutUpload authorization and storage verification", () => {
     })).resolves.toMatchObject({ success: true, fileId: 99, fileKey: record.fileKey });
 
     expect(recoveredValues).toMatchObject({ relatedNotificationId: 77 });
+    expect(recoveredLifecycleValues).toMatchObject({
+      fileId: 99,
+      state: "CONFIRMED",
+      createdAt: expect.any(Date),
+      expiresAt: expect.any(Date),
+      confirmedAt: expect.any(Date),
+    });
+    expect((recoveredLifecycleValues!.expiresAt as Date).getTime()).toBeGreaterThan(
+      (recoveredLifecycleValues!.createdAt as Date).getTime(),
+    );
     expect(tx.execute).toHaveBeenCalledOnce();
     expect(mocks.head).toHaveBeenCalledTimes(2);
     expect(mocks.scope).toHaveBeenCalledWith(db, expect.anything(), 41);

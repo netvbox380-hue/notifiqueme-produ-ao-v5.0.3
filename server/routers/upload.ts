@@ -298,7 +298,7 @@ export const uploadRouter = router({
             fileId: created.id,
             state: "CONFIRMED",
             createdAt: now,
-            expiresAt: now,
+            expiresAt: new Date(now.getTime() + 900 * 1000),
             confirmedAt: now,
             updatedAt: now,
           });
