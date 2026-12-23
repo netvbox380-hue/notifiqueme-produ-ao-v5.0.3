@@ -299,6 +299,9 @@ describe("Security & Reliability Hardening", () => {
   describe("sendPushToUsers credits Android FCM accepted users", () => {
     it("counts FCM-accepted recipients as sent instead of skipped", async () => {
       vi.resetModules();
+      vi.doMock("web-push", () => ({
+        default: { setVapidDetails: vi.fn(), sendNotification: vi.fn() },
+      }));
       vi.doMock("../_core/nativeFcmDispatch", () => ({
         dispatchNativeHintsIfEnabled: async () => [42],
       }));

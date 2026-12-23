@@ -51,7 +51,7 @@ if [ "$rotation_ready" -eq 1 ]; then
   # the suite is relaunched against the compact landscape viewport.
   for test_method in \
     originalImageIsAttachedWithoutReencoding \
-    rotatedCroppedImageWithTextIsExportedAsSquarePng; do
+    rotatedFlippedCroppedImageWithShapesAndTextIsExportedAsSquarePng; do
     timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain \
       -PnotifiqueMeApiOrigin=https://notifique-me.work \
       -Pandroid.testInstrumentationRunnerArguments.class=work.notifique_me.nativeapp.NativeComposerImageEditorInstrumentationTest#"$test_method" \

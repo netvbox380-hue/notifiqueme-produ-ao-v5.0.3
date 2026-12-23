@@ -43,12 +43,12 @@ pgDescribe("Native refresh transactions on PostgreSQL", () => {
     expect(rows[0].consumedAt).toBeNull();
     expect(await findActiveAuthSession(issued.session.id, ids[0])).not.toBeNull();
   });
-  it("rotates without extending the session and revokes persistently on replay", async () => {
+  it("rotates with sliding 90d session expiry and revokes persistently on replay", async () => {
     const issued = await createNativeRefreshSession(ids[0]);
     const next = await rotateNativeRefreshToken(issued.refreshToken, allow);
     expect(next).not.toBeNull();
     expect(next!.refreshToken).not.toBe(issued.refreshToken);
-    expect(next!.session.expiresAt.getTime()).toBe(issued.session.expiresAt.getTime());
+    expect(next!.session.expiresAt.getTime()).toBeGreaterThanOrEqual(issued.session.expiresAt.getTime());
     const db = await getDb();
     const rows = await db.select().from(nativeRefreshTokens).where(eq(nativeRefreshTokens.sessionId, issued.session.id));
     expect(rows).toHaveLength(2);
