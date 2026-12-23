@@ -242,7 +242,7 @@ class AuthContentTest {
         compose.onNodeWithText("Equipe").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Membros").performScrollTo().assertIsDisplayed()
         navigateTo("messages")
-        compose.onNodeWithText("Nova mensagem").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Nova mensagem").assertIsDisplayed()
         compose.onNodeWithText("Enviar mensagem").assertIsNotEnabled()
     }
 
@@ -261,10 +261,10 @@ class AuthContentTest {
         }
 
         navigateTo("messages")
-        compose.onNodeWithText("Modelos").performScrollTo().performClick()
+        compose.onNodeWithText("Modelos").performClick()
         compose.onNodeWithText("Renovação").performScrollTo().performClick()
         compose.onNodeWithText("streaming").performScrollTo().assertExists()
-        compose.onNodeWithText("Enviar mensagem").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Enviar mensagem").assertIsEnabled()
     }
 
     @Test fun composerShowsUploadedAttachmentAndBlocksSendWhileAnotherUploadIsPending() {
@@ -283,7 +283,7 @@ class AuthContentTest {
         navigateTo("messages")
         compose.onNodeWithText("a.png").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Enviando anexo…").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Enviar mensagem").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Enviar mensagem").assertIsNotEnabled()
     }
 
     @Test fun showsRegistrationResultWithoutClaimingRemoteDelivery() {
