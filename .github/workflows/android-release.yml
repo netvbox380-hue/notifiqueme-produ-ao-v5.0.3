@@ -214,7 +214,7 @@ jobs:
             stat -c '%n %s bytes' "$APK" "$AAB"
           } > release-verification.txt
           cat release-verification.txt
-          grep -F "package: name='work.notifique_me.twa' versionCode='17' versionName='15.2'" release-verification.txt
+          grep -F "package: name='work.notifique_me.twa' versionCode='18' versionName='15.3'" release-verification.txt
           "$BT/apksigner" verify --print-certs "$APK" > apk-certs.txt
           grep -F "Signer #1 certificate SHA-256 digest: ${EXPECTED_SHA256,,}" apk-certs.txt
           if grep -q "MediaPlaybackHostActivity" release-verification.txt; then
@@ -254,7 +254,7 @@ jobs:
       - name: Publish signed release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: notifique-me-release-17
+          name: notifique-me-release-18
           path: |
             android/app/build/outputs/apk/release/app-release.apk
             android/app/build/outputs/bundle/release/app-release.aab
