@@ -100,6 +100,62 @@ function normalizeStoredMedia(value?: string) {
   return value;
 }
 
+export function resolveUniqueAttachmentsByKey<
+  T extends {
+    id: number;
+    fileKey: string;
+    tenantId: number | null;
+    uploadedBy: number | null;
+    relatedNotificationId: number | null;
+  },
+>(
+  rows: readonly T[],
+  requestedKeys: readonly string[],
+  context: { tenantId: number; actorId: number; isOwner: boolean },
+): { resolved: T[]; missingKeys: string[]; duplicateKeys: string[] } {
+  const byKey = new Map<string, T[]>();
+  for (const row of rows) {
+    const existing = byKey.get(row.fileKey);
+    if (existing) existing.push(row);
+    else byKey.set(row.fileKey, [row]);
+  }
+
+  const resolved: T[] = [];
+  const missingKeys: string[] = [];
+  const duplicateKeys: string[] = [];
+
+  for (const key of requestedKeys) {
+    const candidates = byKey.get(key);
+    if (!candidates || candidates.length === 0) {
+      missingKeys.push(key);
+      continue;
+    }
+    if (candidates.length === 1) {
+      resolved.push(candidates[0]);
+      continue;
+    }
+    duplicateKeys.push(key);
+    const inScope = candidates.filter(
+      (r) =>
+        Number(r.tenantId) === context.tenantId &&
+        (context.isOwner || Number(r.uploadedBy) === context.actorId),
+    );
+    const unattachedInScope = inScope.filter((r) => r.relatedNotificationId == null);
+    const pickHighestId = (list: readonly T[]) =>
+      list.reduce((best, cur) => (Number(cur.id) > Number(best.id) ? cur : best));
+
+    if (unattachedInScope.length > 0) {
+      resolved.push(pickHighestId(unattachedInScope));
+    } else if (inScope.length > 0) {
+      resolved.push(pickHighestId(inScope));
+    } else {
+      resolved.push(candidates[0]);
+    }
+  }
+
+  return { resolved, missingKeys, duplicateKeys };
+}
+
 async function attachFilesToNotifications<
   T extends { notificationId?: number; id?: number; tenantId?: number }
 >(rows: T[]): Promise<(T & { attachments?: any[] })[]> {
@@ -876,7 +932,7 @@ export const notificationsRouter = router({
 
       let validatedAttachmentIds: number[] = [];
       if (allAttachmentKeys.length) {
-        const fmeta = await db
+        const rawFmeta = await db
           .select({
             id: files.id,
             fileKey: files.fileKey,
@@ -889,7 +945,34 @@ export const notificationsRouter = router({
           .from(files)
           .where(inArray(files.fileKey, allAttachmentKeys));
 
-        if (fmeta.length !== allAttachmentKeys.length) {
+        const { resolved: fmeta, missingKeys, duplicateKeys } = resolveUniqueAttachmentsByKey(
+          rawFmeta,
+          allAttachmentKeys,
+          { tenantId, actorId, isOwner },
+        );
+
+        if (duplicateKeys.length > 0) {
+          console.warn("[NOTIFICATIONS SEND] chaves duplicadas em files deduplicadas", {
+            tenantId,
+            actorId,
+            expectedCount: allAttachmentKeys.length,
+            rawFoundCount: rawFmeta.length,
+            duplicateKeys,
+          });
+        }
+
+        if (missingKeys.length > 0) {
+          console.warn("[NOTIFICATIONS SEND] anexos não encontrados", {
+            tenantId,
+            actorId,
+            expectedCount: allAttachmentKeys.length,
+            rawFoundCount: rawFmeta.length,
+            uniqueFoundCount: fmeta.length,
+            missingKeys,
+            duplicateKeys,
+            inputAttachmentCount: input.attachmentFileKeys?.length ?? 0,
+            hasImageUrl: Boolean(input.imageUrl),
+          });
           throw new TRPCError({ code: "BAD_REQUEST", message: "Um ou mais anexos não foram encontrados" });
         }
 

@@ -236,6 +236,12 @@ export const uploadRouter = router({
       // confirmation time. Recover only when the caller proves ownership of
       // the exact tenant/user key and S3 confirms the uploaded bytes.
       if (!row && input.fileKey && input.filename && input.mimeType && input.fileSize) {
+        console.warn("[UPLOAD CONFIRM] recuperando metadados ausentes de files", {
+          actorId: Number(ctx.user.id),
+          hasFileId: input.fileId !== undefined,
+          fileId: input.fileId ?? null,
+          fileKey: input.fileKey,
+        });
         const match = /^uploads\/(\d+)\/(\d+)\/([^/]+)$/.exec(input.fileKey);
         const tenantId = match ? Number(match[1]) : 0;
         const uploaderId = match ? Number(match[2]) : 0;

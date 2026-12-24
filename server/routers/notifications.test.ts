@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { notificationsRouter } from "./notifications";
+import { notificationsRouter, resolveUniqueAttachmentsByKey } from "./notifications";
 import type { TrpcContext } from "../_core/context";
 
 // Mock do contexto de admin
@@ -125,6 +125,57 @@ describe("Notifications Router", () => {
       const caller = notificationsRouter.createCaller(ctx);
 
       expect(caller.getReadStatus).toBeDefined();
+    });
+  });
+
+  describe("resolveUniqueAttachmentsByKey", () => {
+    it("resolves 3 distinct keys cleanly without missing or duplicate keys", () => {
+      const rows = [
+        { id: 1, fileKey: "uploads/1/10/a.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: null },
+        { id: 2, fileKey: "uploads/1/10/b.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: null },
+        { id: 3, fileKey: "uploads/1/10/c.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: null },
+      ];
+      const result = resolveUniqueAttachmentsByKey(
+        rows,
+        ["uploads/1/10/a.png", "uploads/1/10/b.png", "uploads/1/10/c.png"],
+        { tenantId: 1, actorId: 10, isOwner: false },
+      );
+      expect(result.missingKeys).toEqual([]);
+      expect(result.duplicateKeys).toEqual([]);
+      expect(result.resolved.map((r) => r.id)).toEqual([1, 2, 3]);
+    });
+
+    it("deduplicates duplicate fileKey rows preferring the newest unattached row in scope", () => {
+      const rows = [
+        { id: 10, fileKey: "uploads/1/10/a.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: 50 },
+        { id: 11, fileKey: "uploads/1/10/a.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: null },
+        { id: 12, fileKey: "uploads/1/10/a.png", tenantId: 2, uploadedBy: 99, relatedNotificationId: null },
+        { id: 20, fileKey: "uploads/1/10/b.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: null },
+        { id: 30, fileKey: "uploads/1/10/c.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: null },
+      ];
+      const result = resolveUniqueAttachmentsByKey(
+        rows,
+        ["uploads/1/10/a.png", "uploads/1/10/b.png", "uploads/1/10/c.png"],
+        { tenantId: 1, actorId: 10, isOwner: false },
+      );
+      expect(result.missingKeys).toEqual([]);
+      expect(result.duplicateKeys).toEqual(["uploads/1/10/a.png"]);
+      expect(result.resolved.map((r) => r.id)).toEqual([11, 20, 30]);
+    });
+
+    it("reports exact missingKeys when 1 of 3 keys is absent from files", () => {
+      const rows = [
+        { id: 1, fileKey: "uploads/1/10/a.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: null },
+        { id: 2, fileKey: "uploads/1/10/b.png", tenantId: 1, uploadedBy: 10, relatedNotificationId: null },
+      ];
+      const result = resolveUniqueAttachmentsByKey(
+        rows,
+        ["uploads/1/10/a.png", "uploads/1/10/b.png", "uploads/1/10/c.png"],
+        { tenantId: 1, actorId: 10, isOwner: false },
+      );
+      expect(result.missingKeys).toEqual(["uploads/1/10/c.png"]);
+      expect(result.duplicateKeys).toEqual([]);
+      expect(result.resolved.map((r) => r.id)).toEqual([1, 2]);
     });
   });
 });
