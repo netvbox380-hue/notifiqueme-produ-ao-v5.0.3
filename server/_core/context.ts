@@ -12,6 +12,9 @@ export type TrpcContext = {
   user: User | null;
   // Present only in real HTTP contexts; each protected procedure rechecks admission.
   refreshAuth?: () => Promise<User | null>;
+  // Returns true at most once when sdk.authenticateRequest already verified the
+  // native trusted device for the exact procedure call about to run.
+  consumeNativeDeviceVerified?: () => boolean;
   authUnavailable?: boolean;
 
   // ✅ Nome do cookie de sessão (debug/consistência)
@@ -23,7 +26,8 @@ export async function createContext(
 ): Promise<TrpcContext> {
   let user: User | null = null;
   let authUnavailable = false;
-  const refreshAuth = async () => (await sdk.authenticateRequest(opts.req))?.user ?? null;
+  let initialAuthConsumed = false;
+  let nativeDeviceVerified = false;
 
   // ✅ fonte única (mantém compatibilidade)
   const sessionCookieName =
@@ -39,21 +43,28 @@ export async function createContext(
       if (auth?.openId) {
         // ✅ buscar usuário real no DB
         user = auth.user;
+        nativeDeviceVerified = Boolean(auth.deviceVerified);
         updateRequestContext({
           userId: auth.user.id,
           tenantId: auth.user.tenantId ?? null,
         });
-        const canRenewWebSession =
-          auth.tokenKind !== "web-session-v1" ||
-          !requiresDeviceProtection(auth.user.role) ||
-          (await isTrustedDevice(auth.user.id, parseCookies(opts.req.headers.cookie)[DEVICE_COOKIE_NAME]));
-        if (canRenewWebSession) {
-          await sdk.maybeRenewWebSession(opts.req, opts.res, auth);
+        const needsWebRenewal =
+          typeof sdk.shouldRenewWebSession === "function"
+            ? sdk.shouldRenewWebSession(auth)
+            : auth.tokenKind === "web-session-v1";
+        if (needsWebRenewal) {
+          const canRenewWebSession =
+            !requiresDeviceProtection(auth.user.role) ||
+            (await isTrustedDevice(auth.user.id, parseCookies(opts.req.headers.cookie)[DEVICE_COOKIE_NAME]));
+          if (canRenewWebSession) {
+            await sdk.maybeRenewWebSession(opts.req, opts.res, auth);
+          }
         }
       }
     } catch (error) {
       user = null;
       authUnavailable = true;
+      nativeDeviceVerified = false;
 
       if (!ENV.isProduction) {
         console.warn("[Auth] Context auth failed:", {
@@ -65,11 +76,30 @@ export async function createContext(
     }
   }
 
+  const refreshAuth = async () => {
+    if (!initialAuthConsumed) {
+      initialAuthConsumed = true;
+      if (authUnavailable) throw new Error("AUTH_UNAVAILABLE");
+      return user;
+    }
+    nativeDeviceVerified = false;
+    const refreshed = await sdk.authenticateRequest(opts.req);
+    nativeDeviceVerified = Boolean(refreshed?.deviceVerified);
+    return refreshed?.user ?? null;
+  };
+
+  const consumeNativeDeviceVerified = () => {
+    if (!nativeDeviceVerified) return false;
+    nativeDeviceVerified = false;
+    return true;
+  };
+
   return {
     req: opts.req,
     res: opts.res,
     user,
     refreshAuth,
+    consumeNativeDeviceVerified,
     authUnavailable,
     sessionCookieName,
   };

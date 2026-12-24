@@ -8,6 +8,7 @@ import { hashPassword, verifyPassword } from "./password";
 import type { RefreshTransaction } from "./nativeRefresh";
 
 export const DEVICE_COOKIE_NAME = "nm_trusted_device";
+export const TRUSTED_DEVICE_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 const ADMIN_ROLES = new Set(["admin", "reseller", "owner"]);
 export const requiresDeviceProtection = (role: string) => ADMIN_ROLES.has(role);
 export const hashToken = (value: string) => crypto.createHash("sha256").update(value).digest("hex");
@@ -65,9 +66,17 @@ export function parseCookies(header?: string) {
 export async function isTrustedDevice(userId: number, rawToken?: string) {
   if (!rawToken) return false;
   const db=await getDb();
-  const rows=await db.select({id:trustedDevices.id}).from(trustedDevices).where(and(eq(trustedDevices.userId,userId),eq(trustedDevices.tokenHash,hashToken(rawToken)),isNull(trustedDevices.revokedAt))).limit(1);
+  const rows=await db
+    .select({id:trustedDevices.id,lastSeenAt:trustedDevices.lastSeenAt})
+    .from(trustedDevices)
+    .where(and(eq(trustedDevices.userId,userId),eq(trustedDevices.tokenHash,hashToken(rawToken)),isNull(trustedDevices.revokedAt)))
+    .limit(1);
   if (!rows[0]) return false;
-  await db.update(trustedDevices).set({lastSeenAt:new Date()}).where(eq(trustedDevices.id,rows[0].id));
+  const now=new Date();
+  const lastSeenMs=rows[0].lastSeenAt ? new Date(rows[0].lastSeenAt).getTime() : 0;
+  if (!Number.isFinite(lastSeenMs) || now.getTime()-lastSeenMs>=TRUSTED_DEVICE_TOUCH_INTERVAL_MS) {
+    await db.update(trustedDevices).set({lastSeenAt:now}).where(eq(trustedDevices.id,rows[0].id));
+  }
   return true;
 }
 export async function ensureSecurityKey(userId:number) {

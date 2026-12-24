@@ -121,15 +121,18 @@ export const uploadRouter = router({
         });
       }
 
-      const dbScope = await getDb();
-      if (!dbScope) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco indisponível" });
-      await assertTenantInScopeOrThrow(dbScope, ctx.user, tenantId);
-      await assertRelatedNotificationScope(dbScope, ctx, tenantId, input.relatedNotificationId);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco indisponível" });
+      await Promise.all([
+        assertTenantInScopeOrThrow(db, ctx.user, tenantId),
+        assertRelatedNotificationScope(db, ctx, tenantId, input.relatedNotificationId),
+      ]);
 
-      const { limits } = await getTenantPlanLimits(tenantId);
-
-      // ✅ rate limit upload
-      await assertRateLimit({ req: ctx.req, key: "upload.createPutUrl", limit: 120, windowMs: 60_000 });
+      // ✅ plano + rate limit em paralelo (economiza 1 round-trip de banco por arquivo)
+      const [{ limits }] = await Promise.all([
+        getTenantPlanLimits(tenantId, db),
+        assertRateLimit({ req: ctx.req, key: "upload.createPutUrl", limit: 120, windowMs: 60_000 }),
+      ]);
 
       const maxSize = limits.maxFileSizeBytes;
       if (input.fileSize > maxSize) {
@@ -147,7 +150,6 @@ export const uploadRouter = router({
       const fileKey = `uploads/${tenantId}/${ctx.user.id}/${ts}-${rand}.${ext}`;
 
       const putTtlSeconds = 900;
-      const signedAt = new Date();
       let putUrl: string;
       try {
         ({ putUrl } = await storageCreatePutUrl(fileKey, input.mimeType, putTtlSeconds, input.createOnly, input.fileSize));
@@ -160,45 +162,50 @@ export const uploadRouter = router({
         });
       }
 
-      const db = await getDb();
-      if (!db) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Banco indisponível",
-        });
-      }
-
-      const inserted = await db.transaction(async (tx) => {
-        const rows = await tx
-        .insert(files)
-        .values({
-          tenantId,
-          filename: safeName,
-          fileKey,
-          // URL pode ficar vazio; `getFileUrl` gera signed URL sob demanda.
-          url: "",
-          mimeType: input.mimeType,
-          fileSize: input.fileSize,
-          uploadedBy: ctx.user.id,
-          uploadedAt: new Date(),
-          relatedNotificationId: input.relatedNotificationId ?? null,
-          isPublic: input.isPublic,
-        } as any)
-        .returning({ id: files.id, fileKey: files.fileKey });
-        if (!rows[0]) throw new Error("Upload metadata insert returned no row");
-        await tx.insert(fileUploadLifecycle).values({
-          fileId: rows[0].id,
-          state: "PENDING",
-          createdAt: signedAt,
-          expiresAt: new Date(signedAt.getTime() + putTtlSeconds * 1000),
-        });
-        return rows;
-      });
+      // Single atomic PostgreSQL writable CTE: inserts files + file_upload_lifecycle
+      // in 1 DB round-trip instead of 4 (BEGIN + INSERT + INSERT + COMMIT).
+      const insertedResult: any = await db.execute(sql`
+        WITH inserted_file AS (
+          INSERT INTO files (
+            "tenantId", filename, "fileKey", url, "mimeType", "fileSize",
+            "uploadedBy", "uploadedAt", "relatedNotificationId", "isPublic"
+          )
+          VALUES (
+            ${tenantId},
+            ${safeName},
+            ${fileKey},
+            ${""},
+            ${input.mimeType},
+            ${input.fileSize},
+            ${ctx.user.id},
+            statement_timestamp() AT TIME ZONE 'UTC',
+            ${input.relatedNotificationId ?? null},
+            ${input.isPublic}
+          )
+          RETURNING id, "fileKey"
+        ),
+        inserted_lifecycle AS (
+          INSERT INTO file_upload_lifecycle (file_id, state, created_at, expires_at)
+          SELECT
+            id,
+            ${"PENDING"},
+            statement_timestamp(),
+            statement_timestamp() + (${putTtlSeconds} * INTERVAL '1 second')
+          FROM inserted_file
+          RETURNING file_id
+        )
+        SELECT f.id, f."fileKey"
+        FROM inserted_file f
+        JOIN inserted_lifecycle l ON l.file_id = f.id
+      `);
+      const insertedRows = insertedResult?.rows ?? insertedResult;
+      const insertedRow = insertedRows?.[0];
+      if (!insertedRow?.id) throw new Error("Upload metadata insert returned no row");
 
       return {
         success: true,
-        fileId: inserted[0]?.id || 0,
-        fileKey: inserted[0]?.fileKey || fileKey,
+        fileId: Number(insertedRow.id) || 0,
+        fileKey: String(insertedRow.fileKey || fileKey),
         putUrl,
         requiredHeaders: input.createOnly
           ? { "Content-Type": input.mimeType, "If-None-Match": "*" }

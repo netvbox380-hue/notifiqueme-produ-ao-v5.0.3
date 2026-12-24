@@ -32,7 +32,6 @@ export function useFileUpload() {
   const uploadMutation = trpc.upload.upload.useMutation();
   const createPutUrlMutation = trpc.upload.createPutUrl.useMutation();
   const confirmPutUploadMutation = trpc.upload.confirmPutUpload.useMutation();
-  const utils = trpc.useUtils();
 
   const fileToBase64 = (file: File): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -204,14 +203,13 @@ export function useFileUpload() {
           const confirmedFileId = normalizeFileId((confirmed as any)?.fileId) ?? fileId;
           if (!confirmedFileId) throw new Error("O servidor não confirmou o identificador do arquivo");
 
-          // preview (signed GET) com o fileKey
-          const urlRes = await utils.upload.getFileUrl.fetch({ fileKey });
-
+          // confirmPutUpload já validou escopo, bytes no S3 e lifecycle CONFIRMED;
+          // evita uma 3ª chamada HTTP (upload.getFileUrl) só para montar /api/media.
           result = {
             success: true,
             fileId: confirmedFileId,
             fileKey,
-            url: (urlRes as any)?.url,
+            url: `/api/media?fileKey=${encodeURIComponent(fileKey)}`,
           };
         } catch (e) {
           // ✅ fallback seguro para imagens pequenas quando o PUT falhar (geralmente CORS)
@@ -307,7 +305,7 @@ export function useFileUpload() {
     const total = files.reduce((acc, f) => acc + (f?.size || 0), 0);
     let loaded = 0;
     const results: UploadResult[] = new Array(files.length);
-    const concurrency = Math.min(2, files.length);
+    const concurrency = Math.min(3, files.length);
 
     setProgress({
       loaded: 0,

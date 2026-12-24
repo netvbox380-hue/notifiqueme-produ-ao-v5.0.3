@@ -141,18 +141,20 @@ async function signWebSessionToken(openId: string, sessionId: string, expiresAt:
     .sign(key);
 }
 
+function shouldRenewWebSession(auth: { tokenKind?: string; sessionExpiresAt?: Date }): boolean {
+  if (auth.tokenKind !== "web-session-v1" || !(auth.sessionExpiresAt instanceof Date)) return false;
+  return auth.sessionExpiresAt.getTime() < Date.now() + WEB_SESSION_MS - WEB_SESSION_RENEW_THRESHOLD_MS;
+}
+
 /** Rolling/sliding renewal for active web cookie sessions; never touches native bearer requests. */
 async function maybeRenewWebSession(
   req: Request,
   res: Response | undefined,
   auth: { openId: string; user: { id: number }; sessionId: string; sessionExpiresAt: Date; tokenKind: string },
 ): Promise<boolean> {
-  if (auth.tokenKind !== "web-session-v1") return false;
+  if (!shouldRenewWebSession(auth)) return false;
   if (!res || res.headersSent || typeof res.cookie !== "function") return false;
   const nowMs = Date.now();
-  if (auth.sessionExpiresAt.getTime() >= nowMs + WEB_SESSION_MS - WEB_SESSION_RENEW_THRESHOLD_MS) {
-    return false;
-  }
   try {
     const nextExpiresAt = new Date(Math.floor((nowMs + WEB_SESSION_MS) / 1000) * 1000);
     const extended = await extendAuthSession(auth.sessionId, auth.user.id, nextExpiresAt);
@@ -223,16 +225,46 @@ async function authenticateRequest(req: Request) {
   const { openId, payload } = verified;
   const user = await getUserByOpenId(openId);
   if (!user) return fail("user_not_found");
-  const session = await findActiveAuthSession(payload.jti!, user.id);
-  if (!session) return fail("session_revoked_or_expired", user.id);
-  if (payload.kind === "native-access-v2" && (payload.deviceHash || requiresDeviceProtection(user.role))) {
+  const needsNativeDeviceCheck =
+    payload.kind === "native-access-v2" && (Boolean(payload.deviceHash) || requiresDeviceProtection(user.role));
+  if (needsNativeDeviceCheck) {
     const device = req.headers["x-native-device"];
+    const hasMatchingDeviceHeader =
+      typeof payload.deviceHash === "string" &&
+      validRefreshToken(device) &&
+      refreshHash(device) === payload.deviceHash;
+    if (hasMatchingDeviceHeader) {
+      const [session, trusted] = await Promise.all([
+        findActiveAuthSession(payload.jti!, user.id),
+        isTrustedDevice(user.id, device),
+      ]);
+      if (!session) return fail("session_revoked_or_expired", user.id);
+      if (!trusted) return fail("trusted_device_revoked", user.id);
+      return {
+        openId,
+        user,
+        sessionId: session.id,
+        sessionExpiresAt: session.expiresAt,
+        tokenKind: payload.kind as string,
+        deviceVerified: true,
+      };
+    }
+    const session = await findActiveAuthSession(payload.jti!, user.id);
+    if (!session) return fail("session_revoked_or_expired", user.id);
     if (typeof payload.deviceHash !== "string") return fail("device_claim_missing", user.id);
     if (!validRefreshToken(device)) return fail("device_header_invalid", user.id);
-    if (refreshHash(device) !== payload.deviceHash) return fail("device_hash_mismatch", user.id);
-    if (!(await isTrustedDevice(user.id, device))) return fail("trusted_device_revoked", user.id);
+    return fail("device_hash_mismatch", user.id);
   }
-  return { openId, user, sessionId: session.id, sessionExpiresAt: session.expiresAt, tokenKind: payload.kind as string };
+  const session = await findActiveAuthSession(payload.jti!, user.id);
+  if (!session) return fail("session_revoked_or_expired", user.id);
+  return {
+    openId,
+    user,
+    sessionId: session.id,
+    sessionExpiresAt: session.expiresAt,
+    tokenKind: payload.kind as string,
+    deviceVerified: false,
+  };
 }
 
 async function revokeRequestSession(req: Request) {
@@ -247,6 +279,7 @@ export const sdk = {
   createNativeSessionToken,
   signNativeAccessToken,
   signWebSessionToken,
+  shouldRenewWebSession,
   maybeRenewWebSession,
   verifySessionToken,
   authenticateRequest,

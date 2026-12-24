@@ -41,18 +41,26 @@ function requireUser(ctx: TrpcContext) {
 export async function assertAuthenticatedAccess(
   user: NonNullable<TrpcContext["user"]>,
   req: TrpcContext["req"],
+  options?: { skipDeviceCheck?: boolean },
 ) {
   try {
-    await ensureTenantAccessOrThrow(user as any);
-    if (requiresDeviceProtection(user.role)) {
+    if (!options?.skipDeviceCheck && requiresDeviceProtection(user.role)) {
       const authorization = String((req as any)?.headers?.authorization || "");
       const isNative = /^Bearer [A-Za-z0-9._~-]+$/.test(authorization);
       const rawDevice = isNative
         ? String((req as any)?.headers?.["x-native-device"] || "")
         : parseCookies((req as any)?.headers?.cookie)[DEVICE_COOKIE_NAME];
-      if (!(await isTrustedDevice(user.id, rawDevice))) {
+      const [tenantResult, deviceResult] = await Promise.allSettled([
+        ensureTenantAccessOrThrow(user as any),
+        isTrustedDevice(user.id, rawDevice),
+      ]);
+      if (tenantResult.status === "rejected") throw tenantResult.reason;
+      if (deviceResult.status === "rejected") throw deviceResult.reason;
+      if (!deviceResult.value) {
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Aparelho não autorizado ou revogado" });
       }
+    } else {
+      await ensureTenantAccessOrThrow(user as any);
     }
   } catch (error) {
     if (error instanceof TRPCError && error.code !== "INTERNAL_SERVER_ERROR") throw error;
@@ -77,7 +85,8 @@ export const protectedProcedure = publicProcedure.use(async ({ ctx, next }) => {
   }
   if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Não autenticado" });
   updateRequestContext({ userId: user.id, tenantId: user.tenantId ?? null });
-  await assertAuthenticatedAccess(user, ctx.req);
+  const skipDeviceCheck = Boolean(ctx.consumeNativeDeviceVerified?.());
+  await assertAuthenticatedAccess(user, ctx.req, { skipDeviceCheck });
   return next({ ctx: { ...ctx, user } });
 });
 

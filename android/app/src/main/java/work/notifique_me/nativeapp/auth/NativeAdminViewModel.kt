@@ -111,6 +111,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     private val manager = apiOrigin.takeIf { it.isNotBlank() }?.let {
         NativeSessionManager(NativeAuthApi(it), KeystoreSessionStore(application))
     }
+    private val trpcClient: TrpcClient? = manager?.let { TrpcClient(apiOrigin, ManagedTrpcSessions(it)) }
     private val mutableState = MutableStateFlow<NativeAdminUiState>(NativeAdminUiState.Hidden)
     val state = mutableState.asStateFlow()
     private var busy = false
@@ -119,6 +120,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     private var ownerTenantId: Long? = null
     var onNotificationSent: (() -> Unit)? = null
     private data class PendingUpload(
+        val sequence: Long,
         val filename: String,
         val mimeType: String,
         val bytes: ByteArray? = null,
@@ -137,11 +139,16 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         }
     }
     private val pendingUploads = ArrayDeque<PendingUpload>()
+    private var activeUploads = 0
+    private var nextUploadSequence = 0L
+    private val attachmentSequence = mutableMapOf<Long, Long>()
 
     fun clear() {
         generation++
         busy = false
         ownerTenantId = null
+        activeUploads = 0
+        attachmentSequence.clear()
         while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().clearBytes()
         mutableState.value = NativeAdminUiState.Hidden
     }
@@ -156,6 +163,8 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
         if (tenantChanged) {
             generation++
             busy = false
+            activeUploads = 0
+            attachmentSequence.clear()
             while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().clearBytes()
             mutableState.value = NativeAdminUiState.Loading
         }
@@ -224,6 +233,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
 
     fun removeAttachment(fileId: Long) {
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
+        attachmentSequence.remove(fileId)
         mutableState.value = NativeAdminUiState.Loaded(current.copy(attachments = current.attachments.filterNot { it.fileId == fileId }))
     }
 
@@ -273,12 +283,13 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     ) {
         val mgr = manager ?: run { bytes.fill(0); setError("Servidor não configurado."); return }
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { bytes.fill(0); return }
-        if (replaceFileId == null && current.attachments.size + pendingUploads.size >= 20) {
+        if (replaceFileId == null && current.attachments.size + activeUploads + pendingUploads.size >= 20) {
             bytes.fill(0)
             setError("Limite máximo de 20 anexos por mensagem.")
             return
         }
         val pending = PendingUpload(
+            sequence = ++nextUploadSequence,
             filename = filename,
             mimeType = mimeType,
             bytes = bytes,
@@ -288,12 +299,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             isEdited = isEdited,
             targetTenantId = ownerTenantId,
         )
-        if (current.uploadPending) {
-            pendingUploads.addLast(pending)
-            mutableState.value = NativeAdminUiState.Loaded(current.copy(uploadQueueCount = pendingUploads.size + 1))
-            return
-        }
-        beginUpload(mgr, pending)
+        enqueueUpload(mgr, pending)
     }
 
     fun uploadAttachment(filename: String, mimeType: String, bytes: ByteArray) {
@@ -310,7 +316,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     ) {
         val mgr = manager ?: run { setError("Servidor não configurado."); return }
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
-        if (current.attachments.size + pendingUploads.size >= 20) {
+        if (current.attachments.size + activeUploads + pendingUploads.size >= 20) {
             setError("Limite máximo de 20 anexos por mensagem.")
             return
         }
@@ -319,6 +325,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             return
         }
         val pending = PendingUpload(
+            sequence = ++nextUploadSequence,
             filename = filename,
             mimeType = mimeType,
             sourceUri = uri,
@@ -328,12 +335,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             localVideoUri = uri.toString(),
             targetTenantId = ownerTenantId,
         )
-        if (current.uploadPending) {
-            pendingUploads.addLast(pending)
-            mutableState.value = NativeAdminUiState.Loaded(current.copy(uploadQueueCount = pendingUploads.size + 1))
-            return
-        }
-        beginUpload(mgr, pending)
+        enqueueUpload(mgr, pending)
     }
 
     fun uploadAttachmentWithMeta(
@@ -346,12 +348,13 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     ) {
         val mgr = manager ?: run { bytes.fill(0); setError("Servidor não configurado."); return }
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { bytes.fill(0); return }
-        if (current.attachments.size + pendingUploads.size >= 20) {
+        if (current.attachments.size + activeUploads + pendingUploads.size >= 20) {
             bytes.fill(0)
             setError("Limite máximo de 20 anexos por mensagem.")
             return
         }
         val pending = PendingUpload(
+            sequence = ++nextUploadSequence,
             filename = filename,
             mimeType = mimeType,
             bytes = bytes,
@@ -361,20 +364,55 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             localVideoUri = localVideoUri,
             targetTenantId = ownerTenantId,
         )
-        if (current.uploadPending) {
-            pendingUploads.addLast(pending)
-            mutableState.value = NativeAdminUiState.Loaded(current.copy(uploadQueueCount = pendingUploads.size + 1))
-            return
+        enqueueUpload(mgr, pending)
+    }
+
+    private fun enqueueUpload(mgr: NativeSessionManager, pending: PendingUpload) {
+        pendingUploads.addLast(pending)
+        pumpUploadQueue(mgr)
+    }
+
+    private fun pumpUploadQueue(mgr: NativeSessionManager) {
+        while (activeUploads < MAX_CONCURRENT_UPLOADS && pendingUploads.isNotEmpty()) {
+            val state = (mutableState.value as? NativeAdminUiState.Loaded)?.data
+            if (state == null) {
+                while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().clearBytes()
+                return
+            }
+            val next = pendingUploads.peekFirst() ?: break
+            if (next.replaceFileId == null && state.attachments.size + activeUploads >= 20) {
+                while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().clearBytes()
+                mutableState.value = NativeAdminUiState.Loaded(
+                    state.copy(
+                        uploadPending = activeUploads > 0,
+                        uploadQueueCount = activeUploads,
+                    ),
+                )
+                return
+            }
+            pendingUploads.removeFirst()
+            beginUpload(mgr, next)
         }
-        beginUpload(mgr, pending)
+        val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: return
+        val totalInFlight = activeUploads + pendingUploads.size
+        if (current.uploadQueueCount != totalInFlight || current.uploadPending != (totalInFlight > 0)) {
+            mutableState.value = NativeAdminUiState.Loaded(
+                current.copy(
+                    uploadPending = totalInFlight > 0,
+                    uploadQueueCount = totalInFlight,
+                ),
+            )
+        }
     }
 
     private fun beginUpload(mgr: NativeSessionManager, pending: PendingUpload) {
         val current = (mutableState.value as? NativeAdminUiState.Loaded)?.data ?: run { pending.clearBytes(); return }
+        activeUploads++
+        val inFlightCount = activeUploads + pendingUploads.size
         mutableState.value = NativeAdminUiState.Loaded(
             current.copy(
                 uploadPending = true,
-                uploadQueueCount = pendingUploads.size + 1,
+                uploadQueueCount = inFlightCount,
                 error = null,
             ),
         )
@@ -410,7 +448,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                     val retainedSource = if (isImg && rawBytes != null) {
                         if (rawBytes.size <= 6 * 1024 * 1024) rawBytes.copyOf() else previewCopy?.copyOf()
                     } else null
-                    val client = TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
+                    val client = trpcClient ?: TrpcClient(apiOrigin, ManagedTrpcSessions(mgr))
                     val raw = uploadWithPutOrFallback(
                         client = client,
                         filename = pending.filename,
@@ -433,57 +471,46 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                     )
                 }
                 if (requestGeneration == generation) {
+                    activeUploads = (activeUploads - 1).coerceAtLeast(0)
                     val state = mutableState.value as? NativeAdminUiState.Loaded
                     if (state != null) {
-                        val nextAttachments = if (pending.replaceFileId != null && state.data.attachments.any { it.fileId == pending.replaceFileId }) {
-                            state.data.attachments.map { existing ->
-                                if (existing.fileId == pending.replaceFileId) {
-                                    uploaded.copy(
-                                        originalBytes = existing.originalBytes ?: existing.previewBytes ?: uploaded.originalBytes,
-                                        currentBytes = uploaded.currentBytes ?: uploaded.previewBytes,
-                                        originalFilename = existing.originalFilename ?: existing.filename,
-                                        originalMimeType = existing.originalMimeType ?: existing.mimeType,
-                                        originalFileId = existing.originalFileId ?: existing.fileId,
-                                        originalFileKey = existing.originalFileKey ?: existing.fileKey,
-                                        originalFileSize = existing.originalFileSize ?: existing.fileSize,
-                                        isEdited = true,
-                                    )
-                                } else existing
-                            }
-                        } else {
-                            state.data.attachments + uploaded
-                        }
+                        val nextAttachments = mergeOrderedAttachment(
+                            existing = state.data.attachments,
+                            uploaded = uploaded,
+                            replaceFileId = pending.replaceFileId,
+                            sequence = pending.sequence,
+                            orderByFileId = attachmentSequence,
+                        )
+                        val remaining = activeUploads + pendingUploads.size
                         mutableState.value = NativeAdminUiState.Loaded(
                             state.data.copy(
                                 attachments = nextAttachments,
-                                uploadPending = false,
-                                uploadQueueCount = pendingUploads.size,
+                                uploadPending = remaining > 0,
+                                uploadQueueCount = remaining,
                             ),
                         )
                     }
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
+                if (requestGeneration == generation) activeUploads = (activeUploads - 1).coerceAtLeast(0)
                 throw cancel
             } catch (error: Exception) {
                 if (requestGeneration == generation) {
+                    activeUploads = (activeUploads - 1).coerceAtLeast(0)
                     val state = mutableState.value as? NativeAdminUiState.Loaded
+                    val remaining = activeUploads + pendingUploads.size
                     if (state != null) mutableState.value = NativeAdminUiState.Loaded(
                         state.data.copy(
-                            uploadPending = false,
-                            uploadQueueCount = pendingUploads.size,
+                            uploadPending = remaining > 0,
+                            uploadQueueCount = remaining,
                             error = friendlyMessage(error),
                         ),
                     )
                 }
             } finally {
                 pending.clearBytes()
-                if (requestGeneration == generation && pendingUploads.isNotEmpty()) {
-                    val state = mutableState.value as? NativeAdminUiState.Loaded
-                    if (state != null && state.data.attachments.size < 20) beginUpload(mgr, pendingUploads.removeFirst())
-                    else {
-                        while (pendingUploads.isNotEmpty()) pendingUploads.removeFirst().clearBytes()
-                        if (state != null) mutableState.value = NativeAdminUiState.Loaded(state.data.copy(uploadQueueCount = 0))
-                    }
+                if (requestGeneration == generation) {
+                    pumpUploadQueue(mgr)
                 }
             }
         }
@@ -689,12 +716,14 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
                             "Mensagem enviada e encaminhada para a fila."
                         }
                         val current = mutableState.value as? NativeAdminUiState.Loaded
+                        attachmentSequence.clear()
                         if (current != null) mutableState.value = NativeAdminUiState.Loaded(current.data.copy(
                             pendingAction = null,
                             error = null,
                             successMessage = sentSummary,
                             attachments = emptyList(),
                             uploadPending = false,
+                            uploadQueueCount = 0,
                         ))
                         onNotificationSent?.invoke()
                     } else {
@@ -756,6 +785,7 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
             selectedMemberIds = previous?.selectedMemberIds.orEmpty(),
             attachments = previous?.attachments.orEmpty(),
             uploadPending = previous?.uploadPending == true,
+            uploadQueueCount = previous?.uploadQueueCount ?: 0,
             successMessage = previous?.successMessage,
         )
     }
@@ -835,6 +865,49 @@ internal class NativeAdminViewModel(application: Application) : AndroidViewModel
     private fun JSONObject.putOptionalLong(key: String, value: Long?): JSONObject = apply { if (value != null && value > 0) put(key, value) }
 
     internal companion object {
+        const val MAX_CONCURRENT_UPLOADS = 3
+
+        /**
+         * Merges a completed upload into [existing] while preserving original selection order
+         * when up to [MAX_CONCURRENT_UPLOADS] files upload in parallel and finish out of order.
+         */
+        fun mergeOrderedAttachment(
+            existing: List<NativeAdminAttachment>,
+            uploaded: NativeAdminAttachment,
+            replaceFileId: Long?,
+            sequence: Long,
+            orderByFileId: MutableMap<Long, Long>,
+        ): List<NativeAdminAttachment> {
+            if (replaceFileId != null && existing.any { it.fileId == replaceFileId }) {
+                val inheritedOrder = orderByFileId.remove(replaceFileId) ?: sequence
+                orderByFileId[uploaded.fileId] = inheritedOrder
+                return existing.map { item ->
+                    if (item.fileId == replaceFileId) {
+                        uploaded.copy(
+                            originalBytes = item.originalBytes ?: item.previewBytes ?: uploaded.originalBytes,
+                            currentBytes = uploaded.currentBytes ?: uploaded.previewBytes,
+                            originalFilename = item.originalFilename ?: item.filename,
+                            originalMimeType = item.originalMimeType ?: item.mimeType,
+                            originalFileId = item.originalFileId ?: item.fileId,
+                            originalFileKey = item.originalFileKey ?: item.fileKey,
+                            originalFileSize = item.originalFileSize ?: item.fileSize,
+                            isEdited = true,
+                        )
+                    } else item
+                }
+            }
+            orderByFileId[uploaded.fileId] = sequence
+            val insertAt = existing.indexOfFirst { item ->
+                val itemSeq = orderByFileId[item.fileId]
+                itemSeq != null && itemSeq > sequence
+            }
+            return if (insertAt < 0) {
+                existing + uploaded
+            } else {
+                existing.toMutableList().apply { add(insertAt, uploaded) }
+            }
+        }
+
         fun buildSendNotificationPayload(
             tenantId: Long?,
             title: String,

@@ -116,9 +116,23 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
                 }
             }
             val status = connection.responseCode
-            if (status !in 200..299) throw IOException("Upload recusado pelo armazenamento ($status)")
-        } finally {
+            val responseStream = if (status in 200..299) connection.inputStream else connection.errorStream
+            // Drena o corpo da resposta para permitir reuso de conexão TLS keep-alive no pool.
+            runCatching {
+                responseStream?.use { stream ->
+                    val drain = ByteArray(1024)
+                    while (stream.read(drain) >= 0) {
+                        // discard
+                    }
+                }
+            }
+            if (status !in 200..299) {
+                connection.disconnect()
+                throw IOException("Upload recusado pelo armazenamento ($status)")
+            }
+        } catch (error: Throwable) {
             connection.disconnect()
+            throw error
         }
     }
 
@@ -198,7 +212,10 @@ internal class TrpcClient(baseUrl: String, private val sessions: TrpcSessionProv
             val data = body?.optJSONObject("result")?.optJSONObject("data")
                 ?: throw TrpcException(502, "BAD_RESPONSE", "Resposta inválida")
             return unwrap(data.opt("json"))
-        } finally { connection.disconnect() }
+        } catch (error: Throwable) {
+            connection.disconnect()
+            throw error
+        }
     }
 
     private fun readLimited(input: java.io.InputStream): ByteArray {
