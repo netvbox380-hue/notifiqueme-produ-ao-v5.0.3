@@ -62,6 +62,11 @@ async function initializeDb() {
   const started = generation;
   const client = postgres(ENV.databaseUrl, {
     ssl: databaseSslOption(ENV.databaseUrl),
+    // Required for transaction-mode poolers (Supabase Supavisor / PgBouncer):
+    // without prepare: false, postgres-js prepares COMMIT inside db.transaction(),
+    // which can hit FetchPreparedStatement on a different backend, abort the tx,
+    // and silently retry COMMIT as ROLLBACK without throwing.
+    prepare: false,
     max: 10,
     idle_timeout: 20,
     connect_timeout: 5,

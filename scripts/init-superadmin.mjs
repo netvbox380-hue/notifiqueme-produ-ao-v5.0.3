@@ -56,7 +56,8 @@ async function createOwner() {
     // Conectar ao banco de dados
     console.log("📡 Conectando ao banco de dados...");
     client = postgres(process.env.DATABASE_URL, {
-      ssl: { rejectUnauthorized: false }
+      ssl: { rejectUnauthorized: false },
+      prepare: false,
     });
     const db = drizzle(client);
     console.log("✅ Conexão estabelecida com sucesso!\n");
